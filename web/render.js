@@ -87,7 +87,7 @@ export function cards(rows, terms, active, covers = {}) {
   return rows.map(row => entry(row,terms,active,covers[row.id])).join("");
 }
 
-export function coverage(meta, result, filtered) {
+export function coverage(meta, result, filtered, demo = false) {
   const item = (label, count, note) => `<div><dt>${label}</dt><dd>${number(count)} <span>款</span></dd>
     <dd class="note">${note}</dd></div>`;
   const row = (label, total, yes, missing) => `<tr><th scope="row">${label}</th>
@@ -95,34 +95,46 @@ export function coverage(meta, result, filtered) {
   let summary = "";
   if (filtered && result && !result.pending) {
     const {count, unknown, topCount, topUnknown} = result;
-    summary = `<table class="breakdown">
-      <caption>本次检索 <span>数量（款）</span></caption>
-      <thead><tr><th scope="col">范围</th><th scope="col">符合</th><th scope="col">不符合</th><th scope="col">资料不足</th></tr></thead>
-      <tbody>${row("全目录", meta.total, count, unknown)}
-        ${meta.top === meta.total ? "" :
-          row("前 " + number(meta.top), meta.top, topCount, topUnknown) +
-          row("其余", meta.total-meta.top, count-topCount, unknown-topUnknown)}
-      </tbody></table>
-      ${unknown ? '<p class="note">缺少判断依据的游戏不计入结果。</p>' : ""}
-      <h3>收录情况</h3>`;
+    summary = `<section class="query-summary">
+      <h3>本次检索</h3>
+      <dl class="totals">
+        <div><dt>符合</dt><dd>${number(count)}</dd></div>
+        <div><dt>不符合</dt><dd>${number(meta.total-count-unknown)}</dd></div>
+        <div><dt>资料不足</dt><dd>${number(unknown)}</dd></div>
+      </dl>
+      ${unknown ? '<p class="note">资料不足的游戏不计入结果。</p>' : ""}
+      ${meta.top > 0 && meta.top < meta.total ? `<details>
+        <summary>按排名分段查看</summary>
+        <table class="breakdown" aria-label="按排名分段统计（款）">
+          <thead><tr><th scope="col">分段</th><th scope="col">符合</th><th scope="col">不符合</th><th scope="col">资料不足</th></tr></thead>
+          <tbody>${row("全目录", meta.total, count, unknown)}
+            ${row("前 " + number(meta.top) + " 名", meta.top, topCount, topUnknown)}
+            ${row("其余", meta.total-meta.top, count-topCount, unknown-topUnknown)}
+          </tbody>
+        </table>
+      </details>` : ""}
+    </section>`;
   }
-  const dates = [
-    meta.indexDate && "索引更新 " + escape(meta.indexDate),
-    meta.rankDate ? "排名快照 " + escape(meta.rankDate) : meta.archiveDate && "排名归档 " + escape(meta.archiveDate),
-  ].filter(Boolean).join(" · ");
-  return summary + `<dl class="inventory">
-    ${item("全部桌游", meta.total, "名称、年份、排名、评分和扩展标记")}
-    ${item("玩法详情", meta.details, "前 " + number(meta.top) + " 款的人数、时长、重度和标签")}
-    ${item("包装尺寸", meta.boxes, "至少一个版本有完整的长、宽、高（厘米）")}
+  const date = (name, value, note) => value ?
+    `<div><dt>${name}</dt><dd><time>${escape(value)}</time></dd><dd class="note">${note}</dd></div>` : "";
+  const dates = date("索引更新", meta.indexDate, "检索文件生成日期") +
+    (meta.rankDate ? date("排名快照", meta.rankDate, "榜单对应日期") :
+      date("排名归档", meta.archiveDate, "仅表示文件保存日期"));
+  const scope = meta.top < meta.total ? "前 " + number(meta.top) + " 名的" : "";
+  return summary + `<section>
+    <h3>目录收录</h3>
+    <dl class="inventory">
+      ${item("全部桌游", meta.total, "含扩展，可查名称、年份、排名和评分。")}
+      ${item("玩法详情", meta.details, scope + "人数、时长、重度和标签。")}
+      ${item("包装尺寸", meta.boxes, "至少一个版本有完整的长、宽、高（厘米）。")}
     </dl>
-    ${dates ? '<p class="note source-note">' + dates + '</p>' : ""}
-    <p class="note">排名取自 BGG 综合榜，评分为玩家均分。玩法资料来自 BoardGameGeek，均按快照展示。</p>
-    <details class="privacy"><summary>数据与隐私</summary>
-      <p class="note">检索在浏览器里完成。网址的 # 后面会带上当前条件，分享网址时对方也能看到。</p>
-      <p class="note">常用检索、个人标签、清单和夯拉榜只保存在当前浏览器。清除网站数据前，请先在「我的桌游」中导出备份。</p>
-      <p class="note">BBGS 不设账号，也不上传检索记录。加载网页、索引和封面时，托管服务可能记录 IP 地址等请求信息。</p>
-      <p class="note">BBGS 自有代码采用 <a href="${escape(new URL("LICENSE.txt", import.meta.url).href)}" target="_blank" rel="noopener noreferrer">MIT 许可证</a>。桌游数据和封面另有授权要求。</p>
-    </details>`;
+    </section>
+    <section>
+      <h3>更新与来源</h3>
+      ${dates ? '<dl class="dates">' + dates + '</dl>' : ""}
+      <p class="note">${demo ? "本页使用虚构的演示数据。" :
+        "排名取自 BGG 综合榜，评分为玩家均分。数据非实时更新。"}</p>
+    </section>`;
 }
 
 // The side pane and dialog show the same facts, with a different reading order.

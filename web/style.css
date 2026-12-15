@@ -137,6 +137,10 @@ dialog,#popup,#suggestions {background:var(--surface);color:var(--text);border:1
 #find-tag {width:100%;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:8px 12px;margin-bottom:12px;font-size:16px}
 #tag-options {overflow:auto;max-height:48dvh;overscroll-behavior:contain;padding:2px}
 .tag-hint {margin:0 0 11px;color:var(--sub);font-size:14px}
+.mobile-quick+.players-hint {margin-top:14px}
+.players-hint {display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:baseline;font-size:14px}
+.players-hint dt {margin:0;color:var(--text);font-size:inherit;font-weight:500}
+.players-hint dd {color:var(--sub);font-weight:400}
 dialog {margin:auto;width:min(540px,100vw - 24px);max-height:88dvh;padding:28px;overflow:auto}
 dialog::backdrop {background:#161e1980}
 body:has(dialog[open]) {overflow:hidden;margin-inline-end:var(--modal-gutter,0px)}
@@ -161,11 +165,11 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
   border-bottom:2px solid transparent;margin-bottom:-1px}
 .guide-nav [aria-selected="true"] {font-weight:600;color:var(--accent);border-color:var(--accent)}
 #guide .sheet-body {padding-top:16px}
-[role="tabpanel"]>.note:first-child {margin:0 0 9px}
-[role="tabpanel"] button {width:100%;display:grid;text-align:left;justify-content:normal;
+:where(#guide) [role="tabpanel"]>.note:first-child {margin:0 0 9px}
+:where(#guide) [role="tabpanel"] button {width:100%;display:grid;text-align:left;justify-content:normal;
   align-items:center;white-space:normal;gap:8px;font-size:15px;padding:9px 0;min-height:41px;
   border-bottom:1px solid var(--line)}
-[role="tabpanel"] button:last-child {border-bottom:0}
+:where(#guide) [role="tabpanel"] button:last-child {border-bottom:0}
 .examples button[data-example] {grid-template-columns:1fr 20px;gap:4px 12px;padding:15px 0}
 .examples button span {font-weight:550;line-height:1.5;text-wrap:pretty}
 .examples button code {grid-column:1}
@@ -190,20 +194,34 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .rule-tags button {grid-template-columns:50px 1fr auto;color:var(--sub)}
 .rule-tags span {color:var(--text);font-weight:550}
 .rule-tags+.note {margin-top:7px}
-.inventory {font-variant-numeric:tabular-nums}
-.inventory div {display:grid;grid-template-columns:1fr auto;gap:3px 8px;
-  border-bottom:1px solid var(--line);padding:10px 0;align-items:baseline}
-.inventory dt {font-size:16px;font-weight:550;margin:0;color:var(--text)}
+.sheet .players-note {margin:12px 0}
+#coverage {height:512px;font-variant-numeric:tabular-nums}
+#coverage:has(.query-summary) {height:664px}
+#coverage .sheet-head {padding-block:6px 0;border-bottom:1px solid var(--line)}
+#coverage .guide-nav {gap:clamp(18px,6vw,30px);border:0;padding:0}
+#coverage .guide-nav button {font-size:16px;padding:13px 0;min-height:48px}
+#coverage .sheet-body {padding-block:16px 18px;overflow-wrap:anywhere}
+#coverage h3 {margin:0;font-size:16px}
+#coverage p {line-height:1.6;text-wrap:pretty;margin-top:5px}
+#coverage .sheet-body>section+section {border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.backup-head {display:flex;align-items:center;justify-content:space-between;gap:8px}
+#privacy-backup {color:var(--accent);font-size:14px;font-weight:550;min-height:40px;margin-block:-8px}
+#privacy :is(a,button):hover {text-decoration:underline;text-underline-offset:3px}
+#coverage details {margin:0;border:0}
+#coverage summary {min-height:36px;padding:9px 0 4px;font-size:14px}
+.totals,.dates {display:flex;gap:10px;margin:10px 0}
+.totals div,.dates div {flex:1;min-width:0}
+.totals dt,.dates dt {font-size:14px;color:var(--sub)}
+.totals dd {font-size:clamp(19px,5vw,23px);font-weight:550}
+.totals div:first-child dd {color:var(--accent)}
+.dates time {font-size:16px;font-weight:550}
+.dates .note {font-size:13px;font-weight:400}
+.inventory div {display:grid;grid-template-columns:1fr auto;gap:1px 8px;padding-top:12px;align-items:baseline}
+.inventory dt {font-size:15px;color:var(--text);margin:0}
 .inventory dd:not(.note) {font-size:18px;font-weight:600;color:var(--accent)}
 .inventory dd span {font-size:13px;color:var(--sub);font-weight:400}
 .inventory .note {grid-column:1/-1;font-weight:400}
-.sheet .source-note {margin:14px 0 6px;color:var(--text);font-variant-numeric:tabular-nums}
-.sheet .privacy {margin-top:14px}
-.privacy .note + .note {margin-top:9px}
-.sheet .players-note {margin:12px 0}
-.breakdown {border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;text-align:right}
-.breakdown caption {text-align:left;font-size:16px;font-weight:600;padding:7px 0 10px}
-.breakdown caption span {float:right;font-weight:400;font-size:13px;color:var(--muted);padding-top:3px}
+.breakdown {border-collapse:collapse;width:100%;text-align:right}
 .breakdown :is(th,td) {padding:8px 10px;font-weight:400;white-space:nowrap}
 .breakdown thead {color:var(--sub);font-size:14px}
 .breakdown th:first-child {text-align:left}
@@ -261,7 +279,7 @@ dialog .links .icon {width:15px;height:15px}
   h1 a:hover {text-decoration:none}
   .tag:hover,.choices button:hover,.mobile-quick button:hover {border-color:var(--accent)}
   .option:hover,#suggestions button:hover,.sheet .close:hover {background:var(--tag-bg);color:var(--accent)}
-  [role="tabpanel"] button:hover {background:var(--paper);box-shadow:8px 0 var(--paper),-8px 0 var(--paper)}
+  :where(#guide) [role="tabpanel"] button:hover {background:var(--paper);box-shadow:8px 0 var(--paper),-8px 0 var(--paper)}
   .guide-nav button:hover,.sheet summary:hover {color:var(--accent)}
 }
 @media (max-width:735px) {
@@ -280,15 +298,17 @@ dialog .links .icon {width:15px;height:15px}
   .sheet h3 {font-size:15px}
   .guide-nav {gap:0;justify-content:space-between}
   .guide-nav button {font-size:15px;padding-inline:3px}
-  [role="tabpanel"] button {font-size:14px;gap:6px}
+  :where(#guide) [role="tabpanel"] button {font-size:14px;gap:6px}
   .quick-list button {grid-template-columns:74px 1fr 1.26fr}
   .quick-list small {font-size:13px}
   .rules-list button,.rule-tags button {grid-template-columns:43px 1fr auto}
   .examples button[data-example] {gap:4px 7px;padding:13px 0}
   .desktop-tip {display:none}
-  .inventory div {padding:9px 0}
+  #coverage {height:574px}
+  #counts:not(:has(.query-summary)) .inventory div {padding-top:16px}
+  #coverage:has(.query-summary) {height:680px}
+  .inventory div {padding-top:9px}
   .syntax-note {padding:10px 12px}
-  .inventory dt {font-size:15px}
   .inventory dd:not(.note) {font-size:17px}
   .breakdown :is(th,td) {padding:8px 4px}
   .breakdown {font-size:14px}
@@ -301,6 +321,9 @@ dialog .links .icon {width:15px;height:15px}
   .sheet code {font-size:13px}
   .quick-list button {grid-template-columns:65px 1fr 1.12fr}
   .breakdown {font-size:13px}
+  .breakdown :is(th,td) {padding-inline:1px}
+  .players-hint {gap:4px 10px;font-size:13px}
+  #coverage .guide-nav button {font-size:15px}
 }
 @media (max-width:359px) {
   .guide-nav button {font-size:14px}

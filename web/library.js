@@ -40,6 +40,7 @@ export function mountLibrary(app) {
     else controls.set(tab,current());
   }
   const transfer = {db, sheet, guard, done, games, shareHost:app.shareHost};
+  const backup = async () => (await import("./transfer.js")).backup(transfer);
   const watcher = new IntersectionObserver(entries => {
     for (const item of entries) if (item.isIntersecting) {
       watcher.unobserve(item.target);
@@ -367,7 +368,7 @@ export function mountLibrary(app) {
       return flash("已存为本机副本");
     }
     if (shared) return;
-    if (action === "backup") return (await import("./transfer.js")).backup(transfer);
+    if (action === "backup") return backup();
     if (action === "new") return edit.nameForm(tab);
     if (action === "switch") return edit.choose(board);
     if (action === "more") return edit.more(board);
@@ -533,7 +534,7 @@ export function mountLibrary(app) {
 
   return {
     toggle() { if (panel.hidden) open(); else close(); },
-    quick, filter, cardControls:controls.decorate,
+    quick, filter, backup, cardControls:controls.decorate,
     async readShare(url) {
       try {
         const {readShareURL} = await import("./share.js");

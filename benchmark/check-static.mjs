@@ -104,7 +104,7 @@ try {
   await page.tap("#scope");
   const notice = page.getByRole("link",{name:"MIT 许可证"});
   const licenseURL = origin + "/assets/" + bundle + "/LICENSE.txt";
-  assert.equal(await notice.getAttribute("href"),licenseURL);
+  assert.equal(await notice.evaluate(link => link.href),licenseURL);
   assert.equal(await page.evaluate(url => performance.getEntriesByName(url).length,licenseURL),0);
   const opened = ctx.waitForEvent("page");
   await notice.tap();

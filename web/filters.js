@@ -123,8 +123,10 @@ export function toggleTag(query, id, terms, negative = false) {
 }
 
 function choices(group, words) {
-  const hint = group === "players" ?
-    '<p class="tag-hint">支持人数看游戏规则，推荐和最佳看 BGG 玩家投票。</p>' : "";
+  const hint = group === "players" ? `<dl class="players-hint">
+    <dt>支持人数</dt><dd>游戏规则允许的人数范围</dd>
+    <dt>推荐 / 最佳人数</dt><dd>由 BGG 玩家投票选出</dd>
+  </dl>` : "";
   return hint + groups[group].map(([label, prefix, values]) =>
     '<h3>' + label + '</h3><div class="choices">' + values.map(value => {
       const word = prefix + value;

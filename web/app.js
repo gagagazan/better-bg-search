@@ -466,43 +466,51 @@ async function copyName(button) {
 }
 
 function renderCounts() {
-  const open = $("#counts .privacy")?.open;
-  $("#counts").innerHTML = coverage(meta, current, !!state.q.trim());
-  if (open) $("#counts .privacy").open = true;
+  const counts = $("#counts");
+  const open = $("#coverage").open && counts.querySelector("details")?.open;
+  const focused = counts.querySelector("summary:focus");
+  counts.innerHTML = coverage(meta, current, !!state.q.trim(), !!$("[data-bbgs-demo]"));
+  const more = counts.querySelector("details");
+  if (open && more) more.open = true;
+  if (focused) (counts.querySelector("summary") || counts).focus({preventScroll:true});
 }
 
 function showCoverage(event) {
   renderCounts();
-  const privacy = event.currentTarget.id === "scope";
-  $("#counts .privacy").open = privacy;
+  const tab = event.currentTarget.id === "scope" ? $("#privacy-tab") : $("#counts-tab");
+  selectTab(tab);
   showModal($("#coverage"));
-  const body = $("#counts");
-  body.scrollTop = privacy ? body.scrollHeight : 0;
+  tab.focus({preventScroll:true});
 }
 
-const tabs = [...document.querySelectorAll("#guide [role=tab]")];
 const moreCodes = $("#codes details");
 moreCodes.ontoggle = () => {
   if (moreCodes.open) moreCodes.scrollIntoView({block:"start"});
 };
-function guideTab(selected, focus = false) {
-  for (const tab of tabs) {
+function selectTab(selected) {
+  const dialog = selected.closest("dialog");
+  for (const tab of selected.parentElement.querySelectorAll('[role="tab"]')) {
     const active = tab === selected;
     tab.setAttribute("aria-selected", String(active));
     tab.tabIndex = active ? 0 : -1;
     document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
   }
-  $("#guide .sheet-body").scrollTop = 0;
-  if (focus) selected.focus();
+  if (dialog.id === "coverage") dialog.setAttribute("aria-labelledby", selected.id);
+  dialog.querySelector(".sheet-body:not([hidden])").scrollTop = 0;
 }
-for (const [i, tab] of tabs.entries()) {
-  tab.onclick = () => guideTab(tab);
-  tab.onkeydown = event => {
-    const next = {ArrowRight:i + 1, ArrowLeft:i - 1, Home:0, End:tabs.length - 1}[event.key];
-    if (next == null) return;
-    event.preventDefault();
-    guideTab(tabs[(next + tabs.length) % tabs.length], true);
-  };
+for (const list of document.querySelectorAll('dialog [role="tablist"]')) {
+  const tabs = [...list.querySelectorAll('[role="tab"]')];
+  for (const [i, tab] of tabs.entries()) {
+    tab.onclick = () => selectTab(tab);
+    tab.onkeydown = event => {
+      const next = {ArrowRight:i + 1, ArrowLeft:i - 1, Home:0, End:tabs.length - 1}[event.key];
+      if (next == null) return;
+      event.preventDefault();
+      const target = tabs[(next + tabs.length) % tabs.length];
+      selectTab(target);
+      target.focus({preventScroll:true});
+    };
+  }
 }
 
 function hideMenu() {
@@ -816,10 +824,14 @@ $("#exclude").onchange = event => toggleFilter("!扩展", "", event.target.check
 $("#random").onclick = () => submit(true);
 $("#help").onclick = () => {
   moreCodes.open = false;
-  guideTab(tabs[0]);
+  selectTab($('#guide [role="tab"]'));
   showModal($("#guide"));
 };
 $("#count").onclick = $("#scope").onclick = showCoverage;
+$("#privacy-backup").onclick = () => {
+  $("#coverage").close();
+  library.backup();
+};
 $("#next").onclick = () => changePage(state.page + 1);
 $("#prev").onclick = () => changePage(state.page - 1);
 $("#jump").onsubmit = event => { event.preventDefault(); changePage(+$("#jump input").value); };

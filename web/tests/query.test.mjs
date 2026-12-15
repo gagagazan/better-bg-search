@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {Search} from "../engine.js";
 import {dictionary, compile, normalizeSyntax, personalWord} from "../query.js";
-import {insertSuggestion, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
+import {insertSuggestion, menu, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
 import {boxInfo, cards, coverage, details, reader} from "../render.js";
 
@@ -289,6 +289,15 @@ test("complete English tag names can be pasted without quoting or splitting the 
   }
 });
 
+test("desktop and mobile filters distinguish the rules from player votes", () => {
+  for (const kind of ["players","mobile"]) {
+    const html = menu(kind,{q:"rp2"},terms,[]);
+    assert.match(html,/支持人数<\/dt><dd>游戏规则允许的人数范围/);
+    assert.match(html,/推荐 \/ 最佳人数<\/dt><dd>由 BGG 玩家投票选出/);
+    assert.match(html,/data-word="推荐人数:2"[^>]+aria-pressed="true"/);
+  }
+});
+
 test("coverage splits matches and unknowns between the top segment and remaining catalog", () => {
   const data = {...meta,details:3,boxes:1};
   const result = engine().page({q:"rp2 60m !x"});
@@ -296,23 +305,27 @@ test("coverage splits matches and unknowns between the top segment and remaining
   assert.equal(result.topUnknown,1);
   const html = coverage(data,result,true);
   assert.match(html,/全目录<\/th>\s*<td>1<\/td><td>3<\/td><td>3<\/td>/);
-  assert.match(html,/前 4<\/th>\s*<td>1<\/td><td>2<\/td><td>1<\/td>/);
+  assert.match(html,/前 4 名<\/th>\s*<td>1<\/td><td>2<\/td><td>1<\/td>/);
+  assert.match(html,/符合<\/dt><dd>1<\/dd>[\s\S]*不符合<\/dt><dd>3<\/dd>[\s\S]*资料不足<\/dt><dd>3<\/dd>/);
+  assert.match(html,/<details>\s*<summary>按排名分段查看/);
   assert.match(html,/其余<\/th>\s*<td>0<\/td><td>1<\/td><td>2<\/td>/);
   const overview = coverage(data,engine().page({}),false);
   for (const view of [overview, html]) {
-    assert.deepEqual([...view.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m=>m[1]), ["全部桌游","玩法详情","包装尺寸"]);
+    const inventory = view.match(/<dl class="inventory">([\s\S]*?)<\/dl>/)[1];
+    assert.deepEqual([...inventory.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m=>m[1]), ["全部桌游","玩法详情","包装尺寸"]);
     assert.doesNotMatch(view,/简体中文标题|集石链接|优先用集石|已按 BGG ID 核对/);
   }
   assert.doesNotMatch(overview,/本次检索/);
   assert.doesNotMatch(coverage(data,{pending:true},true),/本次检索/);
   assert.doesNotMatch(overview,/排名归档|索引更新|排名快照/);
   const dates = {...data,indexDate:"2026-12-15",archiveDate:"2026-12-06"};
-  assert.match(coverage(dates,null,false),/索引更新 2026-12-15 · 排名归档 2026-12-06/);
+  assert.match(coverage(dates,null,false),/索引更新<\/dt><dd><time>2026-12-15[\s\S]*排名归档<\/dt><dd><time>2026-12-06/);
   const known = coverage({...dates,rankDate:"2026-12-04"},null,false);
-  assert.match(known,/排名快照 2026-12-04/);
+  assert.match(known,/排名快照<\/dt><dd><time>2026-12-04/);
   assert.doesNotMatch(known,/排名归档/);
-  assert.match(known,/清除网站数据前/);
-  assert.match(known,/LICENSE\.txt"[^>]*>MIT 许可证/);
+  const one = coverage({...data,top:data.total},{count:2,unknown:0},true,true);
+  assert.match(one,/虚构的演示数据/);
+  assert.doesNotMatch(one,/按排名分段|NaN|资料不足的游戏|综合榜/);
 });
 
 test("tag completion scopes the dictionary and ranks names, aliases and English prefixes", () => {

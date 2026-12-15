@@ -94,7 +94,7 @@
         </div>
         <button data-filter="mobile" id="compact"><svg class="icon"><use href="#i-filter"/></svg>筛选</button>
         <div class="summary">
-          <button id="count" title="查看检索范围与资料覆盖情况" aria-live="polite">共 <b>{{count}}</b> 款</button>
+          <button id="count" title="查看数据范围" aria-haspopup="dialog" aria-controls="coverage" aria-live="polite">共 <b>{{count}}</b> 款</button>
           <button id="order" data-filter="sort" aria-label="切换排序"><span>BGG 排名</span><svg class="icon arrow"><use href="#i-down"/></svg></button>
         </div>
       </div>
@@ -114,7 +114,7 @@
       </nav>
       <footer>
         <a class="bgg-credit" target="_blank" rel="noopener noreferrer" href="https://boardgamegeek.com/"><img alt="Powered by BoardGameGeek" loading="lazy" decoding="async" width="136" height="40" src="./assets/{{prefix}}powered-by-bgg.png"></a>
-        <button id="scope">数据与隐私</button>
+        <button id="scope" aria-haspopup="dialog" aria-controls="coverage">数据与隐私</button>
       </footer>
     </section>
     <aside id="library" aria-label="我的桌游" hidden></aside>
@@ -208,12 +208,39 @@
     </div>
     <div class="sheet-body"></div>
   </dialog>
-  <dialog id="coverage" class="sheet" aria-labelledby="coverage-title">
+  <dialog id="coverage" class="sheet" aria-labelledby="counts-tab">
     <div class="sheet-head">
-      <h2 id="coverage-title">数据范围</h2>
+      <div class="guide-nav" role="tablist" aria-label="关于 BBGS">
+        <button id="counts-tab" role="tab" aria-selected="true" aria-controls="counts">数据范围</button>
+        <button id="privacy-tab" role="tab" aria-selected="false" aria-controls="privacy" tabindex="-1">数据与隐私</button>
+      </div>
       <button class="close" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
     </div>
-    <div id="counts" class="sheet-body"></div>
+    <section id="counts" class="sheet-body" role="tabpanel" aria-labelledby="counts-tab" tabindex="0"></section>
+    <section id="privacy" class="sheet-body" role="tabpanel" aria-labelledby="privacy-tab" tabindex="0" hidden>
+      <section>
+        <div class="backup-head">
+          <h3>只存在当前浏览器里</h3>
+          <button id="privacy-backup" aria-haspopup="dialog">导入导出</button>
+        </div>
+        <p>清单、夯拉榜、个人标签和常用检索不会上传给 BBGS，也不会跨设备同步。</p>
+        <p>换设备、清除数据或关闭无痕窗口前，请先备份。</p>
+      </section>
+      <section>
+        <h3>分享给朋友</h3>
+        <p>朋友通过链接或二维码看到的是清单或夯拉榜的只读副本，不带个人标签。</p>
+        <p>检索网址会带上条件里的标签名，但不会透露你给哪些游戏打了标签。</p>
+      </section>
+      <section>
+        <h3>备份留给自己</h3>
+        <p>备份含全部清单、榜单、标签和常用检索，请勿转发。</p>
+      </section>
+      <section>
+        <h3>联网与许可</h3>
+        <p>检索在本机完成，不上传检索记录。加载页面、索引和封面时，托管方可能记录 IP 地址。</p>
+        <p>自有代码采用 <a href="./assets/{{prefix}}LICENSE.txt" target="_blank" rel="noopener noreferrer">MIT 许可证</a>，数据和封面除外。</p>
+      </section>
+    </section>
   </dialog>
 </body>
 </html>

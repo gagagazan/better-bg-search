@@ -80,7 +80,7 @@ async function footer(page, name) {
     await page.fill("#query",q);
     await page.waitForSelector("#results[aria-busy=false]");
     await page.tap("#scope");
-    await page.waitForSelector('#coverage[open] details[open] a[href$="LICENSE.txt"]',
+    await page.waitForSelector('#coverage[open] #privacy:not([hidden]) a[href$="LICENSE.txt"]',
       {timeout:1500}).catch(() => issues.push([name,"footer",q]));
     await page.keyboard.press("Escape");
     await page.evaluate(() => window.scrollTo(0,0));

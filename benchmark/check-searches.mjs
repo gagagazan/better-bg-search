@@ -55,9 +55,23 @@ try {
   assert.equal(await page.title(),"BBGS · 更好的桌游检索");
   assert.ok(![...paths].some(p => /\/(saved-searches|vault|collection|library)\.js$/.test(p)));
   await page.click("#scope");
-  assert.equal(await page.locator("#counts details").evaluate(d=>d.open),true);
-  assert.match(await page.textContent("#counts"),/当前浏览器/);
-  await page.click("#coverage .close");
+  assert.equal(await page.getAttribute("#privacy-tab","aria-selected"),"true");
+  assert.ok(!await page.isVisible("#counts"));
+  assert.match(await page.textContent("#privacy"),/当前浏览器/);
+  assert.match(await page.textContent("#privacy"),/关闭无痕窗口/);
+  assert.equal(await page.locator("#privacy").evaluate(panel=>panel.scrollTop),0);
+  await page.keyboard.press("Home");
+  assert.equal(await page.getAttribute("#counts-tab","aria-selected"),"true");
+  assert.equal(await page.locator("#counts .inventory dt").count(),3);
+  assert.equal(await page.locator("#counts .totals").count(),0);
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await page.getAttribute("#coverage","aria-labelledby"),"privacy-tab");
+  assert.ok(![...paths].some(p => /\/(transfer|vault|collection|library)\.js$/.test(p)));
+  await page.click("#privacy-backup");
+  await page.waitForSelector("#manage[open] #export-copy");
+  assert.ok(!await page.isVisible("#coverage"));
+  assert.ok(!await page.isVisible("#library"));
+  await page.click("#manage .close");
   await page.click("#help");
   assert.match(await page.textContent("#guide"),/（“沙丘”）/);
   await page.click("#guide .close");
@@ -141,7 +155,9 @@ try {
   await close(page);
   console.log("无自动历史，条件、排序、分页、改名、跨页通知和重载通过");
 
-  await backup(page);
+  await page.click("#scope");
+  await page.click("#privacy-backup");
+  await page.waitForSelector("#export-copy");
   await page.click("#export-copy");
   await page.waitForFunction(() => !!window.copied);
   const text = await page.evaluate(()=>window.copied);

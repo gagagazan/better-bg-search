@@ -170,5 +170,6 @@ export function attachLibrary(app) {
     if (e.key === "bbgs-revision" && !vault && hasCards(e.newValue)) restore();
   });
   return {storage, decorate, ready, failed, resolve, resolved, route, prepareQuery,
+    backup:() => run(lib => lib.backup()),
     leaveShare:() => instance?.leaveShare(), get labels() { return labels; }};
 }
