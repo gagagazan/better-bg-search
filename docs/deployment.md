@@ -1,12 +1,30 @@
-# 部署静态站点
+# 自己搭建 BBGS（可选）
+
+这份指南写给想在本机试改界面，或用自己的数据搭站的读者。日常找游戏，见[网站入口](../README.md)和[玩家指南](usage.md)。
 
 BBGS 在构建机上生成 HTML、前端脚本和分段索引，线上只需要静态文件托管。检索、排序和分页都由浏览器里的 Web Worker 完成，不需要 Pages Functions、云端 Worker 或数据库。
 
-下文以 `bbgs` 和计划使用的 `bbgs.a-zan.xyz` 为例。部署时请换成自己的项目名和域名。
+## 在本机试试
+
+演示用的是 34 款虚构桌游，无需 BGG 账号或 API 密钥。先装好 Node.js 24、带 SQLite 的 Python 3.11+ 和 Brotli 命令行工具。
+
+```sh
+git clone https://github.com/gagagazan/better-bg-search.git
+cd better-bg-search
+npm run demo
+```
+
+启动后打开[本机演示](http://127.0.0.1:4175/)，搜 `rp2 60m !x` 会匹配 12 款，另有 2 款资料不足。
+
+演示在临时目录里运行，按 `Ctrl+C` 停止。只想核对生成结果时，用 `npm run demo -- --check`。
+
+## 换成真实目录
+
+先按 [BGG 数据指南](bgg.md)申请令牌，下载排名，生成本地快照。具体的数据处理步骤见[构建脚本](../pipeline/README.md)。准备好数据后，可以[核对查询结果，测首屏和连续输入速度](../benchmark/README.md)。
 
 ## 准备构建产物并本机预览
 
-按你的发布目标选择对应的构建命令。真实数据需要先按 [BGG 指南](bgg.md) 准备好本地快照。
+下文以 `bbgs` 和计划使用的 `bbgs.a-zan.xyz` 为例。部署时请换成自己的项目名和域名。
 
 | 发布用途 | 在项目根目录执行 | 生成的上传目录 |
 | --- | --- | --- |
