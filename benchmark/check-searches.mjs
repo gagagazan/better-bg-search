@@ -59,6 +59,8 @@ try {
   assert.ok(!await page.isVisible("#counts"));
   assert.match(await page.textContent("#privacy"),/当前浏览器/);
   assert.match(await page.textContent("#privacy"),/关闭无痕窗口/);
+  assert.match(await page.textContent("#privacy"),/纯前端应用.*不会收集你的数据/);
+  assert.ok(await page.isVisible("#privacy .repo-link"));
   assert.equal(await page.locator("#privacy").evaluate(panel=>panel.scrollTop),0);
   await page.keyboard.press("Home");
   assert.equal(await page.getAttribute("#counts-tab","aria-selected"),"true");

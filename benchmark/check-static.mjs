@@ -101,6 +101,12 @@ try {
   if (urls.boxes) await page.waitForSelector('html[data-boxes=ready]');
   assert.deepEqual(calls.sort(),Object.values(urls).sort());
   assert.ok(await page.locator(".record").count() > 0);
+  const repo = "https://github.com/gagagazan/better-bg-search";
+  assert.deepEqual(await page.locator(".repo-link").evaluateAll(links => links.map(a=>a.href)),[repo,repo,repo]);
+  assert.equal(await page.getAttribute(".site-credit a","href"),"https://a-zan.xyz/");
+  assert.equal(await page.locator('script[src^="http"]').count(),0);
+  assert.ok(await page.locator(".repo-link,.site-credit a").evaluateAll(links =>
+    links.every(a => a.target==="_blank" && a.relList.contains("noreferrer") && a.relList.contains("noopener"))));
   await page.tap("#scope");
   const notice = page.getByRole("link",{name:"MIT 许可证"});
   const licenseURL = origin + "/assets/" + bundle + "/LICENSE.txt";

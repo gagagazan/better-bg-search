@@ -40,6 +40,13 @@ async function dialogs(page, name) {
     await page.click(trigger);
     await page.waitForSelector(dialog + "[open]");
     await compare("open");
+    if (dialog === "#coverage") {
+      await page.evaluate(settle);
+      const close = page.locator("#coverage .close"), before = await close.boundingBox();
+      await page.click("#privacy-tab");
+      assert.deepEqual(await close.boundingBox(),before,"切换隐私页时关闭按钮应留在原位");
+      await compare("privacy");
+    }
     await page.keyboard.press("Escape");
     await page.waitForSelector(dialog + "[open]", {state:"detached"});
     await compare("close");
@@ -116,6 +123,9 @@ async function layout(width,classic) {
     await page.click("#picker");
     await page.click('[data-pick="'+theme+'"]');
     const key = theme+" "+width;
+    assert.equal(await page.isVisible(".utilities .repo-link"),width>960,key);
+    assert.equal(await page.isVisible("footer .repo-link"),width<=960,key);
+    assert.ok(await page.isVisible(".site-credit a"),key);
     await controls(page,key);
     await page.evaluate(() => window.scrollTo(0,215));
     await dialogs(page,key);

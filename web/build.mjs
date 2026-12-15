@@ -157,6 +157,7 @@ try {
     throw new Error("仅本地预览可指定局域网分享地址");
   const config = JSON.stringify({meta, urls, coverBase, previewHost}).replaceAll("<", "\\u003c");
   const blocks = {
+    repository: "https://github.com/gagagazan/better-bg-search",
     style: await source("style.css") + await source("themes/A.css"),
     icons: await source("icons.svg"), config, prefix, initial: cards(initial.rows.slice(0,12), terms, [], covers),
     count: number(initial.count), pages: number(initial.pages), top: urls.top, terms: urls.terms,

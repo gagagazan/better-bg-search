@@ -9,6 +9,7 @@ BBGS 自有代码和文档采用 [MIT 许可证](../LICENSE)。复制、修改�
 | [简繁字形表](../web/han.js) | 使用 [ICU](https://github.com/unicode-org/icu/blob/main/LICENSE) 79.1 的 `uconv -x Traditional-Simplified` 离线生成，构建时按目录与个人标签拆分 | Copyright © 1991–2026 Unicode, Inc.，[Unicode License v3](https://www.unicode.org/license.txt) |
 | [二维码生成器](../web/share-qr.js) | 在浏览器里把清单或「夯拉榜」的分享链接写进图片，基于 [Project Nayuki 的 QR Code generator](https://www.nayuki.io/page/qr-code-generator-library)，在[上游 JavaScript 文件](https://www.nayuki.io/res/qr-code-generator-library/qrcodegen.js) 末尾添加 ES 模块导出 | Copyright (c) Project Nayuki，MIT |
 | [Powered by BGG 标志](../web/powered-by-bgg.png) | 页脚链接至 [BoardGameGeek](https://boardgamegeek.com/)，标志原文件来源见 [BGG 指南](bgg.md) | BoardGameGeek 署名素材，独立于项目源码许可 |
+| [GitHub 标志](../web/icons.svg) | 链接至 [BBGS 源码仓库](https://github.com/gagagazan/better-bg-search) | [GitHub 品牌标志](https://github.com/logos)，不属于项目自有代码 |
 
 简繁字形表和二维码库的完整许可文本保存在各自源文件的开头。[静态构建](../web/build.mjs) 会把这两份声明分别保留在生成后的 `query.js` 和 `share-qr.js` 中。BBGS 自有代码的 MIT 许可全文也会随站点放在同一资源目录的 `LICENSE.txt` 里，页面访客可以从页脚「数据与隐私」打开查看。
 

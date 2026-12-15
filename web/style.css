@@ -195,8 +195,11 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .rule-tags span {color:var(--text);font-weight:550}
 .rule-tags+.note {margin-top:7px}
 .sheet .players-note {margin:12px 0}
-#coverage {height:512px;font-variant-numeric:tabular-nums}
-#coverage:has(.query-summary) {height:664px}
+/* Keep the tabs and close control in place as shorter content fits below. */
+#coverage {--extent:476px;--inset:22px;font-variant-numeric:tabular-nums;
+  margin-block-start:max(var(--inset),50dvh - var(--extent)/2);
+  max-height:min(var(--extent),100dvh - 2*var(--inset))}
+#coverage:has(.query-summary) {--extent:656px}
 #coverage .sheet-head {padding-block:6px 0;border-bottom:1px solid var(--line)}
 #coverage .guide-nav {gap:clamp(18px,6vw,30px);border:0;padding:0}
 #coverage .guide-nav button {font-size:16px;padding:13px 0;min-height:48px}
@@ -204,8 +207,10 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 #coverage h3 {margin:0;font-size:16px}
 #coverage p {line-height:1.6;text-wrap:pretty;margin-top:5px}
 #coverage .sheet-body>section+section {border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
-.backup-head {display:flex;align-items:center;justify-content:space-between;gap:8px}
-#privacy-backup {color:var(--accent);font-size:14px;font-weight:550;min-height:40px;margin-block:-8px}
+.privacy-head {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.privacy-head :is(button,a) {color:var(--accent);font-size:14px;font-weight:550;min-height:40px;margin-block:-8px}
+#coverage #privacy>section+section {padding-top:18px;margin-top:18px}
+#coverage #privacy p {margin-top:8px}
 #privacy :is(a,button):hover {text-decoration:underline;text-underline-offset:3px}
 #coverage details {margin:0;border:0}
 #coverage summary {min-height:36px;padding:9px 0 4px;font-size:14px}
@@ -304,9 +309,9 @@ dialog .links .icon {width:15px;height:15px}
   .rules-list button,.rule-tags button {grid-template-columns:43px 1fr auto}
   .examples button[data-example] {gap:4px 7px;padding:13px 0}
   .desktop-tip {display:none}
-  #coverage {height:574px}
-  #counts:not(:has(.query-summary)) .inventory div {padding-top:16px}
-  #coverage:has(.query-summary) {height:680px}
+  #coverage {--extent:506px;--inset:14px}
+  #counts:not(:has(.query-summary)) .inventory div {padding-top:13px}
+  #coverage:has(.query-summary) {--extent:680px}
   .inventory div {padding-top:9px}
   .syntax-note {padding:10px 12px}
   .inventory dd:not(.note) {font-size:17px}
@@ -496,11 +501,23 @@ html[data-variant=B] #collection :is(.record,#columns) {padding-right:34px}
 .pager input {border-bottom:1px solid var(--rule);width:59px}
 .pager form {gap:8px}
 .pager button:hover {color:var(--accent);background:var(--tint)}
-footer {padding-bottom:32px;gap:18px;align-items:center;flex-wrap:wrap}
+footer {padding-bottom:20px;gap:16px;align-items:center;flex-wrap:wrap}
 .bgg-credit {display:inline-flex;align-items:center;padding:4px 6px;border-radius:3px}
 [data-theme=dark] .bgg-credit {background:#fff}
 .bgg-credit img {display:block;max-width:100%;height:auto}
 #scope {min-height:36px}
+.repo-link svg {width:18px;height:18px}
+.utilities .repo-link,footer .repo-link {width:30px;height:36px;color:var(--text)}
+.utilities .repo-link:hover,footer .repo-link:hover {color:var(--accent)}
+footer .repo-link {display:none}
+.site-credit {display:flex;align-items:center;justify-content:center;gap:10px;flex-basis:100%;
+  border-top:1px solid var(--line);padding-top:12px;color:var(--sub);font-size:14px}
+.site-credit a {min-height:36px}
+@media (max-width:960px) {
+  .utilities .repo-link {display:none}
+  footer .repo-link {display:inline-flex;flex:none;width:36px}
+  footer {column-gap:clamp(8px,3vw,16px)}
+}
 @media (min-width:901px) {
   .mast {padding-top:10px;gap:clamp(24px,2.85vw,52px)}
   #home {column-gap:12px}
