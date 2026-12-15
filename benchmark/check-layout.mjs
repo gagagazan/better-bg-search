@@ -73,6 +73,20 @@ async function controls(page, name) {
   if (problems.length) issues.push([name,...problems]);
 }
 
+// Jump straight to the footer after a search. Estimated heights on invisible
+// cards must not move the button between scrolling it into view and tapping.
+async function footer(page, name) {
+  for (const q of ["rp2 60m !x", ""]) {
+    await page.fill("#query",q);
+    await page.waitForSelector("#results[aria-busy=false]");
+    await page.tap("#scope");
+    await page.waitForSelector('#coverage[open] details[open] a[href$="LICENSE.txt"]',
+      {timeout:1500}).catch(() => issues.push([name,"footer",q]));
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.scrollTo(0,0));
+  }
+}
+
 async function layout(width,classic) {
   const page = await browser.newPage({viewport:{width,height:900},reducedMotion:"reduce",
     isMobile:width < 800,hasTouch:width < 800});
@@ -113,6 +127,7 @@ async function layout(width,classic) {
     if (width <= 960) await page.click("#picking button");
     await page.click('#library [data-action="close"]');
     await page.waitForSelector("#library", {state:"hidden"});
+    if (width < 800) await footer(page,key);
   }
   console.log(width,"px · gutter",gutter,"px",JSON.stringify(issues.filter(row => row[0].includes(String(width)))));
   await page.close();
@@ -122,7 +137,7 @@ try {
   await layout(1440,true);
   await layout(390,false);
   assert.deepEqual(issues,[]);
-  console.log("五套主题的弹窗、滚动位置、书签和编辑按钮边界与点击区域通过");
+  console.log("五套主题的弹窗、滚动位置、页脚、书签和编辑按钮点击检查通过");
 } finally {
   await browser.close();
   server.close();

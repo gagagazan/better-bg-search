@@ -252,7 +252,6 @@ function submit(random = false) {
   $("#random").disabled = true;
   results.setAttribute("aria-busy", "true");
 }
-let typingTimer;
 function update(q, typing = false) {
   if (html.dataset.library === "shared") library.leaveShare();
   const scroll = window.scrollY;
@@ -260,14 +259,7 @@ function update(q, typing = false) {
   state.page = 1;
   waitingForId = null;
   hideMenu();
-  // Render the visible rows immediately. Allow roughly one frame for them
-  // before settling offscreen heights so a jump to the footer stays put.
   if (!typing) hideOptions();
-  else {
-    results.toggleAttribute("data-typing",true);
-    clearTimeout(typingTimer);
-    typingTimer = setTimeout(() => results.removeAttribute("data-typing"),24);
-  }
   submit();
   if (scroll > 0) window.scrollTo(0, 0);
 }
@@ -292,7 +284,16 @@ function invalid(message) {
 // Keep at most a few pages of rendered cards. Backspacing or toggling a filter
 // can then reuse the original nodes, including any already decoded cover.
 const rendered = new Map();
+let layoutFrame;
 function draw(rows, active, seeded) {
+  // Start with the actual result, regardless of how long the worker took.
+  // Paint visible rows first, then settle offscreen heights before a jump
+  // to the footer. A newer draw owns the next frame.
+  cancelAnimationFrame(layoutFrame);
+  results.toggleAttribute("data-first-frame",true);
+  layoutFrame = requestAnimationFrame(() => {
+    layoutFrame = requestAnimationFrame(() => results.removeAttribute("data-first-frame"));
+  });
   const key = active.join(",") + "/";
   if (seeded) {
     for (const card of results.children) rendered.set(key + card.dataset.id, card);

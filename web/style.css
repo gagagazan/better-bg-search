@@ -408,7 +408,7 @@ body {min-width:300px;background:var(--paper);padding-bottom:env(safe-area-inset
   scroll-margin-top:calc(var(--head) + 3px);scroll-margin-bottom:12px;
   font-variant-numeric:tabular-nums;overflow-wrap:anywhere;contain:layout style paint;contain-intrinsic-block-size:auto 60px;
 }
-:where(#results[data-typing]) .record {content-visibility:auto}
+:where(#results[data-first-frame]) .record {content-visibility:auto}
 /* WebKit can leave absolutely positioned grid children at 0 × 0 when the
    second column opens. Keep containment, but lay out the split view. */
 @supports (font: -apple-system-body) {
