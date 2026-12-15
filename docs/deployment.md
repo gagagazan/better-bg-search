@@ -1,0 +1,99 @@
+# 部署静态站点
+
+BBGS 在构建机上生成 HTML、前端脚本和分段索引，线上只需要静态文件托管。检索、排序和分页都由浏览器里的 Web Worker 完成，不需要 Pages Functions、云端 Worker 或数据库。
+
+下文以 `bbgs` 和计划使用的 `bbgs.a-zan.xyz` 为例。部署时请换成自己的项目名和域名。
+
+## 准备构建产物并本机预览
+
+按你的发布目标选择对应的构建命令。真实数据需要先按 [BGG 指南](bgg.md) 准备好本地快照。
+
+| 发布用途 | 在项目根目录执行 | 生成的上传目录 |
+| --- | --- | --- |
+| 演示或测试域名 | `npm run build:demo` | `.benchmark/pages-demo/`，仅含 34 款虚构样本 |
+| 已获分发授权的真实目录 | `npm run build` | `dist/`，包含静态索引 |
+| 页面与索引分开托管 | 见下文 R2 方案 | 页面在 `dist/`，索引在 `.data/web-r2/` |
+
+项目的 [MIT 许可证](../LICENSE) 只涵盖 BBGS 自有代码和文档，不改变真实数据、中文名映射或封面的授权属性。完整静态索引可以直接下载，发布前务必先核实数据、中文映射和封面的许可范围。标准构建默认用游戏名首字代替封面。要显示图片，可在构建时指定下文的 `--cover-url`。
+
+只上传表格中指定的文件。不要把项目根目录、整个 `.data/` 或 `.benchmark/`、原始响应、SQLite 数据库、用户备份、密钥或本地预览包放到公网。
+
+初次部署建议先把网页和索引放在同一个 Pages 项目里，省去额外的跨域配置。根据 [Pages 限制](https://developers.cloudflare.com/pages/platform/limits/)，单个静态文件不能超过 25 MiB。构建后可以先在本机检查体积并启动只读预览。
+
+~~~sh
+npm run build
+find dist -type f -size +26214400c -print
+npm run preview
+~~~
+
+浏览器模块、Worker 和数据请求需要 HTTP 或 HTTPS 环境。启动预览后打开[本地站点](http://127.0.0.1:4173/)，也可以用 `python3 -m http.server 8080 --bind 127.0.0.1 --directory dist` 之类的普通静态服务器验证。如果要检查演示构建，改用 `node web/serve.mjs .benchmark/pages-demo` 启动预览。
+
+打开页面后，确认首页加载、分享链接以及 `rp2 60m !x` 的结果是否正常。测试依赖就绪后，再运行 `npm run check:static` 在本机模拟跨域、压缩和封面失败重试。
+
+## 上传到 Cloudflare Pages
+
+下面采用 [Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) 方式发布。这样做的好处是能在本地提前构建，采集密钥和真实数据都不必放进代码仓库。Cloudflare 目前不支持把 Direct Upload 项目切换为 Git 集成，如果打算让 Pages 从 Git 自动构建，建项目时就要选对方式。
+
+1. 在准备发布的机器上登录 Cloudflare 并创建项目，已有 Pages 项目可以跳过创建这一步。
+
+~~~sh
+npx wrangler login
+npx wrangler pages project create bbgs --production-branch main
+~~~
+
+2. 先把虚构样本部署到预览分支试跑一遍，注意预览地址默认也可能对外开放。
+
+~~~sh
+npm run build:demo
+npx wrangler pages deploy .benchmark/pages-demo --project-name bbgs --branch demo
+~~~
+
+3. 确认正式目录已取得分发授权，且 `dist/` 是本次刚刚生成的版本，再用 [Wrangler 的 Pages 命令](https://developers.cloudflare.com/workers/wrangler/commands/pages/) 部署到生产分支。
+
+~~~sh
+npx wrangler pages deploy dist --project-name bbgs --branch main
+~~~
+
+构建脚本会把[缓存规则](../web/_headers)复制到站点根目录。按照默认规则，HTML 每次重新验证，带内容哈希的资源和索引可以缓存一年。如果修改了规则，按 [Pages 响应头](https://developers.cloudflare.com/pages/configuration/headers/) 核对线上返回值。
+
+## 绑定域名与迁移资料
+
+1. 进入 Cloudflare 的 Workers & Pages，打开对应项目，在 **Custom domains** 里添加目标域名，例如计划中的示例域名 `bbgs.a-zan.xyz`。
+2. 如果主域名已经托管在同一个 Cloudflare 账户下，确认系统生成的 DNS 记录即可。使用外部 DNS 时，按控制台提示给子域名添加 CNAME，指向项目分配的 `*.pages.dev` 地址。先在 Pages 完成绑定，再配置 DNS，具体步骤见[自定义域名](https://developers.cloudflare.com/pages/configuration/custom-domains/)。
+3. 域名和证书生效后，访问 HTTPS 主页，核对资源路径以及分享图片里二维码指向的域名，再用手机打开一条带检索条件的链接试一下。
+
+清单、「夯拉榜」、个人标签和「常用检索」都保存在当前站点的浏览器本地存储里。只要更换了域名、协议或端口，本地数据就会互相独立。迁移前先在旧站点的「我的桌游」里找到「导入导出」，下载 JSON 或复制文本，再到新站点导入恢复。
+
+## 把索引单独放到 R2（可选）
+
+如果希望单独管理索引缓存和流量，可以把索引放到单独的 R2 桶，桶里只放已确认可以公开的文件。以下用 `data.example.org` 和前缀 `bbgs/` 举例。
+
+1. 为 R2 桶[绑定自定义域名](https://developers.cloudflare.com/r2/buckets/public-buckets/)，并按照 [R2 CORS](https://developers.cloudflare.com/r2/buckets/cors/) 允许真实站点来源发起读取请求。需要预览环境时，把对应的确切来源一并加入列表。
+
+~~~json
+[
+  {
+    "AllowedOrigins": ["https://bbgs.a-zan.xyz"],
+    "AllowedMethods": ["GET", "HEAD"]
+  }
+]
+~~~
+
+2. 在本地生成分离构建。这条命令会刷新 `dist/`，同一轮发布只选一种构建方式。
+
+~~~sh
+npm run build -- --data-url=https://data.example.org/bbgs/
+~~~
+
+如果要同时使用已获授权的自有封面图床，构建时加上 `--cover-url=https://images.example.org/games/`。封面文件按 `<BGG ID>.webp` 存放，图床同样需要允许页面来源通过 CORS 读取，浏览器才能在导出「夯拉榜」或清单分享图时把封面画进图片。
+
+3. 先上传 `.benchmark/web-dist.json` 里 `urls` 引用的文件，保持文件名和路径不变。`.data/web-r2/` 下的 `.json` 文件已经是 Brotli 压缩后的字节，按 [R2 对象命令](https://developers.cloudflare.com/workers/wrangler/commands/r2/) 或所用上传工具配置下面三项响应头。
+
+| 响应头 | 值 |
+| --- | --- |
+| `Content-Type` | `application/json` |
+| `Content-Encoding` | `br` |
+| `Cache-Control` | `public, max-age=31536000, immutable` |
+
+4. 在请求头里带上页面的 `Origin` 去请求实际索引 URL，确认允许跨域读取并且浏览器能正常解压。单目录构建生成的 `dist/data/` 是未压缩的普通 JSON，不要给它手动加上 `Content-Encoding: br`。
+5. 确认新索引可以正常读取后再发布 `dist/`。已经打开网页的访客还会继续请求上一版索引，保留旧的带哈希文件可以避免更新或回退期间缺文件。
