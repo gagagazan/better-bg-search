@@ -2,9 +2,24 @@ import {compile, dictionary, fold} from "./query.js";
 import {Masks, position} from "./masks.js";
 
 export const pageSize = 24;
+const fields = ["minPlayers", "maxPlayers", "minTime", "time", "weight", "weightVotes",
+  "recommended", "best", "category", "mechanic"];
 
 // Keep the catalog columnar. Only the current page travels to the UI as objects.
 export function prepare(data) {
+  if (data.extra) {
+    const {rows} = data.extra;
+    if (rows.length > 65535 || fields.some(key => data.extra[key]?.length !== rows.length))
+      throw new Error("扩展详情列长度不符");
+    const slot = new Uint16Array(data.id.length);
+    for (let j = 0; j < rows.length; j++) {
+      const i = rows[j];
+      if (!Number.isInteger(i) || data.expansion[i] !== 1 || (j && rows[j-1] >= i))
+        throw new Error("扩展详情与目录不符");
+      slot[i] = j + 1;
+    }
+    data.slot = slot;
+  }
   const lower = data.name.map(name => /[^\x00-\x7f]/.test(name) ? fold(name) : name.toLowerCase());
   const search = lower.slice();
   for (const [i, title] of Object.entries(data.display ?? {})) {
@@ -18,11 +33,11 @@ export function prepare(data) {
 
 export function project(data, i, query = {}) {
   const row = {};
-  for (const key of ["id", "name", "display", "year", "rank", "average", "geek", "votes", "stone",
-    "expansion", "minPlayers", "maxPlayers", "minTime", "time", "weight", "weightVotes",
-    "recommended", "best", "category", "mechanic"]) {
+  for (const key of ["id", "name", "display", "year", "rank", "average", "geek", "votes", "stone", "expansion"]) {
     row[key] = data[key]?.[i];
   }
+  const detail = data.extra || data, j = data.extra ? data.slot[i] - 1 : i;
+  for (const key of fields) row[key] = detail[key]?.[j];
   if (data.box === null) row.waitingForBoxes = true;
   else row.box = query.matchBox?.(data, i) ?? data.box[i]?.[0];
   return row;
@@ -41,16 +56,18 @@ function scan(data, offset, test, matches) {
 const types = {expansion: [0, 1, null], box: {}};
 export class Search {
   constructor(top, meta, terms) {
-    this.top = prepare(top);
+    this.missing = new Set(meta.missingDetails);
+    this.top = prepare({...top, missing:this.missing});
     this.meta = meta;
     this.waitingForBoxes = !!meta.separateBoxes;
     if (this.waitingForBoxes && meta.boxes > meta.restBoxes) this.top.box = null;
-    this.missing = new Set(meta.missingDetails);
     this.dictionary = dictionary(terms);
     this.orders = new Map();
   }
 
   complete(rest) {
+    if ((rest.extra?.rows.length ?? 0) !== (this.meta.restDetails ?? 0))
+      throw new Error("扩展详情条数不符");
     this.rest = prepare(rest);
     if (this.meta.separateBoxes && this.meta.restBoxes) this.rest.box = this.restBoxes ?? null;
     this.masks = new Masks(this.rest);
@@ -112,6 +129,11 @@ export class Search {
     this.cache = null;
   }
 
+  pack(data, i) {
+    if (data === this.top) return Math.floor(i / 500);
+    if (data.slot?.[i]) return Math.ceil(this.meta.top / 500) + Math.floor((data.slot[i] - 1) / 500);
+  }
+
   // Resolve saved IDs without materializing another copy of the catalog.
   // Editor thumbnails need only titles and pack numbers. Fetch details on tap.
   resolve(ids, details = false) {
@@ -121,7 +143,7 @@ export class Search {
       const data = i >= 0 ? this.top : this.rest;
       if (!data || (i < 0 && (i = position(data, id)) < 0)) continue;
       const row = details ? project(data, i) : {id, name:data.name[i], display:data.display?.[i]};
-      if (data === this.top) row.pack = Math.floor(i / 500);
+      row.pack = this.pack(data, i);
       rows.push(row);
     }
     return rows;
@@ -137,27 +159,38 @@ export class Search {
     let randomCount = topCount;
     for (const i of this.missing) if (query.test(this.top, i)) randomCount--;
     let unknown = topUnknown, extra = 0, partial = false;
-    // For detail-only queries the rest of the catalog has exactly three possible
-    // outcomes, depending solely on expansion status. No need to scan 170k rows.
-    if (!query.needsCatalog && (!this.meta.restBoxes || !query.matchBox)) {
+    let scanRest = query.needsCatalog || (this.meta.restBoxes && query.matchBox);
+    let tailUnknown = 0, eligible = 0;
+    // A definite verdict with all detail fields unknown cannot change when
+    // filling in those fields. In particular !x stays on the top-only path.
+    if (!scanRest) {
       this.meta.restTypes.forEach((count, i) => {
         if (!count) return;
         const result = query.test(types, i);
         if (result) extra += count;
-        else if (result == null) unknown += count;
+        else if (result == null) tailUnknown += count;
+        if (i === 1 && this.meta.restDetails) {
+          if (result == null) scanRest = true;
+          else if (result) eligible = this.meta.restDetails;
+        }
       });
-      if (extra && this.rest && (sort !== "rank" || extra !== this.rest.id.length)) {
-        this.masks.scan(query.test, this.meta.top, hits);
-        extra = 0;
-      }
-    } else if (this.rest) {
-      unknown += this.masks.scan(query.test, this.meta.top, hits);
-    } else partial = this.meta.total > this.meta.top;
+    }
+    if (this.rest && (scanRest || (extra && (sort !== "rank" || extra !== this.rest.id.length)))) {
+      const result = this.masks.scan(query.test, this.meta.top, hits);
+      unknown += result.unknown;
+      eligible = result.detailed;
+      extra = 0;
+    } else if (scanRest) {
+      partial = this.meta.total > this.meta.top;
+      extra = 0;
+    } else unknown += tailUnknown;
+    randomCount += eligible;
     if (sort !== "rank") {
       if (extra) partial = true;
       this.order(hits, sort);
     }
-    this.cache = {text, sort, hits, count: hits.length + extra, unknown, topCount, topUnknown, randomCount, query, partial};
+    this.cache = {text, sort, hits, count: hits.length + extra, unknown, topCount, topUnknown,
+      randomCount, eligible, query, partial};
     return this.cache;
   }
 
@@ -166,7 +199,13 @@ export class Search {
     const key = descending ? sort.slice(1) : sort;
     const top = this.top[key], rest = this.rest?.[key], cut = this.meta.top;
     if (!["rank","average","votes","year","time","weight","geek"].includes(key)) throw new Error("排序字段无效");
-    const read = i => i < cut ? top[i] : rest?.[i - cut];
+    const packed = this.rest?.extra?.[key];
+    const read = i => {
+      if (i < cut) return top[i];
+      if (!packed) return rest?.[i - cut];
+      const slot = this.rest.slot[i - cut];
+      return slot ? packed[slot - 1] : null;
+    };
     const compare = (a, b) => {
       const left = read(a), right = read(b);
       if (left == null) return right == null ? a - b : 1;
@@ -180,7 +219,15 @@ export class Search {
     // Reuse a permutation for popular sorts, including when the filter changes.
     let order = this.orders.get(sort);
     if (!order) {
-      order = Uint32Array.from({length: this.meta.total}, (_, i) => i).sort(compare);
+      // Keep unknown values in catalog order at the end. A duration or
+      // complexity sort then compares only the small set of measured games.
+      order = new Uint32Array(this.meta.total);
+      let known = 0, end = order.length;
+      for (let i = order.length - 1; i >= 0; i--) {
+        if (read(i) == null) order[--end] = i;
+        else order[known++] = i;
+      }
+      order.subarray(0, known).sort(compare);
       if (this.orders.size >= 3) this.orders.delete(this.orders.keys().next().value);
       this.orders.set(sort, order);
     }
@@ -199,17 +246,29 @@ export class Search {
     const start = (current - 1) * pageSize;
     const end = Math.min(count, start + pageSize);
     const rows = [];
-    const pending = !random && (partial || (!this.rest && end > hits.length));
-    if (random && randomCount) {
-      // Other sort orders may interleave the two segments. Sample uniformly
-      // among eligible hits, without retrying or allocating a second hit list.
-      // On a redraw, only omit the previous game if it is still eligible.
-      const last = previousId && randomCount > 1 ? this.top.id.indexOf(previousId) : -1;
-      const omit = last >= 0 && !this.missing.has(last) && query.test(this.top, last) ? last : -1;
+    const pending = random ? !this.rest && (result.eligible > 0 || partial)
+      : partial || (!this.rest && end > hits.length);
+    if (random && !pending && randomCount) {
+      // Sample uniformly among matching rows with details. The previous game
+      // is omitted only if it remains eligible after a change of conditions.
+      let omit = -1;
+      if (previousId && randomCount > 1) {
+        const last = position(this.top, previousId);
+        if (last >= 0 && !this.missing.has(last) && query.test(this.top, last)) omit = last;
+        else if (this.rest?.extra) {
+          const other = position(this.rest, previousId);
+          if (this.rest.slot[other] && query.test(this.rest, other)) omit = this.meta.top + other;
+        }
+      }
       let skip = Math.floor(Math.random() * (randomCount - (omit >= 0 ? 1 : 0)));
-      for (const i of hits) {
-        if (i >= this.meta.top || i === omit || this.missing.has(i) || skip-- > 0) continue;
-        rows.push({...project(this.top, i, query), pack:Math.floor(i / 500)});
+      // An unfiltered tail in rank order is implicit, not materialized in hits.
+      const implicit = count > hits.length ? this.rest?.extra?.rows : null;
+      for (let n = 0; n < hits.length + (implicit?.length ?? 0); n++) {
+        const i = hits[n] ?? this.meta.top + implicit[n - hits.length];
+        const inTop = i < this.meta.top, j = inTop ? i : i - this.meta.top;
+        if (i === omit || (inTop ? this.missing.has(j) : !this.rest.slot?.[j]) || skip-- > 0) continue;
+        const data = inTop ? this.top : this.rest;
+        rows.push({...project(data, j, query), pack:this.pack(data, j)});
         break;
       }
     }
@@ -219,8 +278,9 @@ export class Search {
       const inTop = i < this.meta.top;
       const data = inTop ? this.top : this.rest;
       if (!data) break;
-      const row = project(data, inTop ? i : i - this.meta.top, query);
-      if (inTop) row.pack = Math.floor(i / 500);
+      const j = inTop ? i : i - this.meta.top;
+      const row = project(data, j, query);
+      row.pack = this.pack(data, j);
       rows.push(row);
     }
     return {count, unknown, topCount, topUnknown, randomCount, pages, page: current, rows, pending, active: [...query.active]};

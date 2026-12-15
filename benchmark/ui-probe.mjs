@@ -49,12 +49,15 @@ export function reference(top, rest, played) {
     let count = 0, unknown = 0;
     const ids = [];
     for (const part of [top,rest]) {
-      const votes = field === "推荐人数" ? part.recommended : part.best;
+      const columns = part.extra ?? part;
+      const votes = field === "推荐人数" ? columns.recommended : columns.best;
+      let next = 0;
       for (let i = 0; i < part.id.length; i++) {
         const id = part.id[i];
+        const slot = part.extra ? (part.extra.rows[next] === i ? next++ : -1) : i;
         if (played && !played.has(id)) continue;
         if (exclude && part.expansion[i] === 1) continue;
-        const max = part.time?.[i], ranges = votes?.[i];
+        const max = columns.time?.[slot], ranges = votes?.[slot];
         if (max != null && max > time) continue;
         if (ranges && !ranges.some((lo,j) => j % 2 === 0 && lo <= 2 && (ranges[j+1] ?? Infinity) >= 2)) continue;
         if (max == null || !ranges || (exclude && part.expansion[i] == null)) {

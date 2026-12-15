@@ -6,11 +6,12 @@
 
 | 脚本 | 职责 |
 | --- | --- |
-| [catalog.py](catalog.py) | 读取排名 CSV 或 ZIP，检查重复 ID，选出需要补充详情的本体 |
+| [catalog.py](catalog.py) | 读取排名 CSV 或 ZIP，检查重复 ID，按综合排名选本体，按玩家均分和出版年份选扩展 |
 | [collect.py](collect.py) | 分批向 BGG 发起请求，控制请求间隔、处理重试并保存本轮进度 |
 | [details.py](details.py) | 解析 XML 数据，提取社区推荐人数、最佳人数、类别和机制 |
 | [update.py](update.py) | 生成目录和玩法快照、更新报告以及当前版本清单 |
 | [versions.py](versions.py) | 单独读取出版版本，为尺寸筛选提供同一版本的长宽高 |
+| [expansions.py](expansions.py) | 分批补充最多一万款扩展的玩法和包装版本，单独保存进度 |
 | [web/export.py](../web/export.py) | 把 SQLite 快照整理成分段的浏览器索引 |
 | [web/build.mjs](../web/build.mjs) | 打包索引和前端，生成静态站点 |
 

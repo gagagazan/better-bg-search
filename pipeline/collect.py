@@ -132,8 +132,11 @@ def retry_delay(header):
             return 0
 
 
-def request_batch(db, run, ids, token, *, versions=False):
-    option = "versions=1" if versions else "stats=1"
+def request_batch(db, run, ids, token, *, versions=False, stats=None):
+    # Existing versions-only and stats-only jobs share the same rate limiter.
+    if stats is None:
+        stats = not versions
+    option = "&".join(key for key, enabled in (("stats=1", stats), ("versions=1", versions)) if enabled)
     route = f"/xmlapi2/thing?{option}&id=" + ",".join(map(str, ids))
     for attempt in range(4):
         wait_until = db.execute("SELECT MAX(wait_until) FROM requests").fetchone()[0]
@@ -176,7 +179,11 @@ def request_batch(db, run, ids, token, *, versions=False):
     raise RuntimeError(f"BGG Thing 重试后仍返回 HTTP {response_status}")
 
 
-def save_response(db, run, ids, body):
+def save_response(db, run, ids, body, *, with_versions=False):
+    if with_versions:
+        # A missing <versions> is different from an explicitly empty list.
+        from pipeline.versions import version_ids
+        version_ids(body, set(ids))
     root = ET.fromstring(body)
     if root.tag != "items":
         raise ValueError("BGG Thing 返回了意外的 XML")
@@ -206,7 +213,7 @@ def save_response(db, run, ids, body):
     return len(items)
 
 
-def collect(db, run, token):
+def collect(db, run, token, *, with_versions=False):
     pending = pending_ids(db, run)
     if pending and not token:
         print(f"本轮待采集 {len(pending):,} 款，需要 BGG 应用令牌", flush=True)
@@ -218,7 +225,9 @@ def collect(db, run, token):
     for offset in range(0, total, BATCH_SIZE):
         batch = pending[offset:offset + BATCH_SIZE]
         try:
-            count = save_response(db, run, batch, request_batch(db, run, batch, token))
+            options = {"stats": True, "versions": True} if with_versions else {}
+            body = request_batch(db, run, batch, token, **options)
+            count = save_response(db, run, batch, body, with_versions=with_versions)
         except (OSError, http.client.HTTPException, RuntimeError, ValueError, ET.ParseError) as exc:
             print(f"采集中断。{exc}", flush=True)
             break

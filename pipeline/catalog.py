@@ -56,3 +56,16 @@ def top_ids(rows):
     selected = (row for row in rows.values()
                 if row[7] == 0 and row[3] is not None and 1 <= row[3] <= TOP_RANK)
     return [row[0] for row in sorted(selected, key=lambda row: (row[3], row[0]))]
+
+
+EXPANSION_LIMIT = 10_000
+
+
+def expansion_ids(rows):
+    """Use raw player averages, then publication year and ID, never a synthetic rank."""
+    def order(row):
+        game_id, _, year, _, _, average = row[:6]
+        return (not average, -(average or 0), not year, -(year or 0), game_id)
+
+    eligible = (row for row in rows.values() if row[7] == 1)
+    return [row[0] for row in sorted(eligible, key=order)[:EXPANSION_LIMIT]]

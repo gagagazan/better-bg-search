@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from benchmark.data import BATCH_SIZE
-from pipeline.catalog import COLUMNS, read_catalog, top_ids
+from pipeline.catalog import COLUMNS, expansion_ids, read_catalog, top_ids
 from pipeline.collect import digest, prepare_round, save_response, state
 
 
@@ -78,6 +78,29 @@ def fixture(folder):
         for i, name in enumerate(["Tide Mill", "Sky Lanterns", "Tide Mill: East Wind", "Sky Lanterns: Moon"]):
             writer.writerow(dict(id=9_300_000 + i, name=name, rank=0, is_expansion=int(i >= 2),
                                  yearpublished=2025, usersrated=11, average=7))
+
+    # These two have no overall rank. Give only the first a player poll
+    # and measured edition so the demo can exercise unknowns and negation.
+    extra = ET.Element("items")
+    ids = expansion_ids(read_catalog(ranking))
+    for index, (game, name) in enumerate(zip(ids, ("潮汐磨坊：东风", "天灯：月华"), strict=True)):
+        item = ET.SubElement(extra, "item", id=str(game), type="boardgameexpansion")
+        ET.SubElement(item, "name", type="alternate", value=name)
+        ET.SubElement(item, "link", type="boardgamecategory", id="1042", value="Expansion for Base-game")
+        ET.SubElement(item, "link", type="boardgamemechanic", id="2023", value="Cooperative Game")
+        for key, value in (("minplayers", "2"), ("maxplayers", "5"), ("minplaytime", "30"), ("maxplaytime", "60")):
+            ET.SubElement(item, key, value=value)
+        ET.SubElement(ET.SubElement(item, "statistics"), "ratings")
+        versions = ET.SubElement(item, "versions")
+        if not index:
+            edition = ET.SubElement(versions, "item", id="9400001")
+            for key, value in (("length", "6"), ("width", "4"), ("depth", "1")):
+                ET.SubElement(edition, key, value=value)
+            poll = ET.SubElement(item, "poll-summary", name="suggested_numplayers")
+            ET.SubElement(poll, "result", name="recommmendedwith", value="Recommended with 2 players")
+    with state(folder / "bgg-expansions") as db:
+        prepare_round(db, "demo", digest(ranking), ids)
+        save_response(db, "demo", ids, ET.tostring(extra, encoding="utf-8"), with_versions=True)
 
     output = folder / "bgg-versions-demo"
     output.mkdir()

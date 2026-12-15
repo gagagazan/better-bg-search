@@ -612,3 +612,150 @@ test("localized display titles stay searchable alongside aliases and the origina
     assert.match(view,/class="copy-name"[^>]*>Brass: Birmingham<\/button><\/p>/);
   }
 });
+
+function expansions() {
+  const meta = {top:4, total:44, restTypes:[36,4,0], missingDetails:[3], details:6,
+    expansionDetails:3, restDetails:3, boxes:2, restBoxes:2, separateBoxes:true};
+  const catalog = {
+    id:Array.from({length:40},(_,i) => 100+i),
+    name:Array.from({length:40},(_,i) => "Extra " + i),
+    rank:Array(40).fill(null), expansion:Array.from({length:40},(_,i) => +[1,5,31,37].includes(i)),
+    average:Array(40).fill(7), alias:{31:["Bonus Card"]}, display:{31:"特别篇"}, stone:{31:701}, box:{},
+    extra:{rows:[1,31,37],minPlayers:[1,1,3],maxPlayers:[4,2,6],minTime:[30,10,null],time:[70,45,null],
+      weight:[3.2,2,null],weightVotes:[6,1,0],recommended:[null,[1,2],[3,4]],best:[null,[2,2],[4,4]],
+      category:[[1039],null,[1039]],mechanic:[null,[2023],[3002]]},
+  };
+  const boxes = [Array.from({length:36},(_,i) => i===5?1:i===35?2:0),
+    [401,402,403],[12000,21000,8000],[21000,8000,28000],[1200,2400,4600]];
+  return {index:new Search(structuredClone(top),meta,terms),catalog,boxes};
+}
+
+test("packed expansions preserve the original order, unknowns and the !x fast path", () => {
+  const {index,catalog,boxes} = expansions();
+  assert.equal(index.page({q:"rp2 60m !x"}).pending,false);
+  assert.equal(index.page({q:"rp2 60m"}).pending,true);
+  assert.equal(index.page({q:"扩展"}).pending,true);
+  assert.equal(index.page({}).randomCount,6);
+  assert.equal(index.page({random:true}).pending,true);
+  index.complete(catalog);
+  const search = (q,sort) => index.page({q,sort});
+  const ids = (q,sort) => search(q,sort).rows.map(x => x.id);
+  assert.deepEqual(ids("扩展"),[101,105,131,137]);
+  assert.deepEqual(ids("有详情"),[20,21,22,101,131,137]);
+  assert.deepEqual(ids("扩展 有详情"),[101,131,137]);
+  assert.deepEqual(ids("扩展 !有详情"),[105]);
+  assert.equal(search("!有详情").randomCount,0);
+  assert.equal(search("有详情").unknown,0);
+  assert.equal(search("!有详情").count,38);
+  assert.ok(suggestions("有详",terms).some(s => s.value==="有详情"));
+  assert.deepEqual(ids("扩展 p2"),[101,131]);
+  assert.deepEqual(ids("扩展 !p2"),[137]);
+  assert.equal(search("扩展 !p2").unknown,1);
+  assert.deepEqual(ids("扩展 !合作"),[137]);
+  assert.equal(search("扩展 !合作").unknown,2);
+  assert.deepEqual(ids("rp2 60m"),[20,131]);
+  assert.deepEqual(ids("rp2 60m !x"),[20]);
+  assert.deepEqual(ids("扩展|合作"),[20,21,101,105,131,137]);
+  assert.deepEqual(ids("扩展","-time"),[101,131,105,137]);
+  assert.deepEqual(ids("扩展","weight"),[131,101,105,137]);
+  assert.deepEqual(ids("名称:特别篇"),[131]);
+  assert.deepEqual(ids('"Bonus Card" m:合作'),[131]);
+  assert.equal(index.page({page:2}).rows[11].id,131);
+  const row = search("扩展 bp2").rows[0];
+  assert.equal(row.rank,null);
+  assert.equal(row.pack,1);
+  assert.equal(row.stone,701);
+  assert.equal(row.waitingForBoxes,true);
+  assert.equal(search("扩展 长<=10").waitingForBoxes,true);
+  index.setBoxes(boxes);
+  assert.deepEqual(ids("扩展 长<=10 宽<=10"),[]);
+  assert.equal(search("扩展 长<=10 合作").rows[0].box[0],403);
+  assert.deepEqual(ids("扩展 !长<=10"),[101,131]); // 131 also has a 21 cm edition.
+  assert.deepEqual(index.resolve([105,131]).map(r => r.pack),[undefined,1]);
+  assert.equal(index.resolve([131],true)[0].box[0],402);
+  assert.equal(index.resolve([131],true)[0].time,45);
+  index.setPersonal([[105,["已玩"]],[131,["已玩"]]]);
+  assert.deepEqual(ids("@已玩 扩展 rp2"),[131]);
+  assert.equal(search("@已玩").randomCount,1);
+  assert.match(coverage(index.meta,search("扩展"),true),/本体按综合排名收录 3 款，扩展按玩家均分收录 3 款/);
+});
+
+test("random draws include each detailed expansion exactly once and skip the previous one", t => {
+  const {index,catalog,boxes} = expansions();
+  index.setBoxes(boxes);
+  index.complete(catalog);
+  const random = t.mock.method(Math,"random");
+  for (const [q,all] of [["",[20,21,22,101,131,137]],["扩展",[101,131,137]],["!扩展",[20,21,22]],
+    ["扩展 rp2",[131]],["!扩展|合作",[20,21,22,131]],["扩展 长<=10",[131]]]) {
+    for (const sort of ["rank","-weight","time","-average"]) for (const previousId of [0,20,105,131,137,999]) {
+      const eligible = all.filter(id => all.length === 1 || id !== previousId);
+      const sample = eligible.map((_,i) => {
+        random.mock.mockImplementationOnce(() => (i+0.5)/eligible.length);
+        const result = index.page({q,sort,random:true,previousId});
+        assert.equal(result.randomCount,all.length);
+        const [row] = result.rows;
+        assert.equal(row.pack,+(row.id>=100));
+        return row.id;
+      });
+      assert.deepEqual(sample.sort((a,b) => a-b),eligible,q + " " + sort);
+    }
+  }
+});
+
+test("reject inconsistent detail rows and protect the boundary between cover packs", () => {
+  for (const rows of [[1,31],[1,1,37],[1,31,39],[1,37,31],[1,31,401]]) {
+    const {index,catalog} = expansions();
+    catalog.extra.rows = rows;
+    assert.throws(() => index.complete(catalog), /扩展详情/);
+  }
+  const {index,catalog} = expansions();
+  index.complete(catalog);
+  assert.equal(index.pack({slot:[500,501]},0),1);
+  assert.equal(index.pack({slot:[500,501]},1),2);
+});
+
+test("sorting a full catalog keeps unmeasured and equal values in rank order", () => {
+  const {index,catalog} = expansions();
+  const size = 30003;
+  index.meta.total = size + 4;
+  index.meta.restTypes = [size - 4,4,0];
+  catalog.id = Array.from({length:size},(_,i) => i+100);
+  catalog.name = Array(size).fill("Extra");
+  catalog.expansion.push(...Array(size-40).fill(0));
+  catalog.rank = Array(size).fill(null);
+  catalog.extra.weight[1] = top.weight[0];
+  index.complete(catalog);
+  for (const sort of ["weight","-weight","time","-time","weight"]) {
+    const key = sort.replace("-","");
+    const read = i => i<4 ? top[key][i] : catalog.extra[key][catalog.extra.rows.indexOf(i-4)];
+    const expected = Array.from({length:size+4},(_,i) => i);
+    expected.sort((a,b) => {
+      const left = read(a), right = read(b);
+      return left == null ? +(right != null) : right == null ? -1 : (sort[0]==="-" ? right-left : left-right);
+    });
+    assert.deepEqual(index.search("",sort).hits,expected);
+    assert.deepEqual(index.search("扩展",sort).hits,[5,35,9,41].sort((a,b) => expected.indexOf(a)-expected.indexOf(b)));
+  }
+});
+
+test("edition filters refine only uncertain rows, even without gameplay details", () => {
+  const {index,catalog,boxes} = expansions();
+  index.meta.boxes = index.meta.restBoxes = 3;
+  boxes[0].push(1);
+  for (const [i,value] of [404,9000,12000,2000].entries()) boxes[i+1].push(value);
+  index.complete(catalog);
+  index.setBoxes(boxes);
+  const ids = q => index.page({q}).rows.map(r=>r.id);
+  assert.deepEqual(ids("长<=10"),[131,132]);
+  assert.deepEqual(ids("!有详情 长<=10"),[132]);
+  assert.deepEqual(ids("扩展|长<=10"),[101,105,131,132,137]);
+  assert.deepEqual(ids("!扩展 长<=10"),[132]);
+  assert.deepEqual(ids("!(扩展|长<=10)"),[]);
+  assert.deepEqual(ids("长<=10 宽<=15"),[132]);
+  assert.deepEqual(ids("扩展 长<=10 宽<=15"),[]);
+  assert.deepEqual(ids("!有详情 长<=10"),[132]);
+  boxes[2][3] = 14000;
+  index.setBoxes(boxes);
+  assert.deepEqual(ids("!有详情 长<=10"),[]);
+  assert.deepEqual(ids("!(扩展|长<=10)"),[132]);
+});

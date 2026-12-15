@@ -56,6 +56,7 @@ try {
     "--out", data, "--source", "虚构的离线演示数据"]);
   run("python3", ["-B", "-m", "pipeline.versions", join(data, "ranking.csv"),
     "--out", join(data, "bgg-versions-demo")]);
+  run("python3", ["-B", "-m", "pipeline.expansions", join(data, "ranking.csv"), "--run", "demo", "--out", data]);
   run(process.execPath, [await prepareDemo(), "--manifest", join(data, "current.json")]);
 
   const {meta, urls} = await json(join(work, ".benchmark/web-dist.json"));
@@ -72,8 +73,11 @@ try {
   assert.equal(search.page({q:"类别:动物 机制:手牌管理"}).count, 2);
   assert.ok(search.page({q:"长<=30 宽<=25 高<=8"}).count > 0);
   assert.equal(search.page({q:"有集石"}).count, 0);
-  assert.equal(meta.details, 30);
-  assert.equal(meta.boxes, 23);
+  assert.equal(meta.details, 32);
+  assert.equal(meta.boxes, 24);
+  assert.equal(search.page({q:"扩展 有详情"}).randomCount, 2);
+  assert.equal(search.page({q:"扩展 rp2"}).unknown, 1);
+  assert.equal(search.page({q:"扩展 rp2 长<=20"}).rows[0].display, "潮汐磨坊：东风");
   console.log("虚构样本 · " + meta.total + " 款桌游 · " + meta.details + " 款有详情 · " + meta.boxes + " 款有包装尺寸");
   console.log("推荐双人、最长 60 分钟、排除扩展 · " + result.count + " 款符合 · " + result.unknown + " 款资料不足");
   if (build) {

@@ -122,12 +122,14 @@ export function coverage(meta, result, filtered, demo = false) {
   const dates = date("索引更新", meta.indexDate, "检索文件生成日期") +
     (meta.rankDate ? date("排名快照", meta.rankDate, "榜单对应日期") :
       date("排名归档", meta.archiveDate, "仅表示文件保存日期"));
-  const scope = meta.top < meta.total ? "前 " + number(meta.top) + " 名的" : "";
+  const scope = meta.expansionDetails
+    ? "本体按综合排名收录 " + number(meta.details - meta.expansionDetails) + " 款，扩展按玩家均分收录 " + number(meta.expansionDetails) + " 款。"
+    : (meta.top < meta.total ? "前 " + number(meta.top) + " 名的" : "") + "人数、时长、重度和标签。";
   return summary + `<section>
     <h3>目录收录</h3>
     <dl class="inventory">
       ${item("全部桌游", meta.total, "含扩展，可查名称、年份、排名和评分。")}
-      ${item("玩法详情", meta.details, scope + "人数、时长、重度和标签。")}
+      ${item("玩法详情", meta.details, scope)}
       ${item("包装尺寸", meta.boxes, "至少一个版本有完整的长、宽、高（厘米）。")}
     </dl>
     </section>

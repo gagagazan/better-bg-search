@@ -33,9 +33,13 @@ function build(data, test) {
     if (n & 31) no[no.length - 1] &= 0xffffffff >>> (32 - (n & 31));
     return test.exclude ? {yes:no, no:yes, personal:true} : {yes, no, personal:true};
   }
-  if (test.detail && !data.time) return result;
-  for (let i = 0; i < n; i++) {
-    const answer = test(data, i);
+  if (test.detail && !data.time && !data.extra) return result;
+  // Every other row is unknown for a gameplay term, positive or negated.
+  const packed = test.detail && data.extra;
+  const length = packed ? packed.rows.length : n;
+  for (let j = 0; j < length; j++) {
+    const i = packed ? packed.rows[j] : j;
+    const answer = test(packed || data, j);
     if (answer === true) result.yes[i >>> 5] |= 1 << (i & 31);
     else if (answer === false) result.no[i >>> 5] |= 1 << (i & 31);
   }
@@ -51,11 +55,33 @@ export class Masks {
   constructor(data) {
     this.data = data;
     this.cache = new Map();
+    if (data.extra) {
+      this.detailed = new Uint32Array(Math.ceil(data.id.length / 32));
+      for (const i of data.extra.rows) this.detailed[i >>> 5] |= 1 << (i & 31);
+    }
   }
   clearPersonal() {
     for (const [key, value] of this.cache) if (value.personal) this.cache.delete(key);
   }
   evaluate(node) {
+    if (node.unboxed) {
+      // Evaluate the query with unknown measurements first. Only undecided
+      // games with actual editions need the more expensive same-edition test.
+      const base = this.evaluate(node.unboxed);
+      const yes = base.yes.slice(), no = base.no.slice();
+      if (this.boxes !== this.data.box) {
+        this.boxes = this.data.box;
+        this.boxRows = Object.keys(this.boxes).map(Number);
+      }
+      for (const i of this.boxRows) {
+        const k = i >>> 5, bit = 1 << (i & 31);
+        if ((yes[k] | no[k]) & bit) continue;
+        const answer = node(this.data, i);
+        if (answer === true) yes[k] |= bit;
+        else if (answer === false) no[k] |= bit;
+      }
+      return {yes, no};
+    }
     if (node.word != null) {
       const hit = this.cache.get(node.word);
       if (hit) return hit;
@@ -87,13 +113,14 @@ export class Masks {
   }
   scan(test, offset, hits) {
     const {yes, no} = this.evaluate(test);
-    let unknown = this.data.id.length;
+    let unknown = this.data.id.length, detailed = 0;
     for (let k = 0; k < yes.length; k++) {
       unknown -= countBits(yes[k] | no[k]);
+      if (this.detailed) detailed += countBits(yes[k] & this.detailed[k]);
       for (let bits = yes[k]; bits; bits &= bits - 1) {
         hits.push(offset + k * 32 + 31 - Math.clz32(bits & -bits));
       }
     }
-    return unknown;
+    return {unknown, detailed};
   }
 }

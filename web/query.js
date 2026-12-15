@@ -218,9 +218,11 @@ export function compile(query, {terms, lookup, personal}) {
     if (word[0] === "@") word = "个人标签:" + word.slice(1);
     word = filterTerm(word)
       .replace(/^前(\d+)名?$/, "排名<=$1").replace(/^#(\d+)$/, "排名:$1");
-    if (word === "有排名" || word === "未排名" || word === "有集石") {
+    if (word === "有排名" || word === "未排名" || word === "有集石" || word === "有详情" || word === "有詳情") {
       scope = "catalog";
       if (word === "有集石") return (data, i) => !!data.stone[i];
+      if (word === "有详情" || word === "有詳情")
+        return (data, i) => data.missing ? !data.missing.has(i) : !!data.slot?.[i];
       return (data, i) => (data.rank[i] != null) === (word === "有排名");
     }
     const match = word.match(/^([^:!=<>]+)(!=|>=|<=|==|[:=<>])(.*)$/);
@@ -290,9 +292,16 @@ export function compile(query, {terms, lookup, personal}) {
     }
     if (!token || token === "|" || token === ")") throw new Error("请补全检索条件");
     scope = "detail";
-    const test = atom(token);
+    const predicate = atom(token);
     needsCatalog ||= scope === "catalog";
-    return Object.assign(test, {word:token, detail:scope === "detail"});
+    // Tail gameplay columns are packed independently of the catalog. A zero
+    // slot reads as missing, even under negation. Box predicates use the same
+    // edition reference passed in by testBox, regardless of the row's slot.
+    const detail = scope === "detail";
+    const test = detail ? (data, i, box) => data.extra
+      ? predicate(data.extra, data.slot[i] - 1, box)
+      : predicate(data, i, box) : predicate;
+    return Object.assign(test, {word:token, detail});
   }
   function sequence() {
     const groups = [];
@@ -317,6 +326,7 @@ export function compile(query, {terms, lookup, personal}) {
     }
     return verdict;
   }
+  if (usesBox) testBox.unboxed = predicate;
   return {test: usesBox ? testBox : predicate, needsCatalog, active,
     matchBox: usesBox ? (data, i) => data.box[i]?.find(box => predicate(data, i, box)) : null};
 }

@@ -4,12 +4,32 @@ import argparse
 import hashlib
 import json
 import xml.etree.ElementTree as ET
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 from benchmark.data import BATCH_SIZE, positive, write_atomic
 from pipeline.catalog import read_catalog, top_ids
 from pipeline.collect import digest, request_batch, state, token_for
 from pipeline.names import write_json
+
+
+def measurements(version):
+    # Keep the same 0.001 cm precision in the index and filters.
+    # The source is in inches. Never silently reinterpret a suspected unit error.
+    dims = []
+    for field in ("length", "width", "depth"):
+        node = version.find(field)
+        if node is None:
+            return
+        try:
+            n = Decimal(node.get("value", ""))
+            if not n.is_finite() or not 0 < n < 80:
+                return
+            dims.append(int((n * 2540).to_integral_value(rounding=ROUND_HALF_UP)))
+        except InvalidOperation:
+            return
+    if min(dims) > 0 and 1000 <= max(dims) <= 200000:
+        return tuple(dims)
 
 
 def version_sources(root):

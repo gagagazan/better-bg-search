@@ -21,6 +21,24 @@ if (urls.rest) index.complete(data("rest"));
 if (urls.boxes) index.setBoxes(data("boxes"));
 const db = new DatabaseSync(join(".data", manifest.artifacts.catalog.sqlite.file), {readOnly:true});
 db.prepare("ATTACH DATABASE ? AS detaildb").run(join(".data",manifest.artifacts.details.sqlite.file));
+if (meta.expansionDetails) {
+  const file = join(".data", "bgg-expansions", manifest.source.input_sha256 + ".sqlite");
+  db.prepare("ATTACH DATABASE ? AS supplement").run(file);
+  // Independently join the offline snapshots by BGG ID. Do not reuse the
+  // browser's sparse slot table, row ordering, or term counts as an oracle.
+  for (const table of ["details", "aliases", "game_terms", "player_ranges"]) {
+    db.exec(`CREATE TEMP VIEW ${table} AS SELECT * FROM detaildb.${table} UNION ALL SELECT * FROM supplement.${table}`);
+  }
+  db.exec(`CREATE TEMP VIEW terms AS SELECT * FROM detaildb.terms UNION ALL
+    SELECT * FROM supplement.terms WHERE id NOT IN (SELECT id FROM detaildb.terms);
+    CREATE TEMP VIEW localized_names AS SELECT bgg_id, name FROM main.localized_names UNION ALL
+    SELECT bgg_id, name FROM supplement.localized_names WHERE bgg_id NOT IN (SELECT bgg_id FROM main.localized_names)`);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM supplement.details").get().n, meta.expansionDetails);
+  const ids = db.prepare(`SELECT id FROM games WHERE is_expansion=1
+    ORDER BY NULLIF(average,0) DESC, NULLIF(yearpublished,0) DESC, id LIMIT 10000`).all().map(row => row.id);
+  const actual = db.prepare("SELECT id FROM supplement.details ORDER BY id").all().map(row => row.id);
+  assert.deepEqual(actual, ids.sort((a,b) => a-b));
+}
 const from = " FROM games g LEFT JOIN details d USING(id)";
 const pair = kind => `(CASE WHEN EXISTS (
     SELECT 1 FROM player_ranges p WHERE p.game_id=g.id AND kind='${kind}'
@@ -41,6 +59,13 @@ const cases = [
     `(${coop}) AND g.is_expansion=0 AND ${pair("recommended")} AND d.max_minutes<=60 AND NULLIF(g.average,0)>=7`],
   ["!合作|扩展", `NOT (${coop}) OR g.is_expansion=1`],
   ["重度>=3.5 !扩展", "d.weight>=3.5 AND g.is_expansion=0"],
+  ["有详情", "d.id IS NOT NULL"], ["!有详情", "d.id IS NULL"],
+  ["扩展 有详情", "g.is_expansion=1 AND d.id IS NOT NULL"],
+  ["扩展 p2", "g.is_expansion=1 AND d.min_players<=2 AND d.max_players>=2"],
+  ["扩展 !p2", "g.is_expansion=1 AND NOT (d.min_players<=2 AND d.max_players>=2)"],
+  ["扩展 rp2 60m", "g.is_expansion=1 AND " + pair("recommended") + " AND d.max_minutes<=60"],
+  ["扩展 w>=2", "g.is_expansion=1 AND d.weight>=2", "-weight", "d.weight DESC,"],
+  ["扩展 t<=120", "g.is_expansion=1 AND d.max_minutes<=120", "time", "d.max_minutes,"],
   ["评分>=7", "NULLIF(g.average,0)>=7","-votes","g.usersrated DESC,"],
 ];
 if (manifest.catalog_schema_version >= 3) {
@@ -92,7 +117,7 @@ try {
   console.log(tagRows.length, "个标签已核对英文名、类型、ID 和命中数，", aliasCount, "个别名均可检索和补全");
   if (manifest.catalog_schema_version >= 3) {
     const expected = new Map(db.prepare(
-      "SELECT id,original_name,display_name FROM game_names WHERE display_name<>original_name"
+      "SELECT id,g.name AS original_name,n.name AS display_name FROM games g JOIN localized_names n ON n.bgg_id=g.id WHERE n.name<>g.name"
     ).all().map(r=>[r.id,r]));
     const links = new Map(db.prepare("SELECT bgg_id,gstone_id FROM gstone_links")
       .all().map(r=>[r.bgg_id,r.gstone_id]));
@@ -116,13 +141,14 @@ try {
     assert.equal(links.size, 0, "all Gstone links present");
   }
   for (const [q, where, sort="rank", order=""] of cases) {
-    const sql = `SELECT g.id, g.rank, (${where}) AS matches ${from}
+    const sql = `SELECT g.id, g.rank, d.id AS detail, (${where}) AS matches ${from}
       ORDER BY ${order} NULLIF(g.rank,0) IS NULL,NULLIF(g.rank,0),g.id`;
-    let unknown=0, topUnknown=0, topCount=0;
+    let unknown=0, topUnknown=0, topCount=0, eligible=0;
     const expected=[];
     for (const row of db.prepare(sql).iterate()) {
       if (row.matches) {
         expected.push(row.id);
+        if (row.detail != null) eligible++;
         if (row.rank > 0 && row.rank <= meta.maximum) topCount++;
       }
       if (row.matches == null) {
@@ -133,6 +159,7 @@ try {
     const result = index.page({q,sort});
     assert.equal(result.pending,false);
     assert.equal(result.count,expected.length,q);
+    assert.equal(result.randomCount,eligible,q);
     assert.equal(result.unknown,unknown,q);
     assert.equal(result.topCount,topCount,q);
     assert.equal(result.topUnknown,topUnknown,q);
