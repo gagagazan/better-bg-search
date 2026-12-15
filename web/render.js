@@ -43,12 +43,14 @@ function compactTags(row, terms, active) {
   return ids.map(id => tagButton(id, terms, active)).join("");
 }
 
-function cover(row, url) {
+function cover(row, url, detail = false) {
   const title = escape(row.display || row.name);
   const letters = (row.display || row.name).split(/[\s:–-]+/).filter(Boolean).slice(0, 2)
     .map(word => Array.from(word)[0]).join("").toUpperCase();
+  const fallback = `<span class="monogram" aria-hidden="true">${escape(letters)}</span>`;
+  if (detail) return `<div class="cover detail-cover" data-id="${row.id}" data-pack="${row.pack}">${fallback}</div>`;
   return `<button class="cover" data-open aria-label="查看${title}详情" ${row.pack == null ? "" : 'data-pack="' + row.pack + '"'}>
-    <span class="monogram" aria-hidden="true">${escape(letters)}</span>
+    ${fallback}
     ${url ? '<img alt="" decoding="async" fetchpriority="low" referrerpolicy="no-referrer" data-src="' + escape(url) + '">' : ""}
   </button>`;
 }
@@ -198,16 +200,25 @@ export function reader(row, terms, active) {
   </div>`;
 }
 
-export function details(row, terms, active, book = false) {
+export function details(row, terms, active, book = false, {picture = false, reroll = false} = {}) {
   const year = '<p class="original">' + imprint(row) + '</p>';
   return `<div class="sheet-head">
       <h2 id="detail-title">${copyName(row.display || row.name)}</h2>
-      <button class="close" aria-label="关闭" autofocus>${icon("close")}</button>
+      <div class="detail-tools">
+        ${reroll ? `<button id="reroll" data-previous="${row.id}" aria-describedby="detail-title">${icon("shuffle")}换一款</button>` : ""}
+        <button class="close" aria-label="关闭" autofocus>${icon("close")}</button>
+      </div>
     </div>
     <div class="sheet-body" id="item">
-    ${row.display ? '<p class="original">' + copyName(row.name) + '</p>' : ""}
-    ${book ? '<div class="imprint">' + year + links(row) + '</div>' : year}
-    ${personalActions(row)}<dl class="metrics">${metrics(row)}</dl>
-    ${tags(row, terms, active)}${book ? "" : links(row)}
+    <div class="detail-intro">
+      ${picture ? cover(row, null, true) : ""}
+      <div>
+        ${row.display ? '<p class="original">' + copyName(row.name) + '</p>' : ""}
+        ${book || picture ? '<div class="imprint">' + year + links(row) + '</div>' : year}
+      </div>
+      ${personalActions(row)}
+    </div>
+    <dl class="metrics">${metrics(row)}</dl>
+    ${tags(row, terms, active)}${book || picture ? "" : links(row)}
     </div>`;
 }

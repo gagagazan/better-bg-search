@@ -47,6 +47,18 @@ test("random draws only matching detail records across sorts, holes and partial 
       ids.push(index.page({sort,random:true}).rows[0].id);
     }
     assert.deepEqual(ids.sort(), [20,21,22]);
+    for (const previousId of [20,21,22,23,25,999]) {
+      const expected = ids.filter(id => id !== previousId);
+      const alternatives = expected.map((_,i) => {
+        random.mock.mockImplementationOnce(() => (i + 0.5) / expected.length);
+        const draw = index.page({sort,random:true,previousId});
+        assert.equal(draw.randomCount,3);
+        assert.equal(draw.rows[0].pack,0);
+        return draw.rows[0].id;
+      });
+      assert.deepEqual(alternatives.sort(),expected);
+    }
+    assert.equal(index.page({sort,q:"id:20",random:true,previousId:20}).rows[0].id,20);
     assert.deepEqual(index.page({sort,q:"rp2 60m !x",random:true}).rows.map(r=>r.id), [20]);
   }
   for (const q of ["id:23", "扩展", "Unknown", "id:999"]) {
@@ -490,6 +502,17 @@ test("details pair each category and mechanism with its escaped BGG name on the 
   assert.doesNotMatch(compact, /lang="en"/);
   assert.match(compact, /title="机制 · Deduction · 点击筛选，右键排除">推理<\/button>/);
   assert.doesNotMatch(details({id:2, name:"Other"}, labels, []), /all-tags/);
+});
+
+test("random details reuse the cover pack and offer another draw only when requested", () => {
+  const [row] = engine().page({q:"id:20"}).rows;
+  const draw = details(row,terms,[],true,{picture:true,reroll:true});
+  assert.match(draw,/class="cover detail-cover" data-id="20" data-pack="0"/);
+  assert.match(draw,/id="reroll" data-previous="20"/);
+  assert.equal((draw.match(/class="links"/g) ?? []).length,1);
+  assert.doesNotMatch(draw,/data-open/);
+  assert.doesNotMatch(details(row,terms,[],false,{picture:true}),/id="reroll"/);
+  assert.doesNotMatch(details(row,terms,[]),/detail-cover|id="reroll"/);
 });
 
 test("book and side pane share bilingual terms, links and the selected edition", () => {

@@ -37,11 +37,11 @@ self.onmessage = async ({data}) => {
     return;
   }
   if (!engine || !queued) return;
-  const {sequence, random} = queued;
+  const {sequence, random, previousId} = queued;
   try {
     const result = engine.page(queued);
     if (!result.pending) queued = null;
-    self.postMessage({type: "result", sequence, random, ...result});
+    self.postMessage({type: "result", sequence, random, previousId, ...result});
   } catch (error) {
     queued = null;
     self.postMessage({type: "invalid", sequence, error: error.message});

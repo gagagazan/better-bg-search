@@ -190,7 +190,7 @@ export class Search {
     for (const i of order) if (present[i]) hits[j++] = i;
   }
 
-  page({q = "", sort = "rank", page = 1, random = false}) {
+  page({q = "", sort = "rank", page = 1, random = false, previousId}) {
     const result = this.search(q,sort);
     if (result.waitingForBoxes) return {pending:true, waitingForBoxes:true, rows:[]};
     const {hits, count, unknown, topCount, topUnknown, randomCount, query, partial} = result;
@@ -203,9 +203,12 @@ export class Search {
     if (random && randomCount) {
       // Other sort orders may interleave the two segments. Sample uniformly
       // among eligible hits, without retrying or allocating a second hit list.
-      let skip = Math.floor(Math.random() * randomCount);
+      // On a redraw, only omit the previous game if it is still eligible.
+      const last = previousId && randomCount > 1 ? this.top.id.indexOf(previousId) : -1;
+      const omit = last >= 0 && !this.missing.has(last) && query.test(this.top, last) ? last : -1;
+      let skip = Math.floor(Math.random() * (randomCount - (omit >= 0 ? 1 : 0)));
       for (const i of hits) {
-        if (i >= this.meta.top || this.missing.has(i) || skip-- > 0) continue;
+        if (i >= this.meta.top || i === omit || this.missing.has(i) || skip-- > 0) continue;
         rows.push({...project(this.top, i, query), pack:Math.floor(i / 500)});
         break;
       }

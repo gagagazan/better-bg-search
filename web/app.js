@@ -236,9 +236,9 @@ function send(query) {
   inFlight = query.sequence;
   worker.postMessage(query);
 }
-function submit(random = false) {
+function submit(random = false, previousId) {
   // Keep just the newest input if the worker has not returned the previous result.
-  const request = {...state, random, sequence:++sequence};
+  const request = {...state, random, previousId, sequence:++sequence};
   waitingForBoxes = false;
   if (inFlight && html.dataset.index) latest = request;
   else send(request);
@@ -346,7 +346,9 @@ function paint(data) {
   }
   if (pending && !failures.has("rest")) load("rest");
   if (data.random) {
-    if (!pending && rows.length) showDetail(rows[0]);
+    // Closing the dialog while a redraw is in flight cancels that redraw.
+    const live = !data.previousId || $("#detail[open] #reroll")?.dataset.previous === String(data.previousId);
+    if (live && !pending && rows.length) showDetail(rows[0], data.randomCount > 1);
     $("#random").disabled = pending || !rows.length;
     results.setAttribute("aria-busy", String(pending));
     return;
@@ -428,14 +430,17 @@ function showModal(dialog) {
   dialog.showModal();
 }
 
-function showDetail(row) {
+function showDetail(row, reroll = false) {
   const dialog = $("#detail");
   const book = html.dataset.variant === "A";
-  dialog.innerHTML = details(row, terms, current?.active || [], book);
+  const picture = (preview || !!coverBase) && row.pack != null;
+  dialog.innerHTML = details(row, terms, current?.active || [], book, {picture, reroll});
   decorate(dialog);
   if (book) bookDetail(dialog);
-  showModal(dialog);
+  if (!dialog.open) showModal(dialog);
+  else dialog.querySelector("#reroll, .close").focus({preventScroll:true});
   dialog.scrollTop = 0;
+  if (picture) showCover(dialog.querySelector(".detail-cover"));
 }
 
 let copyTimer;
@@ -687,6 +692,13 @@ function correctInput() {
   return normalized;
 }
 function inputChanged() {
+  // A lone question mark opens help without changing the search or its URL.
+  if (/^\s*[?？]\s*$/.test(input.value)) {
+    input.value = state.q;
+    input.select();
+    showGuide();
+    return;
+  }
   const value = correctInput();
   if (state.q === value) return;
   update(value, true);
@@ -770,6 +782,10 @@ document.addEventListener("click", event => {
   }
   if (!button) return;
   if (button.matches(".copy-name")) return copyName(button);
+  if (button.id === "reroll") {
+    button.disabled = true;
+    return submit(true, +button.dataset.previous);
+  }
   const data = button.dataset;
   if (data.filter) return showMenu(button);
   if (data.tag) return chooseTag(button, false);
@@ -822,11 +838,14 @@ $("#home").onclick = event => {
 };
 $("#exclude").onchange = event => toggleFilter("!扩展", "", event.target.checked);
 $("#random").onclick = () => submit(true);
-$("#help").onclick = () => {
+function showGuide() {
+  hideOptions();
+  hideMenu();
   moreCodes.open = false;
   selectTab($('#guide [role="tab"]'));
   showModal($("#guide"));
-};
+}
+$("#help").onclick = showGuide;
 $("#count").onclick = $("#scope").onclick = showCoverage;
 $("#privacy-backup").onclick = () => {
   $("#coverage").close();

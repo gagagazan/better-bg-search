@@ -126,17 +126,19 @@ export function appearance(app) {
 
 // In the book layout the full dialog scrolls. Keep the close control accessible
 // even when the title is long enough to occupy most of a small screen.
+let bookObserver;
 export function bookDetail(dialog) {
+  bookObserver?.disconnect();
   const title = get("detail-title");
-  const observer = new ResizeObserver(() => {
+  bookObserver = new ResizeObserver(() => {
     const height = title.offsetHeight;
     const pin = height <= Math.min(dialog.clientHeight * .3, 110);
     dialog.style.setProperty("--pin", pin ? "0px" : "auto");
     dialog.style.setProperty("--pinned-height", pin ? height + "px" : "0px");
   });
-  observer.observe(title);
-  observer.observe(dialog);
-  dialog.addEventListener("close", () => observer.disconnect(), {once:true});
+  bookObserver.observe(title);
+  bookObserver.observe(dialog);
+  dialog.onclose = () => { if (!dialog.open) bookObserver.disconnect(); };
 }
 
 

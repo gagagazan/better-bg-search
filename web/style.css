@@ -235,7 +235,7 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .breakdown tbody tr+tr {border-bottom:1px solid var(--line)}
 .breakdown tbody td:nth-child(2) {color:var(--accent)}
 #detail {width:660px}
-#detail .sheet-head {padding-bottom:6px;gap:12px}
+#detail .sheet-head {padding-bottom:6px;gap:12px;align-items:flex-start}
 #detail-title {padding:0;min-width:0;max-height:30dvh;overflow:auto}
 #detail .close {flex:none}
 #item .original:first-child {margin-top:0}
@@ -455,6 +455,31 @@ body {min-width:300px;background:var(--paper);padding-bottom:env(safe-area-inset
   background:var(--tint);color:var(--accent);font:500 1.2em/1.2 var(--roman);border-radius:0;
 }
 .cover.loaded .monogram {display:none}
+/* Keep the next draw under the pointer even as the content height changes. */
+#detail:has(#reroll) {margin-block:min(4dvh,32px) auto;max-height:92dvh}
+.detail-tools {display:flex;flex:none;gap:12px;align-items:center}
+#reroll {font:500 14px/1.4 var(--ui);height:36px;color:var(--accent)}
+#reroll .icon {width:17px;height:17px}
+#reroll:hover {text-decoration:underline;text-underline-offset:4px}
+.detail-intro:has(.detail-cover) {
+  display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;align-content:center;
+  column-gap:20px;padding-block:6px;
+}
+#detail .detail-cover {display:block;grid-row:span 2;align-self:center;width:114px;height:114px;font-size:26px}
+#detail .detail-cover img {width:100%;height:100%;object-fit:contain}
+#detail .imprint {display:flex;flex-wrap:wrap;align-items:center;gap:0 16px}
+#detail .imprint .original {margin:0}
+#detail .imprint .links {margin:0;padding:0;border:0;gap:16px;font-size:14px}
+#detail .imprint a {min-height:36px}
+@media (max-width:540px) {
+  .detail-intro:has(.detail-cover) {column-gap:14px;padding-bottom:0}
+  #detail .detail-cover {grid-row:1;width:clamp(74px,24vw,100px);height:auto;aspect-ratio:1}
+  #detail .personal-actions {grid-column:1 / -1}
+  .detail-tools {gap:6px}
+}
+@media (max-width:380px) {
+  #reroll .icon {display:none}
+}
 .titles {grid-area:name;min-width:0}
 .titles h2 {font:600 17px/1.44 var(--ui);min-width:0}
 .titles h2 button {display:block;text-align:left;max-width:100%;white-space:normal;overflow-wrap:anywhere;font:inherit;letter-spacing:inherit}

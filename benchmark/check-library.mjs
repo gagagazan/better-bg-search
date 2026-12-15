@@ -155,6 +155,7 @@ try {
   await page.click("#random");
   await page.waitForSelector("#detail[open]");
   assert.ok((await page.textContent("#item")).includes("#" + a));
+  assert.equal(await page.locator("#reroll").count(),0,"一款可选时不应显示换一款");
   await page.click("#detail .close");
   await page.click("#home");
   await ready(page);

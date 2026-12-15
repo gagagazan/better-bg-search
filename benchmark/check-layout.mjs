@@ -40,6 +40,19 @@ async function dialogs(page, name) {
     await page.click(trigger);
     await page.waitForSelector(dialog + "[open]");
     await compare("open");
+    if (dialog === "#detail") {
+      const redraw = page.locator("#reroll");
+      const first = await redraw.getAttribute("data-previous");
+      const old = await redraw.boundingBox();
+      await redraw.click();
+      await page.waitForFunction(id => {
+        const next = document.querySelector("#reroll");
+        return next && next.dataset.previous !== id;
+      },first);
+      const next = await redraw.boundingBox();
+      assert.ok(Math.abs(old.x - next.x) <= 1 && Math.abs(old.y - next.y) <= 1,name+" 重新抽取不应移动按钮");
+      await compare("redraw");
+    }
     if (dialog === "#coverage") {
       await page.evaluate(settle);
       const close = page.locator("#coverage .close"), before = await close.boundingBox();
@@ -109,6 +122,24 @@ async function layout(width,classic) {
   page.on("pageerror",err => console.error(err.message));
   await page.goto(base);
   await page.waitForSelector("html[data-index=full] #results[aria-busy=false]", {state:"attached"});
+  // Close immediately after asking for another game, before the worker replies.
+  await page.click("#random");
+  await page.waitForSelector("#detail[open] #reroll");
+  await page.evaluate(() => {
+    document.querySelector("#reroll").click();
+    document.querySelector("#detail").close();
+  });
+  await page.waitForSelector("#results[aria-busy=false]",{state:"attached"});
+  assert.equal(await page.isVisible("#detail"),false,"关闭后不应因随机结果返回再次打开详情");
+  const initial = await page.getAttribute("#results","data-sequence");
+  for (const mark of ["?","？"]) {
+    await page.fill("#query",mark);
+    await page.waitForSelector("#guide[open] #examples");
+    await page.click("#guide .close");
+    assert.equal(await page.inputValue("#query"),"");
+    assert.equal(await page.getAttribute("#results","data-sequence"),initial);
+    assert.ok(await page.evaluate(()=>document.activeElement.id==="query"));
+  }
   await page.locator(".record .quick").first().click();
   await page.click('[data-create="tier"]');
   await page.fill("#board-name","周末");
