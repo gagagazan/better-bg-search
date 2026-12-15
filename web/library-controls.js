@@ -29,7 +29,7 @@ export function resultControls({db, edit, put, guard, decorate}) {
     const {type,board,tags,positions} = view;
     if (tags) {
       const labels = tags.get(id);
-      return ["tag",labels ? "标签 " + labels.length + "/3" : "打标签",
+      return ["tag",labels ? "标签 " + labels.length : "打标签",
         labels ? "编辑个人标签「" + labels.join("、") + "」" : "添加个人标签"];
     }
     if (!board) return ["plus",type === "tier" ? "新建榜单" : "新建清单","新建" + names[type] + "并加入"];

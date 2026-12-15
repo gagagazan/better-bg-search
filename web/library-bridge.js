@@ -1,6 +1,6 @@
 // Only this bridge runs on a fresh search page. The editor, database, image
 // renderer and QR encoder load independently on their first use.
-import {personalField} from "./query.js";
+import {fold, personalField} from "./query.js";
 
 export function usesPersonal(q) {
   if (!/[@:=]/.test(q)) return false;
@@ -19,28 +19,66 @@ export function attachLibrary(app) {
   const mine = get("mine"), jobs = new Map();
   let labels = [], saved, tags, vault, editor, instance, ticket = 0, pairs;
 
+  // Only tagged games get extra DOM. Rows can leave the page and return
+  // from the result cache after an edit, so compare the immutable references.
+  let colors;
+  const drawn = new WeakMap();
+  function paint(target, values, compact) {
+    const previous = drawn.get(target);
+    if (previous?.values === values && previous?.colors === colors) return;
+    if (!values && !previous) return;
+    let bar = target;
+    if (compact) {
+      if (!values) {
+        previous.bar.remove();
+        drawn.delete(target);
+        return;
+      }
+      bar = previous?.bar ?? document.createElement("div");
+      if (!previous) {
+        bar.className = "personal-summary";
+        target.closest(".record").querySelector(".titles").append(bar);
+      }
+    }
+    drawn.set(target,{values,colors,bar});
+    bar.replaceChildren();
+    if (!values) return;
+    const limit = compact ? 2 : values.length;
+    for (const label of values.slice(0,limit)) {
+      const button = document.createElement("button");
+      button.dataset.personalFilter = label;
+      button.dataset.tone = colors?.get(fold(label)) ?? "auto";
+      button.title = "检索个人标签「" + label + "」";
+      button.textContent = (compact ? "" : "@") + label;
+      bar.append(button);
+    }
+    if (values.length > limit) {
+      const more = document.createElement("button");
+      more.dataset.open = "";
+      more.textContent = "+" + (values.length - limit);
+      more.setAttribute("aria-label","查看全部 " + values.length + " 个个人标签");
+      more.title = values.slice(limit).join("、");
+      bar.append(more);
+    }
+  }
+
   function decorate(scope) {
     if (!saved) return;
     for (const button of scope.querySelectorAll(".quick")) {
       const id = +button.dataset.keep;
+      paint(button,tags.get(id),true);
       if (instance?.cardControls(button,id)) continue;
       const active = saved.has(id) || tags.has(id);
       if (button.classList.contains("saved") === active) continue;
       button.classList.toggle("saved", active);
       button.querySelector("use").setAttribute("href", active ? "#i-bookmark" : "#i-plus");
     }
-    for (const bar of scope.querySelectorAll("[data-personal]")) {
-      bar.replaceChildren();
-      for (const label of tags.get(+bar.dataset.personal) || []) {
-        const button = document.createElement("button");
-        button.dataset.personalFilter = label;
-        button.textContent = "@" + label;
-        bar.append(button);
-      }
-    }
+    for (const bar of scope.querySelectorAll("[data-personal]"))
+      paint(bar,tags.get(+bar.dataset.personal),false);
   }
 
-  function refresh(next, entries, changed, boards) {
+  function refresh(next, entries, changed, boards, palette) {
+    colors = palette;
     const initial = !tags;
     labels = next;
     tags = entries;
@@ -58,6 +96,11 @@ export function attachLibrary(app) {
 
   function storage() {
     return vault ??= import("./vault.js").then(module => {
+      if (module.personalCSS) {
+        const style = document.createElement("style");
+        style.textContent = module.personalCSS;
+        document.head.append(style);
+      }
       pairs = module.labelPairs;
       return module.openVault(refresh);
     })
@@ -136,6 +179,12 @@ export function attachLibrary(app) {
     const id = +keep;
     const title = button.closest(".record,.leaf")?.querySelector("h2")?.textContent || get("detail-title")?.textContent;
     run(lib => lib.quick(id, title, button.hasAttribute("data-labels")));
+  });
+  document.addEventListener("contextmenu", event => {
+    const button = event.target.closest("[data-personal-filter]");
+    if (!button) return;
+    event.preventDefault();
+    run(lib => lib.filter(button.dataset.personalFilter,true));
   });
   document.addEventListener("dragstart", event => {
     const card = event.target.closest(".record");

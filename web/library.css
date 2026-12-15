@@ -108,7 +108,9 @@
 .shelf-foot button,.back-catalog,.reveal {color:var(--accent);min-height:42px}
 .shelf-body>.library-title {margin:20px 0 8px}
 .tag-index {margin:20px 0;border-top:1px solid var(--rule)}
-.tag-index button,.choose {display:flex;width:100%;justify-content:space-between;border-bottom:1px solid var(--line);min-height:48px;text-align:left;gap:12px;padding:8px 0}
+.tag-index>div {display:flex;align-items:center;border-bottom:1px solid var(--line)}
+.tag-index :is([data-filter-mine],.reveal),.choose {display:flex;width:100%;justify-content:space-between;border-bottom:1px solid var(--line);min-height:48px;text-align:left;gap:12px;padding:8px 0}
+.tag-index>div [data-filter-mine] {color:var(--label-text);border:0;min-width:0}
 .tag-index span,.choose span {overflow-wrap:anywhere;white-space:normal;min-width:0}
 .tag-index small,.choose small {display:flex;gap:5px;align-items:center;color:var(--sub);font-size:14px}
 .tag-index .icon,.choose .icon {width:16px;height:16px;color:var(--accent)}
@@ -185,12 +187,37 @@
 .form-error {padding-inline:var(--pad)}
 #manage .feedback {color:var(--accent)}
 #manage .label-input {flex-wrap:nowrap;gap:8px;margin-top:6px}
-#manage .my-tags {gap:7px}
-#manage .my-tags button,.recent button {color:var(--accent);font-size:14px;white-space:normal;overflow-wrap:anywhere;text-align:left}
-#manage .my-tags button {background:var(--tag-bg);padding:7px 9px;border-radius:var(--radius);margin-bottom:4px}
+#manage .my-tags {gap:6px}
+.my-tag {
+  display:inline-flex;max-width:100%;align-items:stretch;background:var(--label-bg);
+  color:var(--label-text);border-radius:max(3px,var(--radius));
+}
+.my-tag button,.recent button {font-size:14px;white-space:normal;overflow-wrap:anywhere;text-align:left}
+.my-tag [data-recolor] {min-width:0;padding:5px 2px 5px 10px}
+.my-tag [data-recolor]::before,.color-dot::before,.swatches button::before {
+  content:"";flex:none;width:9px;height:9px;border-radius:50%;background:var(--ink);
+}
+.my-tag [data-recolor]:is(:hover,[aria-expanded=true]) {text-decoration:underline;text-underline-offset:3px}
+.my-tag [data-remove-tag] {width:30px;min-height:34px;flex:none}
+.my-tag [data-remove-tag]:hover {background:color-mix(in srgb,var(--ink) 10%,transparent)}
 #manage .my-tags .icon {width:15px;height:15px}
 #manage .recent {gap:2px 12px;margin-top:5px}
-#manage .recent button {min-height:36px}
+#manage .recent button {min-height:36px;color:var(--label-text)}
+.tag-picker {margin-block:9px 5px;padding-block:6px;border-block:1px solid var(--line)}
+.palette-name {color:var(--sub);font-size:13px}
+.color-dot {flex:none;width:38px;min-height:42px}
+.tag-index .color-dot {margin-left:-8px;margin-right:4px}
+.color-dot::before {width:19px;height:19px}
+.swatches {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));max-width:402px;margin-inline:auto}
+.swatches button {position:relative;min-height:44px;color:var(--surface)}
+.swatches button::before {width:min(26px,75%);height:auto;aspect-ratio:1}
+.swatches .icon {position:absolute;width:16px;height:16px;stroke-width:2.8}
+.swatches button:is([aria-pressed=true],:hover)::before,.color-dot:is(:hover,[aria-expanded=true])::before {
+  outline:1.5px solid var(--ink);outline-offset:2px;
+}
+@media (max-width:355px) {
+  .swatches {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
 #manage .rank-options {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 #manage .rank-options button {min-height:46px;font-size:15px;padding:6px}
 #manage .rank-options [data-rank="6"] {grid-column:1/-1;min-height:38px}

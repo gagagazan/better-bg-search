@@ -119,7 +119,7 @@ try {
   assets["collection.js"] = Buffer.from(collection.replace(marker,
     () => "export const labelPairs = " + JSON.stringify(labelPairs.join("")) + ";"));
   for (const file of ["worker.js","engine.js","masks.js","render.js","filters.js",
-    "vault.js","library-forms.js","library-controls.js","transfer.js","share.js","share-image.js","share-qr.js"]) {
+    "library-forms.js","library-controls.js","transfer.js","share.js","share-image.js","share-qr.js"]) {
     assets[file] = await readFile(new URL(file, import.meta.url));
   }
   const bridge = await source("library-bridge.js");
@@ -135,6 +135,8 @@ try {
   assets["powered-by-bgg.png"] = await readFile(new URL("powered-by-bgg.png", import.meta.url));
   assets["saved-searches.js"] = Buffer.from("const savedCSS = " + JSON.stringify(await source("saved-searches.css")) + ";\n" +
     await source("saved-searches.js"));
+  assets["vault.js"] = Buffer.from("export const personalCSS = " + JSON.stringify(await source("personal.css")) + ";\n" +
+    await source("vault.js"));
   assets["library.js"] = Buffer.from("const libraryCSS = " + JSON.stringify(await source("library.css")) + ";\n" +
     await source("library.js"));
   if (urls["large-0"]) assets["covers.js"] = Buffer.from(await source("covers.js"));
@@ -167,6 +169,7 @@ try {
     return blocks[key];
   });
   await writeFile(join(site, "index.html"), html);
+  await writeFile(join(site, "llms.txt"), await source("llms.txt"));
   await writeFile(join(site, "_headers"), await source("_headers"));
   await replace(site, output);
   await writeFile(join(".benchmark", "web-" + (args.sample ? "sample" : args.preview ? "preview" : "dist") + ".json"),

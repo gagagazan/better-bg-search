@@ -28,6 +28,7 @@ function read(db) {
     const version = tx.objectStore("state").get("revision");
     const order = tx.objectStore("state").get("order");
     const searches = tx.objectStore("state").get("searches");
+    const colors = tx.objectStore("state").get("tagColors");
     const boards = tx.objectStore("boards").getAll();
     const tags = tx.objectStore("tags").getAll();
     tx.onabort = () => reject(new Error("本地资料未能读出，请刷新后再试。"));
@@ -35,7 +36,9 @@ function read(db) {
       // Upgrade in memory. A board is persisted in this shape on its next edit.
       const records = new Map(boards.result.map(b => [b.id,upgradeBoard(b)]));
       const sorted = (order.result || []).map(id => records.get(id)).filter(Boolean);
-      resolve({version:version.result, data:{boards:sorted, tags:new Map(tags.result), searches:searches.result ?? []}});
+      const data = {boards:sorted, tags:new Map(tags.result), searches:searches.result ?? []};
+      if (colors.result?.size) data.tagColors = colors.result;
+      resolve({version:version.result, data});
     };
   });
 }
@@ -65,6 +68,10 @@ function write(db, current, next) {
         }
         for (const id of left.keys()) store.delete(id);
         state.put(next.boards.map(b => b.id), "order");
+      }
+      if (before.tagColors !== next.tagColors) {
+        if (next.tagColors) state.put(next.tagColors,"tagColors");
+        else state.delete("tagColors");
       }
       if (before.tags !== next.tags) {
         const store = tx.objectStore("tags");
@@ -105,9 +112,10 @@ export async function openVault(notify) {
   function publish(next, external) {
     const changed = current.data.tags !== next.data.tags;
     const boardsChanged = current.data.boards !== next.data.boards;
+    const colorsChanged = current.data.tagColors !== next.data.tagColors;
     current = next;
     if (changed) labels = tagIndex(next.data.tags);
-    if (changed || boardsChanged) notify(labels, next.data.tags, changed, next.data.boards);
+    if (changed || boardsChanged || colorsChanged) notify(labels, next.data.tags, changed, next.data.boards, next.data.tagColors);
     for (const fn of listeners) fn(external);
   }
   // One read at a time. Notifications arriving during a read or a write
@@ -135,7 +143,7 @@ export async function openVault(notify) {
       if (event.persisted) refresh().catch(() => {});
     });
   }
-  notify(labels, current.data.tags, !!labels.length, current.data.boards);
+  notify(labels, current.data.tags, !!labels.length, current.data.boards, current.data.tagColors);
   return {
     get data() { return current.data; },
     get saving() { return busy; },

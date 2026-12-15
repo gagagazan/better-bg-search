@@ -1,10 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import {Search} from "../engine.js";
 import {dictionary, compile, normalizeSyntax, personalWord} from "../query.js";
-import {insertSuggestion, menu, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
+import {insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
 import {boxInfo, cards, coverage, details, reader} from "../render.js";
+
+test("the agent guide uses portable links with valid, single-encoded search conditions", () => {
+  const file = readFileSync(new URL("../llms.txt",import.meta.url),"utf8");
+  const urls = Array.from(file.matchAll(/\]\((\.\/#q=[^)]+)\)/g),m=>new URL(m[1],"https://example.com/bbgs/llms.txt"));
+  const examples = urls.map(url => {
+    assert.equal(url.pathname,"/bbgs/");
+    assert.equal(url.search,"");
+    const parameters = new URLSearchParams(url.hash.slice(1));
+    const q = parameters.get("q"), sort = parameters.get("sort") ?? "rank";
+    assert.ok(orders.has(sort));
+    compile(q,dictionary(terms));
+    return [q,sort];
+  });
+  assert.deepEqual(examples,[
+    ["rp2 60m !x","rank"], ["r<=100","average"], ["p5 (合作|推理)","-year"]
+  ]);
+});
 
 const terms = {
   2023:{title:"合作", english:"Cooperative Game", aliases:["协作"], kind:"mechanic", count:2},

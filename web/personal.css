@@ -1,0 +1,70 @@
+/* Personal labels are local. This sheet travels with the optional vault,
+   so an ordinary first search pays for neither the palette nor its layout. */
+[data-tone] {
+  --ink:var(--sub);
+  --label-text:color-mix(in srgb,var(--ink) 84%,var(--text));
+  --label-bg:color-mix(in srgb,var(--ink) 11%,var(--surface));
+}
+[data-tone=red]    {--ink:#a23e32;--light-ink:#ef9d89}
+[data-tone=amber]  {--ink:#875918;--light-ink:#e7bf73}
+[data-tone=green]  {--ink:#466a38;--light-ink:#a9ce89}
+[data-tone=teal]   {--ink:#176c68;--light-ink:#7dcdc1}
+[data-tone=blue]   {--ink:#3d629f;--light-ink:#93bbee}
+[data-tone=purple] {--ink:#705199;--light-ink:#c2abf0}
+[data-tone=rose]   {--ink:#9b456b;--light-ink:#eb9bbd}
+[data-theme=dark] [data-tone] {
+  --ink:var(--light-ink,var(--sub));
+  --label-bg:color-mix(in srgb,var(--ink) 14%,var(--surface));
+}
+.personal-summary,.personal-actions [data-personal]:not(:empty) {
+  display:flex;align-items:center;gap:4px;min-width:0;
+}
+.personal-summary {margin-top:4px;font:500 12px/1.4 var(--ui)}
+.personal-actions [data-personal]:not(:empty) {
+  flex:1 0 100%;flex-wrap:wrap;gap:6px;margin:3px 0 7px;font-size:13px;
+}
+button[data-personal-filter] {
+  border-radius:max(3px,var(--radius));color:var(--label-text);background:var(--label-bg);
+}
+.personal-actions [data-personal-filter] {padding:3px 8px;min-height:28px;text-align:left}
+.personal-summary [data-personal-filter] {
+  display:block;min-width:0;max-width:12em;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;padding:2px 6px;
+}
+.personal-summary [data-open] {flex:none;color:var(--sub);padding:2px;min-width:22px}
+.personal-summary button:hover {text-decoration:underline;text-underline-offset:2px}
+[data-variant=D] .record:has(.personal-summary) {grid-template-rows:auto auto}
+[data-variant=D] .personal-summary {margin-block:3px}
+@media (min-width:961px) {
+  [data-variant=D][data-library] .record:has(.personal-summary) .numbers {min-height:24px;align-items:center}
+  /* In split view, let the tags use the space below the player count. */
+  [data-variant=B][data-library] .personal-summary {margin-right:-58px}
+  [data-variant=B][data-library] .record:has(.personal-summary) :is(.people,.minutes,.grade) {align-self:start;margin-top:16px}
+}
+[data-variant=B] .titles:has(.personal-summary) {padding-block:4px}
+[data-variant=B] .personal-summary {margin-top:2px}
+@media (min-width:901px) {
+  [data-variant=B]:not([data-library]) .titles:has(.personal-summary) {
+    display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:0 10px;
+  }
+  [data-variant=B] .personal-summary {grid-column:1 / -1}
+}
+@media (min-width:1161px) and (hover:hover) {
+  [data-variant=B] .record:has(.personal-summary)>.links {
+    justify-self:end;transform:translate(-18px,12px);gap:9px;
+  }
+  [data-variant=B]:not([data-library]) .personal-summary {padding-right:116px}
+  html[data-library][data-variant=B] .record:has(.personal-summary)>.links {
+    grid-area:tm-start / tm-start / score-end / score-end;transform:translateY(17px);
+  }
+}
+@media (max-width:560px) {
+  /* Use the space below the player count, leaving the score and bookmark free. */
+  [data-variant=B] .personal-summary {margin-right:-63px;margin-top:4px}
+  [data-variant=B] .record:has(.personal-summary) :is(.ordinal,.people,.minutes,.grade) {align-self:start;margin-top:16px}
+  [data-variant=B] .record:has(.personal-summary)>.quick {top:10px}
+}
+@media (max-width:535px) {
+  :is([data-variant=C],[data-variant=E]):not([data-destination]) .personal-summary {margin-right:-32px}
+  .personal-summary {gap:3px}
+  .personal-summary [data-personal-filter] {padding-inline:4px}
+}

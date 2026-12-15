@@ -19,9 +19,9 @@ export async function staticHandler(root, index) {
         if (["assets", "data"].includes(entry.name) || dir === "assets" && /^[a-f0-9]{16}$/.test(entry.name)) await walk(path);
         continue;
       }
-      const type = /^assets\/[a-f0-9]{16}\/LICENSE\.txt$/.test(path)
+      const type = path === "llms.txt" || /^assets\/[a-f0-9]{16}\/LICENSE\.txt$/.test(path)
         ? "text/plain; charset=utf-8" : types[extname(path)];
-      if (!entry.isFile() || !type || (!dir && entry.name !== "index.html")) continue;
+      if (!entry.isFile() || !type || (!dir && entry.name !== "index.html" && entry.name !== "llms.txt")) continue;
       const raw = path === "index.html" && index ? index : await readFile(join(root, path));
       let br;
       if (path.endsWith(".json")) {
@@ -44,7 +44,9 @@ export async function staticHandler(root, index) {
     res.writeHead(200, {
       "Content-Type": file.type, "Content-Length": body.length,
       "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding",
-      "Cache-Control": file.type.startsWith("text/html") ? "no-cache" : "public, max-age=31536000, immutable",
+      ...(file.type.startsWith("text/html") && files.has("/llms.txt") ?
+        {Link:'<./llms.txt>; rel="describedby"; type="text/plain"'} : {}),
+      "Cache-Control": file.type.startsWith("text/html") || path === "/llms.txt" ? "no-cache" : "public, max-age=31536000, immutable",
       ...(encoding ? {"Content-Encoding": encoding} : {}),
     }).end(req.method === "HEAD" ? undefined : body);
   };

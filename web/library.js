@@ -1,4 +1,4 @@
-import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, move, names, tierLabels} from "./collection.js";
+import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, maxTags, move, names, tagColor, tagPalette, tierLabels} from "./collection.js";
 import {forms} from "./library-forms.js";
 import {resultControls} from "./library-controls.js";
 import {escape, icon, number} from "./render.js";
@@ -245,10 +245,14 @@ export function mountLibrary(app) {
     const rows = db.labels.slice(0,visible.get(-1) || 80);
     const more = db.labels.length - rows.length;
     return '<h2 class="library-title">个人标签</h2>' +
-      '<p class="note">点标签即可检索，也可以在搜索框输入 @。每款最多 3 个。</p>' +
-      (rows.length ? '<div class="tag-index">' + rows.map(item =>
-        '<button data-filter-mine="' + escape(item.title) + '"><span>@' + escape(item.title) +
-        '</span><small>' + number(item.count) + ' 款' + icon("right") + '</small></button>').join("") +
+      '<p class="note">点标签检索，点色块换色。每款最多 ' + maxTags + ' 个。</p>' +
+      (rows.length ? '<div class="tag-index">' + rows.map(item => {
+        const title = escape(item.title), tone = tagColor(db.data,item.title);
+        return '<div data-tone="' + tone + '"><button class="color-dot" data-tag-color="' + title +
+          '" title="更改标签颜色" aria-label="更改「' + title + '」的颜色，当前为' + tagPalette[tone] + '"></button>' +
+          '<button data-filter-mine="' + title + '"><span>@' + title +
+          '</span><small>' + number(item.count) + ' 款' + icon("right") + '</small></button></div>';
+      }).join("") +
         (more ? '<button class="reveal" data-reveal="-1">再看 ' + number(Math.min(80,more)) +
           ' 个标签 · 共 ' + number(db.labels.length) + ' 个</button>' : "") + '</div>' :
         '<p class="empty-note">点游戏旁的加号，给它标上「想玩」或「已玩」。</p>') +
@@ -362,6 +366,7 @@ export function mountLibrary(app) {
     if (action === "close" || action === "back") return close();
     if (nextTab) return open(nextTab);
     if (filterMine) return filter(filterMine);
+    if (button.dataset.tagColor) return edit.color(button.dataset.tagColor);
     if (reveal != null) {
       visible.set(+reveal,(visible.get(+reveal) || 80) + 80);
       return draw();

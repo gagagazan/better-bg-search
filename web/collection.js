@@ -11,6 +11,10 @@ export const tiers = ["夯","顶级","人上人","NPC","拉完了","论外","待
 export const tierLabels = board => board?.labels ? tiers.map((name,i) => board.labels[i] || name) : tiers;
 export const names = {tier:"夯拉榜", list:"清单"};
 export const maxGames = 10_000;
+export const maxTags = 10;
+// Persist a palette key, never a CSS value. The theme supplies its actual ink.
+export const tagPalette = {auto:"默认",red:"朱红",amber:"琥珀",green:"苔绿",teal:"青瓷",blue:"靛蓝",purple:"藤紫",rose:"豆沙"};
+export const tagColor = (data, name) => data.tagColors?.get(fold(name)) ?? "auto";
 export const empty = () => ({boards:[], tags:new Map(), searches:[]});
 const control = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/u;
 const validKey = id => typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
@@ -167,7 +171,7 @@ export function move(board, id, group = board.groups.length - 1, before) {
 }
 
 export function checkedTags(values, legacy = false) {
-  if (!Array.isArray(values) || values.length > 3) throw new Error("每款游戏最多 3 个个人标签。");
+  if (!Array.isArray(values) || values.length > maxTags) throw new Error("每款游戏最多 " + maxTags + " 个个人标签。");
   const labels = values.map(tagName);
   // A prior catalog could store both 桌墊 and 桌垫. Keep those spellings on
   // import, but don't let a change in the conversion table invalidate a backup.
@@ -175,12 +179,55 @@ export function checkedTags(values, legacy = false) {
   if (new Set(keys).size !== labels.length) throw new Error("同一款游戏的标签不能重复。");
   return labels;
 }
+
+// The vault indexes each immutable tag map once. Reuse its term counts for
+// color edits and lookups in the editor, without another scan on each key.
+const termIndex = new WeakMap();
+export function hasTag(tags, word) {
+  return (termIndex.get(tags) ?? tagKeys(tags)).has(word);
+}
+
+// Fold distinct spellings just once, even in a backup with many shared tags.
+function tagKeys(tags) {
+  const names = new Set();
+  for (const labels of tags.values()) for (const label of labels) names.add(label);
+  return new Set(Array.from(names,fold));
+}
+
+function withColors(data, colors) {
+  const next = {...data};
+  if (colors.size) next.tagColors = colors;
+  else delete next.tagColors;
+  return next;
+}
+
+export function changeTagColor(data, name, color) {
+  if (typeof color !== "string" || !Object.hasOwn(tagPalette,color)) throw new Error("请选择有效的标签颜色。");
+  const word = fold(tagName(name));
+  if (!hasTag(data.tags,word)) throw new Error("找不到这个标签。");
+  const colors = new Map(data.tagColors);
+  if (color === "auto") colors.delete(word);
+  else colors.set(word,color);
+  return withColors(data,colors);
+}
+
 export function changeTags(data, id, values) {
   const tags = new Map(data.tags);
   const labels = checkedTags(values);
   if (labels.length) tags.set(gameID(id), labels);
   else tags.delete(gameID(id));
-  return {...data, tags};
+  const next = {...data, tags};
+  if (!data.tagColors) return next;
+  const kept = new Set(labels.map(fold));
+  const removed = (data.tags.get(id) || []).map(fold).filter(word => data.tagColors.has(word) && !kept.has(word));
+  if (!removed.length) return next;
+  const index = termIndex.get(data.tags);
+  const used = index ? null : tagKeys(tags);
+  const unused = removed.filter(word => index ? index.get(word).count === 1 : !used.has(word));
+  if (!unused.length) return next;
+  const colors = new Map(data.tagColors);
+  for (const word of unused) colors.delete(word);
+  return withColors(next,colors);
 }
 
 export function tagIndex(tags) {
@@ -197,13 +244,15 @@ export function tagIndex(tags) {
     entry.ids.push(id);
     entry.count++;
   }
+  termIndex.set(tags,index);
   return [...index.values()].sort((a,b) => b.count - a.count || a.title.localeCompare(b.title,"zh-CN"));
 }
 
 // Only user-authored data. Do not embed game metadata, query history, covers
 // or the current origin. IDs survive a new catalog and a change of hostname.
-export function serialize({boards, tags, searches = []}) {
-  return JSON.stringify({format:"BBGS", version:3, boards, tags:[...tags], searches});
+export function serialize({boards, tags, searches = [], tagColors}) {
+  const colors = tagColors?.size ? [...tagColors] : undefined;
+  return JSON.stringify({format:"BBGS", version:colors ? 4 : 3, boards, tags:[...tags], searches, tagColors:colors});
 }
 
 const searchKey = item => item.sort + "\0" + item.q;
@@ -212,7 +261,8 @@ export function parseBackup(text) {
   let input;
   try { input = JSON.parse(text.trim()); }
   catch { throw new Error("无法读取 JSON，请选择 BBGS 备份文件，或粘贴完整的备份文本。"); }
-  if (input?.format !== "BBGS" || ![1,2,3].includes(input.version) ||
+  if (input?.format !== "BBGS" || ![1,2,3,4].includes(input.version) ||
+      (input.version === 4 ? !Array.isArray(input.tagColors) : input.tagColors !== undefined) ||
       !Array.isArray(input.boards) || !Array.isArray(input.tags))
     throw new Error("这不是支持的 BBGS 备份格式。");
   const ids = new Set();
@@ -247,7 +297,18 @@ export function parseBackup(text) {
     ids.add(next.id);
     return next;
   });
-  return {boards, tags, searches};
+  const data = {boards, tags, searches};
+  if (!input.tagColors) return data;
+  const used = tagKeys(tags), colors = new Map();
+  for (const row of input.tagColors) {
+    if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== "string" ||
+        typeof row[1] !== "string" || row[1] === "auto" || !Object.hasOwn(tagPalette,row[1]))
+      throw new Error("备份中的标签颜色无效。");
+    const word = fold(row[0]);
+    if (!used.has(word) || colors.has(word)) throw new Error("备份中的标签颜色重复或找不到对应标签。");
+    colors.set(word,row[1]);
+  }
+  return withColors(data,colors);
 }
 
 export function mergeBackup(local, incoming) {
@@ -274,9 +335,12 @@ export function mergeBackup(local, incoming) {
       continue;
     }
     const union = present.slice();
+    const presentKeys = new Set(present.map(fold));
     for (const label of labels) {
-      if (union.some(word => fold(word) === fold(label))) continue;
-      if (union.length === 3) { skipped++; continue; }
+      const word = fold(label);
+      if (presentKeys.has(word)) continue;
+      if (union.length >= maxTags) { skipped++; continue; }
+      presentKeys.add(word);
       union.push(label);
       added++;
     }
@@ -301,6 +365,12 @@ export function mergeBackup(local, incoming) {
     ids.add(row.id);
   }
   const searches = additions.length ? saved.concat(additions) : saved;
-  return {data:{boards,tags,searches}, skipped, added, copies, newBoards:boards.length-local.boards.length,
+  const colors = new Map(local.tagColors);
+  if (incoming.tagColors) {
+    const used = skipped ? tagKeys(tags) : null;
+    for (const [word,color] of incoming.tagColors)
+      if (!colors.has(word) && (!used || used.has(word))) colors.set(word,color);
+  }
+  return {data:withColors({boards,tags,searches},colors), skipped, added, copies, newBoards:boards.length-local.boards.length,
     newSearches:additions.length, searchCopies, skippedSearches};
 }

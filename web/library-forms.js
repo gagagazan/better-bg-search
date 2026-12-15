@@ -1,4 +1,4 @@
-import {changeBoard, changeTags, countGames, createBoard, groupOf, move, names, tagName, tiers, tierLabels} from "./collection.js";
+import {changeBoard, changeTagColor, changeTags, countGames, createBoard, groupOf, hasTag, maxTags, move, names, tagColor, tagName, tagPalette, tiers, tierLabels} from "./collection.js";
 import {escape, icon, number} from "./render.js";
 import {fold} from "./query.js";
 
@@ -29,6 +29,15 @@ function setupLabels(box, board) {
     wordLimit(input,10);
   });
   return () => fields.map(input => input.value);
+}
+
+function swatches(target, current, choose) {
+  target.innerHTML = Object.entries(tagPalette).map(([key,name]) =>
+    '<button type="button" data-tone="' + key + '" data-color="' + key + '" title="' + name +
+    '" aria-label="' + name + '" aria-pressed="' + (key === current) + '">' +
+    (key === current ? icon("check") : "") + '</button>').join("");
+  for (const button of target.querySelectorAll("[data-color]"))
+    button.onclick = () => choose(button.dataset.color);
 }
 
 // All editors use the same native dialog and commit against the exact revision
@@ -157,6 +166,15 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
     box.querySelector("[data-label]").onclick = () => quick(id,title,true);
   }
 
+  function color(name) {
+    const before = db.data;
+    const box = sheet("「" + name + "」的颜色",'<div class="swatches" role="group" aria-label="标签颜色"></div>');
+    swatches(box.querySelector(".swatches"),tagColor(before,name),guard(async value => {
+      await db.save(changeTagColor(before,name,value),before);
+      done();
+    }));
+  }
+
   function quick(id,title,onlyTags = false) {
     let before = db.data;
     const lists = onlyTags ? "" : Object.keys(names).map(type => {
@@ -172,10 +190,55 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
     }).join("");
     const form = '<section id="tag-editor"><div class="subhead"><h3>个人标签</h3>' +
       '<span class="tag-count"></span></div><div class="my-tags"></div>' +
-      '<form class="label-input"><input id="label-name" aria-label="添加个人标签" autocomplete="off" maxlength="80" placeholder="例如 想玩、已入手">' +
+      '<div id="tag-palette" class="tag-picker" hidden><div class="palette-name"></div>' +
+      '<div class="swatches" role="group" aria-label="标签颜色"></div></div>' +
+      '<form class="label-input"><button type="button" class="color-dot" data-new-color aria-controls="tag-palette" aria-expanded="false"></button>' +
+      '<input id="label-name" aria-label="添加个人标签" autocomplete="off" maxlength="80" placeholder="例如 想玩、已入手">' +
       '<button type="submit" class="primary">添加</button></form><div class="recent"></div></section>';
     const box = sheet(title, lists + form);
-    const input = box.querySelector("#label-name");
+    const input = box.querySelector("#label-name"), newColor = box.querySelector("[data-new-color]");
+    const picker = box.querySelector(".tag-picker");
+    let draft, opener;
+    function hidePalette() {
+      picker.hidden = true;
+      opener?.setAttribute("aria-expanded","false");
+      opener = null;
+    }
+    function palette(button, label, current, choose) {
+      const close = button === opener;
+      hidePalette();
+      if (close) return;
+      opener = button;
+      opener.setAttribute("aria-expanded","true");
+      picker.hidden = false;
+      picker.querySelector(".palette-name").textContent = label;
+      swatches(picker.querySelector(".swatches"),current,guard(choose));
+      picker.querySelector("[aria-pressed=true]").focus({preventScroll:true});
+      picker.scrollIntoView({block:"nearest"});
+    }
+    function showDraft() {
+      const value = input.value.trim();
+      const word = fold(value);
+      const existing = !!word && hasTag(before.tags,word);
+      const tone = existing ? tagColor(before,value) : draft ?? "auto";
+      newColor.disabled = existing;
+      newColor.dataset.tone = tone;
+      newColor.title = (existing ? "沿用已有标签颜色 · " : "新标签颜色 · ") + tagPalette[tone];
+      newColor.setAttribute("aria-label",newColor.title);
+    }
+    newColor.onclick = () => palette(newColor,"新标签颜色",newColor.dataset.tone,tone => {
+      draft = tone;
+      hidePalette();
+      showDraft();
+      input.focus({preventScroll:true});
+    });
+    box.addEventListener("keydown",event => {
+      if (event.key === "Escape" && opener && !event.isComposing) {
+        event.preventDefault();
+        opener.focus({preventScroll:true});
+        hidePalette();
+      }
+    });
     for (const button of box.querySelectorAll("[data-create]"))
       button.onclick = () => nameForm(button.dataset.create,null,id);
     for (const button of box.querySelectorAll("[data-board]")) button.onclick = guard(async () => {
@@ -189,17 +252,37 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
     function choices() {
       const labels = before.tags.get(id) || [];
       const keys = labels.map(fold);
-      const full = labels.length === 3;
-      box.querySelector(".tag-count").textContent = labels.length + " / 3";
+      const full = labels.length >= maxTags;
+      box.querySelector(".tag-count").textContent = labels.length + " / " + maxTags;
+      hidePalette();
+      showDraft();
       box.querySelector(".my-tags").innerHTML = labels.map((name, i) =>
-        '<button type="button" data-remove-tag="' + i + '" aria-label="移除标签' + escape(name) + '">' +
-        escape(name) + icon("close") + '</button>').join("");
+        '<span class="my-tag" data-tone="' + tagColor(before,name) + '"><button type="button" data-recolor="' +
+        i + '" aria-controls="tag-palette" aria-expanded="false" title="更改标签颜色" aria-label="更改「' + escape(name) + '」的颜色">' +
+        escape(name) + '</button><button type="button" data-remove-tag="' + i + '" aria-label="移除标签' +
+        escape(name) + '">' + icon("close") + '</button></span>').join("");
+      for (const b of box.querySelectorAll("[data-recolor]")) {
+        const name = labels[+b.dataset.recolor];
+        b.onclick = () => palette(b,"所有「" + name + "」标签的颜色",tagColor(before,name),async tone => {
+          const data = changeTagColor(before,name,tone);
+          await db.save(data,before);
+          before = data;
+          choices();
+          box.querySelector('[data-recolor="' + b.dataset.recolor + '"]').focus({preventScroll:true});
+        });
+      }
       box.querySelector("form").hidden = full;
       const update = async next => {
-        const data = changeTags(before,id,next);
+        let data = changeTags(before,id,next);
+        // Reusing an existing label must not silently recolor other games.
+        if (draft && next.length > labels.length) {
+          const word = fold(next.at(-1));
+          if (!hasTag(before.tags,word)) data = changeTagColor(data,next.at(-1),draft);
+        }
         await db.save(data,before);
         before = data;
         input.value = "";
+        draft = undefined;
         choices();
         if (!input.closest("form").hidden) input.focus({preventScroll:true});
       };
@@ -213,16 +296,16 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
           if (list.length >= 8) break;
         }
         box.querySelector(".recent").innerHTML = list.map((label,i) =>
-          '<button type="button" data-reuse="' + i + '">@' + escape(label) + '</button>').join("");
+          '<button type="button" data-tone="' + tagColor(before,label) + '" data-reuse="' + i + '">@' + escape(label) + '</button>').join("");
         for (const button of box.querySelectorAll("[data-reuse]"))
           button.onclick = guard(() => update([...labels,list[+button.dataset.reuse]]));
       }
-      input.oninput = recent;
+      input.oninput = () => { hidePalette(); showDraft(); recent(); };
       recent();
       box.querySelector("form").onsubmit = guard(() => update([...labels,tagName(input.value)]));
     }
     choices();
     if (onlyTags && !input.closest("form").hidden) input.focus();
   }
-  return {nameForm, editLabels, choose, more, game, quick};
+  return {nameForm, editLabels, choose, more, game, quick, color};
 }

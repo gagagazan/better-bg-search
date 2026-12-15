@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import test from "node:test";
-import {changeBoard, changeTags, createBoard, deleteSearch, move, saveSearch} from "../collection.js";
+import {changeBoard, changeTagColor, changeTags, createBoard, deleteSearch, move, saveSearch} from "../collection.js";
 import {openVault} from "../vault.js";
 
 // Control the order of transaction snapshots, commits and event delivery
@@ -89,6 +89,26 @@ test("old tier queues upgrade on read only and persist their new order, labels a
   await saving;
   assert.deepEqual(stored().boards.get(old.id).groups,[[9],[],[],[],[10],[5],[6]]);
   assert.deepEqual((await open()).data,next);
+});
+
+test("tag color changes survive reload and notify views without rebuilding the local index", async t => {
+  const {open,writes,stored} = fixture(t);
+  const events = [];
+  const vault = await open((labels,entries,changed,boards,colors) => events.push({labels,changed,colors}));
+  async function commit(next) {
+    const saving = vault.save(next,vault.data);
+    writes.shift()()();
+    await saving;
+  }
+  await commit(changeTags(vault.data,7,["周末"]));
+  await commit(changeTagColor(vault.data,"周末","purple"));
+  assert.equal(events.at(-1).changed,false);
+  assert.equal(events.at(-1).labels,events.at(-2).labels);
+  assert.equal(events.at(-1).colors.get("周末"),"purple");
+  assert.deepEqual((await open()).data,vault.data);
+  await commit(changeTags(vault.data,7,[]));
+  assert.equal(stored().state.has("tagColors"),false);
+  assert.deepEqual((await open()).data,vault.data);
 });
 
 test("saved searches persist in the same revision, without rebuilding the personal tag index", async t => {

@@ -1,4 +1,4 @@
-import {countGames, mergeBackup, names, parseBackup, serialize} from "./collection.js";
+import {countGames, maxTags, mergeBackup, names, parseBackup, serialize} from "./collection.js";
 import {escape, number} from "./render.js";
 
 function download(blob, filename) {
@@ -91,8 +91,11 @@ export function backup({db, sheet, guard, done}) {
       '<h3>备份内容</h3><p class="note">' + summary(imported) + '</p>' +
       '<h3>合并到本机</h3><p>新增 ' + number(newBoards) + ' 份榜单或清单，添加 ' + number(added) + ' 个个人标签' +
       (legacy ? '' : '，新增 ' + number(newSearches) + ' 条常用检索') + '。</p>' +
+      (imported.tagColors && current.tagColors && [...imported.tagColors].some(([name,color]) =>
+        current.tagColors.has(name) && current.tagColors.get(name) !== color) ?
+        '<p class="note">同名标签颜色不同时，保留本机选的颜色。</p>' : '') +
       (copies ? '<p class="note">其中 ' + number(copies) + ' 份与本地版本不同，会另存副本。</p>' : '') +
-      (skipped ? '<p class="warning">有 ' + number(skipped) + ' 个标签会超过每款 3 个的上限，合并时跳过，保留本机标签。</p>' : '') +
+      (skipped ? '<p class="warning">有 ' + number(skipped) + ' 个标签会超过每款 ' + maxTags + ' 个的上限，合并时跳过，保留本机标签。</p>' : '') +
       (searchCopies ? '<p class="note">' + number(searchCopies) + ' 条检索与本机版本不同，会另存副本。</p>' : '') +
       (skippedSearches ? '<p class="note">' + number(skippedSearches) + ' 条检索的条件和排序相同，保留本机名称。</p>' : '') +
       '<div class="actions"><button id="merge" class="primary">合并导入</button><button class="cancel">取消</button></div>' +

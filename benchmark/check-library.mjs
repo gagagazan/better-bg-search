@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import {uiBrowser} from "./ui-browser.mjs";
 import {serve} from "../web/serve.mjs";
-import {parseBackup} from "../web/collection.js";
+import {maxTags, parseBackup} from "../web/collection.js";
 import {readShareURL} from "../web/share.js";
 
 const browser = await uiBrowser();
@@ -162,12 +162,28 @@ try {
   console.log("仅含详情的随机与首屏按需加载通过");
 
   await click(page,".quick");
+  await page.click("[data-new-color]");
+  await page.click('[data-color="teal"]');
   await addTag(page,"想玩");
+  await page.waitForSelector('.personal-summary [data-personal-filter="想玩"][data-tone=teal]',{state:"attached"});
+  await page.click('[data-recolor="0"]');
+  await page.click('[data-color="green"]');
+  await page.waitForSelector('.my-tag[data-tone=green]');
+  await page.click("[data-new-color]");
+  await page.click('[data-color="blue"]');
   await addTag(page,"周五 晚");
   await addTag(page,"A|B");
+  assert.equal(await page.isVisible("#label-name"),true);
+  assert.equal(await page.textContent(".personal-summary [data-open]"),"+1");
+  for (let i=3; i<maxTags; i++) await addTag(page,"额外"+i);
   assert.equal(await page.isVisible("#label-name"),false);
+  for (let i=maxTags-1; i>=3; i--) {
+    const selector = '[data-remove-tag="'+i+'"]';
+    await click(page,selector);
+    await page.waitForSelector(selector,{state:"detached"});
+  }
   await click(page,"[data-remove-tag='2']");
-  await page.waitForSelector("#label-name");
+  await page.waitForSelector("[data-remove-tag='2']",{state:"detached"});
   await addTag(page,"<b>自己</b>");
   assert.equal(await page.locator(".my-tags b").count(),0);
   await page.click('[data-create="list"]');
@@ -201,7 +217,7 @@ try {
   assert.equal(await actionText(c),"加入清单");
   await waitTiles(page,2);
   await tab(page,"tags");
-  assert.equal(await actionText(c),"标签 1/3");
+  assert.equal(await actionText(c),"标签 1");
   await card(c).locator(".assign").click();
   assert.equal(await page.locator("#manage [data-board]").count(),0);
   await click(page,"[data-remove-tag]");
@@ -312,6 +328,10 @@ try {
   assert.equal(await page.textContent(".switch-board span"),title);
   assert.deepEqual(await ids(page,".game-tile"), order);
   await tab(page,"tags");
+  await page.click('[data-tag-color="想玩"]');
+  assert.equal(await page.getAttribute('[data-color=green]',"aria-pressed"),"true");
+  await page.click('[data-color="rose"]');
+  await dialogClosed(page);
   await page.locator('[data-filter-mine="想玩"]').click();
   await ready(page);
   assert.equal(await page.inputValue("#query"),"@想玩");
@@ -337,8 +357,10 @@ try {
   await ready(page);
   await page.waitForSelector(".record .quick.saved");
   assert.deepEqual(await ids(page,".record"),[a]);
-  await page.click(".record h2 button");
+  await page.waitForSelector('.record [data-personal-filter="想玩"][data-tone=rose]');
+  await page.click(".personal-summary [data-open]");
   assert.equal(await page.locator("#detail [data-personal-filter]").count(),3);
+  assert.equal(await page.getAttribute('#detail [data-personal-filter="想玩"]',"data-tone"),"rose");
   await page.click("#detail [data-labels]");
   await page.click('[data-remove-tag="0"]');
   await page.waitForSelector("#label-name");
@@ -353,13 +375,14 @@ try {
   assert.equal(text,json);
   const original = parseBackup(text);
   assert.equal(original.boards.length,3);
+  assert.deepEqual([...original.tagColors],[["周五 晚","blue"]]);
   assert.deepEqual(original.tags.get(a),["周五 晚","<b>自己</b>"]);
   await page.fill("#import-text",'{ "incomplete": ');
   await page.click("#import-paste");
   await page.waitForSelector("#manage .form-error:not([hidden])");
   assert.equal(text,await clipboard(page,"#export-copy"));
   await sheetClose(page);
-  console.log("多份清单和夯拉榜、拖放、点选、改名、双向转换和撤销、三标签与持久化通过");
+  console.log("多份清单和夯拉榜、拖放、点选、改名、双向转换和撤销、个人标签配色与持久化通过");
 
   const recipient = await open(tierLink,true);
   await waitTiles(recipient,2);
@@ -401,6 +424,7 @@ try {
   await action(recipient,"backup");
   const own = parseBackup(await clipboard(recipient,"#export-copy"));
   assert.equal(own.tags.size,0);
+  assert.equal(own.tagColors,undefined);
   assert.deepEqual(own.boards.map(b=>b.type),["tier","list","list"]);
   assert.deepEqual(own.boards[0].groups[4],[b]);
   assert.deepEqual(own.boards[0].labels,labels);

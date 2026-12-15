@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {changeBoard, changeTags, checkBoard, convertBoard, createBoard, countGames, deleteSearch, empty,
-        groupOf, key, maxGames, mergeBackup, move, parseBackup, saveSearch, serialize, tagIndex, tierLabels, tiers} from "../collection.js";
+import {changeBoard, changeTagColor, changeTags, checkBoard, convertBoard, createBoard, countGames, deleteSearch, empty,
+        groupOf, key, maxGames, maxTags, mergeBackup, move, parseBackup, saveSearch, serialize, tagColor, tagIndex, tierLabels, tiers} from "../collection.js";
 import {readShareURL, makeShareURL} from "../share.js";
 import {usesPersonal} from "../library-bridge.js";
 import {normalizeSyntax} from "../query.js";
@@ -129,9 +129,12 @@ test("merging the same IDs with changed description, labels, or marks makes one 
   }
 });
 
-test("three distinct, searchable personal tags per game and a folded index", () => {
+test("ten distinct, searchable personal tags per game and a folded index", () => {
   let data = changeTags(empty(),1,["想玩","大盒","周五 晚"]);
-  assert.throws(()=>changeTags(data,1,["1","2","3","4"]));
+  const full = Array.from({length:10},(_,i) => String(i));
+  assert.equal(maxTags,10);
+  assert.deepEqual(changeTags(data,1,full).tags.get(1),full);
+  assert.throws(()=>changeTags(data,1,[...full,"11"]));
   assert.throws(()=>changeTags(data,1,["A","a"]));
   for (const bad of [""," a\nb ",'a"b',"a".repeat(41)]) assert.throws(()=>changeTags(data,1,[bad]));
   data = changeTags(data,2,["想玩","Party"]);
@@ -139,6 +142,52 @@ test("three distinct, searchable personal tags per game and a folded index", () 
   assert.deepEqual(tagIndex(data.tags).map(x=>x.ids).sort(), [[1],[1],[1,2],[2,3]]);
   assert.equal(changeTags(data,2,[]).tags.has(2),false);
   assert.equal(data.tags.size,3);
+});
+
+test("one color follows each search term and is removed along with its final use", () => {
+  const source = changeTags(changeTags(empty(),1,["已眾籌","ABC"]),2,["已众筹","abc"]);
+  tagIndex(source.tags);
+  const first = changeTagColor(source,"已眾籌","green");
+  const next = changeTagColor(first,"ABC","purple");
+  assert.equal(tagColor(next,"已众筹"),"green");
+  assert.equal(tagColor(next,"abc"),"purple");
+  assert.equal(tagColor(source,"已眾籌"),"auto");
+  assert.equal(next.tags,source.tags);
+  const reset = changeTagColor(next,"abc","auto");
+  assert.deepEqual(reset,first);
+  const fewer = changeTags(next,1,[]);
+  assert.equal(tagColor(fewer,"abc"),"purple");
+  assert.equal(fewer.tagColors,next.tagColors);
+  tagIndex(fewer.tags);
+  assert.equal(changeTags(fewer,2,[]).tagColors,undefined);
+  assert.throws(()=>changeTagColor(next,"abc","constructor"));
+  assert.throws(()=>changeTagColor(next,"abc",["blue"]));
+  assert.throws(()=>changeTagColor(next,"missing","blue"));
+  assert.deepEqual(parseBackup(serialize(next)),next);
+});
+
+test("color merges prefer a local choice and ignore skipped labels", () => {
+  const spare = Array.from({length:maxTags - 1},(_,i)=>String(i));
+  const local = changeTagColor(changeTags(empty(),3,["OWN",...spare]),"OWN","amber");
+  let incoming = changeTags(changeTags(empty(),3,["own","extra"]),5,["保留"]);
+  incoming = changeTagColor(changeTagColor(changeTagColor(incoming,"own","blue"),"extra","teal"),"保留","red");
+  const {data,skipped} = mergeBackup(local,parseBackup(serialize(incoming)));
+  assert.equal(skipped,1);
+  assert.deepEqual([...data.tagColors],[["own","amber"],["保留","red"]]);
+  assert.equal(tagColor(incoming,"own"),"blue");
+  assert.deepEqual(mergeBackup(data,incoming).data,data);
+  assert.deepEqual(mergeBackup(empty(),incoming).data,incoming);
+  assert.deepEqual(parseBackup(serialize(data)),data);
+});
+
+test("invalid backup colors cannot inject styles or attach to nonexistent labels", () => {
+  const base = JSON.parse(serialize(changeTagColor(changeTags(empty(),7,["ABC"]),"abc","blue")));
+  assert.equal(base.version,4);
+  for (const tagColors of [
+    "blue", null, undefined, [null], [["missing","blue"]], [["abc","red"],["ABC","green"]],
+    [["abc","auto"]], [["abc","__proto__"]], [["abc",'red" autofocus="true']], [["abc",["red"]]]
+  ]) assert.throws(()=>parseBackup(JSON.stringify({...base,tagColors})));
+  assert.throws(()=>parseBackup(JSON.stringify({...base,version:3})));
 });
 
 test("load local data only for private predicates, outside quoted titles", () => {
@@ -256,7 +305,7 @@ test("private backups include saved searches and tags while shares only contain 
   const tier = move(createBoard("tier","玩过的",[11,7],{
     labels:["","","","","","未发售"], cloudIds:[11,7],
   }),7,5);
-  const local = changeBoard(changeBoard(changeTags(empty(),11,["仅自己可见"]),list),tier);
+  const local = changeTagColor(changeBoard(changeBoard(changeTags(empty(),11,["仅自己可见"]),list),tier),"仅自己可见","rose");
   const data = saveSearch(local,{q:"@仅自己可见",title:"我的检索",sort:"rank"});
   const backup = serialize(data);
   assert.deepEqual(parseBackup("\ufeff"+backup),data);
@@ -277,7 +326,8 @@ test("private backups include saved searches and tags while shares only contain 
 
 test("merging is idempotent, retains conflicts as copies, respects the tag limit and doesn't mutate inputs", () => {
   const a = createBoard("tier","聚会游戏",[10,20]);
-  const local = changeBoard(changeTags(empty(),10,["A","b"]),a);
+  const existing = ["A","b",...Array.from({length:maxTags-3},(_,i)=>String(i))];
+  const local = changeBoard(changeTags(empty(),10,existing),a);
   const incoming = changeBoard(changeTags(empty(),10,["a","C","D"]),move(a,10,0));
   const {data,skipped,added,copies,newBoards} = mergeBackup(local,incoming);
   assert.equal(newBoards,1);
@@ -287,10 +337,10 @@ test("merging is idempotent, retains conflicts as copies, respects the tag limit
   assert.notEqual(data.boards[0].id,data.boards[1].id);
   assert.deepEqual(data.boards[0],a);
   assert.deepEqual(data.boards[1].groups[0],[10]);
-  assert.deepEqual(data.tags.get(10),["A","b","C"]);
+  assert.deepEqual(data.tags.get(10),[...existing,"C"]);
   assert.deepEqual(mergeBackup(data,incoming).data,data);
   assert.equal(local.boards.length,1);
-  assert.deepEqual(local.tags.get(10),["A","b"]);
+  assert.deepEqual(local.tags.get(10),existing);
 });
 
 test("corrupted or invalid backups are rejected as a whole", () => {
@@ -302,7 +352,7 @@ test("corrupted or invalid backups are rejected as a whole", () => {
     {boards:[{...b,type:"bogus"}]},{boards:[{...b,id:"__proto__"}]},
     {boards:[{...b,groups:[["1"]]}]},{boards:[{...b,groups:[[1,1]]}]},
     {boards:[{...b,groups:[Array(maxGames+1).fill(1)]}]},
-    {tags:[[1,["1","2","3","4"]]]},{tags:[[0,["1"]]]},{tags:[[1,[]]]},
+    {tags:[[1,Array.from({length:maxTags+1},(_,i)=>String(i))]]},{tags:[[0,["1"]]]},{tags:[[1,[]]]},
     {tags:[[1,["ok"]],[2,{}]]},{tags:[[1,["ok"]],[1,["oops"]]]},
   ]) assert.throws(()=>parseBackup(JSON.stringify({...base,...extra})));
 });

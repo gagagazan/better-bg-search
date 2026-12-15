@@ -27,7 +27,7 @@ async function prepareDemo() {
   for (const section of ["", "themes"]) {
     const source = join(project, "web", section);
     for (const entry of await readdir(source, {withFileTypes:true})) {
-      if (entry.isFile() && /(?:\.(?:m?js|svg|css|html|png)|^_headers)$/.test(entry.name))
+      if (entry.isFile() && /(?:\.(?:m?js|svg|css|html|png)|^_headers|^llms\.txt)$/.test(entry.name))
         await copyFile(join(source, entry.name), join(folder, section, entry.name));
     }
   }
@@ -59,6 +59,7 @@ try {
   run("python3", ["-B", "-m", "pipeline.expansions", join(data, "ranking.csv"), "--run", "demo", "--out", data]);
   run(process.execPath, [await prepareDemo(), "--manifest", join(data, "current.json")]);
 
+  assert.match(await readFile(join(site,"llms.txt"),"utf8"), /#q=rp2\+60m\+%21x/);
   const {meta, urls} = await json(join(work, ".benchmark/web-dist.json"));
   const part = key => json(join(site, urls[key]));
   const search = new Search(await part("top"), meta, await part("terms"));
