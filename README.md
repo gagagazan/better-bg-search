@@ -10,6 +10,13 @@
 
 </div>
 
+<picture>
+  <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="docs/images/search-mobile-dark.webp">
+  <source media="(max-width: 640px)" srcset="docs/images/search-mobile-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/search-dark.webp">
+  <img src="docs/images/search-light.webp" alt="BBGS 检索示例，推荐双人、评分至少 8.5、排除扩展，结果包括《工业革命：伯明翰》和《方舟动物园》">
+</picture>
+
 ## 赛博斗蛐蛐
 
 **BGG 前 100 按玩家均分排，谁是第一？**
