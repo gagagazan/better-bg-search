@@ -1,0 +1,55 @@
+@layer palette {
+:root[data-variant=C] {
+  --accent:#90600c;--paper:#f4f2ec;--surface:#fcfbf7;--text:#252525;
+  --head:118px;--edge:clamp(32px,4.8vw,100px);--width:1720px;--radius:4px;
+}
+:root[data-variant=C][data-theme=dark] {
+  --paper:#171716;--surface:#222220;--text:#f6f4ef;--accent:#f5da8e;--sub:#cfcdc7;--muted:#aaa8a2;
+}
+}
+
+/* C — 影厅. Keep the original box proportions. The gallery is edge-to-edge artwork. */
+[data-variant=C] .symbol {font:900 italic 35px/1 "Arial Black",var(--heavy);letter-spacing:-.075em;transform:skewX(-5deg)}
+[data-variant=C] .mast {gap:clamp(26px,3.2vw,62px);padding-top:11px}
+[data-variant=C] #search {
+  padding-inline:0;gap:14px;background:none;border-radius:0;border-bottom:1px solid color-mix(in srgb,var(--sub) 44%,transparent);
+}
+[data-variant=C] #search:focus-within {box-shadow:none;border-color:var(--accent)}
+[data-variant=C] #query {font-size:16px}
+[data-variant=C] .criteria {color:var(--sub);height:48px}
+[data-variant=C] #results {grid-template-columns:repeat(6,minmax(0,1fr));gap:clamp(33px,2.8vw,45px) clamp(18px,1.85vw,35px);margin-top:15px}
+[data-variant=C] .record .cover {aspect-ratio:1.03}
+[data-variant=C] .cover img {object-position:center}
+[data-variant=C] .titles h2 {font-size:clamp(15px,1.1vw,17px);letter-spacing:.005em;font-weight:550}
+[data-variant=C] .numbers {font-size:clamp(13px,.92vw,16px)}
+[data-variant=C] .record .grade {font-weight:550;letter-spacing:.012em}
+@media (min-width:901px) and (hover:hover) {
+  [data-variant=C] #results {row-gap:calc(clamp(33px,2.8vw,45px) - 27px)}
+}
+@media (min-width:1081px) and (max-width:1280px) {
+  [data-variant=C] #results {grid-template-columns:repeat(5,minmax(0,1fr))}
+}
+@media (max-width:1080px) {
+  [data-variant=C] #results {grid-template-columns:repeat(4,minmax(0,1fr))}
+  [data-variant=C] .mast {gap:34px}
+}
+@media (max-width:900px) {
+  [data-variant=C] #results {grid-template-columns:repeat(3,minmax(0,1fr))}
+  [data-variant=C] .titles h2 {font-size:16px}
+  [data-variant=C] .mast {gap:7px 14px;padding-top:8px}
+  [data-variant=C] .symbol {font-size:32px}
+  [data-variant=C] .criteria {height:48px}
+  [data-variant=C] #search {gap:10px}
+  [data-variant=C] #query {font-size:16px}
+  [data-variant=C] #results {margin-top:12px}
+}
+@media (max-width:735px) {
+  [data-variant=C] #results {grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 18px}
+}
+@media (max-width:535px) {
+  [data-variant=C] .symbol {font-size:27px}
+}
+@media (max-width:355px) {
+  [data-variant=C] #home {column-gap:5px}
+  [data-variant=C] .symbol {font-size:23px}
+}

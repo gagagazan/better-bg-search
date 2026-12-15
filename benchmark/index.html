@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BGG 搜索基准</title>
+<main>
+  <h1>BGG 搜索基准</h1>
+  <form id="filters">
+    <fieldset disabled>
+      <label id="name-filter">名称 <input name="name" type="search"></label>
+      <label id="rating-filter">最低评分 <input name="rating" type="number" min="0" max="10" step="0.1"></label>
+      <label id="players-filter">双人人数
+        <select name="players"><option value="recommended">推荐</option><option value="best">最佳</option></select>
+      </label>
+      <label id="time-filter">最长时间（分钟） <input name="minutes" type="number" min="1" value="60"></label>
+      <label id="expansion-filter"><input name="exclude" type="checkbox" checked> 排除扩展</label>
+    </fieldset>
+  </form>
+  <p id="status" role="status">正在加载索引…</p>
+  <ol id="results"></ol>
+</main>
+<script type="module" src="/page.mjs"></script>

@@ -1,0 +1,322 @@
+import {simplified} from "./han.js";
+export {addPairs} from "./han.js";
+
+// Query grammar: adjacent groups are ANDed. | combines alternatives inside a group.
+// A predicate returns true, false or null (unknown). Negation preserves null.
+const fields = {
+  id: "编号|bggid", rank: "排名|排行|bgg排名|r", year: "年份|年|出版年份|y",
+  average: "评分|均分|bgg评分|bgg|score|rating|s", geek: "贝叶斯评分|极客评分|geekrating|bayesaverage|g",
+  votes: "评分数|评价数|评分人数|热度|usersrated|v", time: "时长|时间|最长时长|分钟|时长上限|maxplaytime|t",
+  minTime: "最短时长|minplaytime|mt", weight: "重度|复杂度|难度|w", weightVotes: "重度票数",
+  minPlayers: "最少人数|最小人数|minp", maxPlayers: "最多人数|最大人数|maxp",
+  players: "人数|玩家|支持人数|可玩人数|p", recommended: "推荐人数|推荐|建议人数|rec|rp|tj",
+  best: "最佳人数|最佳|最优人数|bp|zj", expansion: "扩展|扩展包|exp|x", name: "名称|名字|游戏名|标题|n",
+  original: "原名|英文名|o", category: "类别|分类|题材|主题|c", mechanic: "机制|玩法|m", tag: "标签",
+  personal: "个人标签|我的标签|我的|my",
+  length: "长|长度|盒长", width: "宽|宽度|盒宽", height: "高|高度|厚度|厚|深|盒高|depth",
+  abstracts: "抽象排名", cgs: "集换排名", childrensgames: "儿童排名", familygames: "家庭排名",
+  partygames: "派对排名", strategygames: "策略排名", thematic: "主题排名", wargames: "战棋排名",
+};
+const keys = new Map();
+for (const [key, aliases] of Object.entries(fields)) {
+  for (const word of [key, ...aliases.split("|")]) keys.set(word.toLowerCase(), key);
+}
+export function tagField(field) {
+  const key = keys.get(fold(field));
+  return key === "mechanic" || key === "category" || key === "tag" ? key : null;
+}
+const detailKeys = new Set(["weight", "weightVotes", "minPlayers", "maxPlayers", "time", "minTime"]);
+const dimensions = ["", "length", "width", "height"];
+const ops = {
+  "=": (a, b) => a === b, "!=": (a, b) => a !== b,
+  ">=": (a, b) => a >= b, "<=": (a, b) => a <= b,
+  ">": (a, b) => a > b, "<": (a, b) => a < b,
+};
+const symbols = {"≤":"<=", "≥":">=", "≠":"!=", "丨":"|", "、":" ", "，":" ", "；":" ", "　":" "};
+const quotes = /["“”「」『』＂]/;
+const marked = /["“”「」『』＂《》≤≥≠丨、，；　：！｜（）＜＞＝＃＠．。０-９Ａ-Ｚａ-ｚ]/gu;
+const digit = /[0-9０-９]/;
+const halfWidth = c => String.fromCharCode(c.charCodeAt(0) - 0xfee0);
+const plain = (c, i, text) => {
+  if (c === "。") return digit.test(text[i-1]) && digit.test(text[i+1]) ? "." : c;
+  if (quotes.test(c) || c === "《" || c === "》") return '"';
+  return symbols[c] ?? halfWidth(c);
+};
+
+// Shared by typed input, pasted text, shared links and the worker. Quoted
+// names stay literal. 《 and 》 also occur on Chinese keyboards for < and >.
+export function normalizeSyntax(text) {
+  let quoted = false, title = false;
+  return text.replace(marked, (c, i) => {
+    if (c === "《" && !quoted && (!i || /[\s(（:：!！|｜，、；]/.test(text[i-1]))) {
+      const previous = text.slice(0, i).trimEnd().match(/[a-zＡ-Ｚａ-ｚ\p{Script=Han}]+$/iu);
+      if (previous && keys.has(fold(previous[0]))) return "<";
+      quoted = title = true;
+      // Leave an unfinished title bracket intact until the IME commits its mate.
+      return text.indexOf("》", i + 1) < 0 ? c : '"';
+    }
+    if (title && c === "》") {
+      quoted = title = false;
+      return '"';
+    }
+    if (quotes.test(c) && !title) {
+      quoted = !quoted;
+      return '"';
+    }
+    if (quoted) return c;
+    return c === "《" ? "<" : c === "》" ? ">" : plain(c, i, text);
+  });
+}
+const cnNumbers = {单: 1, 一: 1, 双: 2, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10};
+const invert = value => value == null ? null : !value;
+export const fold = text => simplified(text.toLowerCase().replace(marked, plain));
+// 丨 is a Unicode letter but also the Chinese keyboard shortcut for OR.
+export const personalWord = label => "@" + (!label.includes("丨") && /^[\p{Letter}\p{Number}_-]+$/u.test(label) ? label : '"' + label + '"');
+export const personalField = field => keys.get(fold(field)) === "personal";
+
+// Both the UI filters and the parser must recognize the same conditions.
+const compactKeys = {players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长",
+  weight:"重度", mechanic:"机制", category:"类别", expansion:"扩展", personal:"个人标签"};
+export function filterTerm(raw) {
+  const word = raw.replace(/^(rp|bp|p|rec|best|tj|zj)(\d+)$/i, "$1:$2");
+  // Fold only possible standalone shortcuts. Preserve names, quoted values
+  // and field scopes such as c:擴展 when falling through to the dictionary.
+  const shortcut = /[擴體礎遊戲薦單雙兩鐘內]/.test(word) && /^[\d\u3400-\u9fff]+$/.test(word) ? simplified(word) : word;
+  const short = shortcut.match(/^(推荐|最佳|支持)?(\d+|[单一双两二三四五六七八九十])人$/);
+  if (short) return (short[1] === "支持" ? "" : short[1] ?? "") + "人数:" + (cnNumbers[short[2]] ?? short[2]);
+  if (/^(扩展包?|expansion)$/i.test(shortcut)) return "扩展:1";
+  if (["排除扩展", "本体", "基础游戏", "非扩展"].includes(shortcut)) return "扩展:0";
+  if (/^\d+(?:分(?:钟)?(?:内|以内)|m|min)$/i.test(shortcut)) return "时长<=" + parseInt(word, 10);
+  const field = word.match(/^([^:!=<>]+)(!=|>=|<=|==|[:=<>])(.*)$/);
+  if (!field) return word;
+  const key = keys.get(fold(field[1]));
+  if (!compactKeys[key]) return word;
+  const op = field[2] === "=" || field[2] === "==" ? ":" : field[2];
+  const value = key === "time" ? field[3].replace(/(分|分钟|min|m)$/i, "") : field[3];
+  return compactKeys[key] + op + value;
+}
+
+export function compactSpacing(query) {
+  return query.split('"').map((part, i) => i % 2 ? part : part
+    .replace(/(^|[\s(|])!\s+(?=\S)/g, "$1!")
+    .replace(/(\d)\s+(?=分[钟鐘]?以?[内內]|人(?:\s|$))/g, "$1")
+    .replace(/(^|[\s(!|])([^\s():!|]+)\s*:\s*/g, (all, sep, key) => keys.has(fold(key)) ? sep + key + ":" : all)
+    .replace(/\s*(!=|>=|<=|==|[<>=])\s*(?=[-\d.])/g, "$1")).join('"');
+}
+
+// Only exact dictionary phrases consume spaces. Try the longest one first
+// (Worker Placement vs. Worker Placement with Dice Workers).
+const phraseIndexes = new WeakMap();
+function phraseIndex(terms) {
+  if (phraseIndexes.has(terms)) return phraseIndexes.get(terms);
+  const index = new Map();
+  for (const {english} of Object.values(terms)) {
+    if (!english.includes(" ")) continue;
+    const [head, ...tail] = english.toLowerCase().split(" ");
+    if (!index.has(head)) index.set(head, []);
+    index.get(head).push(tail);
+  }
+  for (const tails of index.values()) tails.sort((a,b) => b.length - a.length);
+  phraseIndexes.set(terms, index);
+  return index;
+}
+
+export function joinTagPhrases(tokens, terms) {
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    if (!/^[a-z/&]/i.test(tokens[i+1])) continue;
+    const word = tokens[i].replace(/^!/, "");
+    const field = word.match(/^([^:!=<>]+)(?:!=|==|:|=)(.*)$/);
+    const head = field && tagField(field[1]) ? field[2] : word;
+    if (!/^[a-z]/i.test(head)) continue;
+    const tails = phraseIndex(terms).get(head.toLowerCase());
+    const tail = tails?.find(parts => parts.every((part,j) => tokens[i+1+j]?.toLowerCase() === part));
+    if (tail) tokens.splice(i, tail.length + 1, tokens.slice(i, i + tail.length + 1).join(" "));
+  }
+  return tokens;
+}
+
+function tokenize(query, terms) {
+  if (query.length > 1024) throw new Error("检索条件太长，请减少条件");
+  const input = compactSpacing(normalizeSyntax(query));
+  const tokens = [];
+  let token = "", quoted = false;
+  const flush = () => {
+    // Only !x is reserved. Keep bare "x" available as a name search.
+    if (token) tokens.push(tokens.at(-1) === "!" && /^(x|exp)$/i.test(token) ? "扩展" : token);
+    token = "";
+  };
+  for (const c of input) {
+    if (c === '"') quoted = !quoted;
+    if (!quoted && (/\s/.test(c) || "()|".includes(c) || (c === "!" && !token))) {
+      flush();
+      if (!/\s/.test(c)) tokens.push(c);
+    } else token += c;
+  }
+  if (quoted) throw new Error("请补上右引号");
+  flush();
+  if (tokens.length > 160) throw new Error("检索条件太长，请减少条件");
+  return joinTagPhrases(tokens, terms);
+}
+
+function combine(parts, isOr) {
+  if (parts.length === 1) return parts[0];
+  const predicate = (data, i, box) => {
+    let value = !isOr;
+    for (let n = 0; n < parts.length; n++) {
+      const test = parts[n](data, i, box);
+      if (test === isOr) return isOr;
+      if (test == null) value = null;
+    }
+    return value;
+  };
+  return Object.assign(predicate, {parts, op:isOr ? "or" : "and"});
+}
+
+export function dictionary(terms) {
+  const lookup = new Map();
+  for (const [id, term] of Object.entries(terms)) {
+    for (const word of [term.title, term.english, ...term.aliases]) {
+      const key = fold(word);
+      if (!lookup.has(key)) lookup.set(key, new Set());
+      lookup.get(key).add(Number(id));
+    }
+  }
+  return {terms, lookup};
+}
+
+function includesPlayer(ranges, count) {
+  if (ranges == null) return null;
+  for (let i = 0; i < ranges.length; i += 2) {
+    if (count >= ranges[i] && (ranges[i + 1] == null || count <= ranges[i + 1])) return true;
+  }
+  return false;
+}
+
+export function compile(query, {terms, lookup, personal}) {
+  const tokens = tokenize(query, terms);
+  const active = new Set();
+  let at = 0, usesBox = false, needsCatalog = false, scope;
+  const nameTest = (text, original = false) => {
+    scope = "catalog";
+    const field = original ? "lower" : "search";
+    const needle = fold(text);
+    return (data, i) => data[field][i].includes(needle);
+  };
+  function tagTest(text, type = "tag") {
+    const ids = [...(lookup.get(fold(text)) || [])].filter(id =>
+      type === "tag" || type === terms[id].kind);
+    if (!ids.length) throw new Error("未找到标签「" + text + "」");
+    for (const id of ids) active.add(id);
+    return combine(ids.map(id => {
+      const key = terms[id].kind;
+      return (data, i) => data[key]?.[i]?.includes(id) ?? null;
+    }), true);
+  }
+
+  function atom(word) {
+    if (word.startsWith('"') && word.endsWith('"')) return nameTest(word.slice(1, -1));
+    if (word[0] === "@") word = "个人标签:" + word.slice(1);
+    word = filterTerm(word)
+      .replace(/^前(\d+)名?$/, "排名<=$1").replace(/^#(\d+)$/, "排名:$1");
+    if (word === "有排名" || word === "未排名" || word === "有集石") {
+      scope = "catalog";
+      if (word === "有集石") return (data, i) => !!data.stone[i];
+      return (data, i) => (data.rank[i] != null) === (word === "有排名");
+    }
+    const match = word.match(/^([^:!=<>]+)(!=|>=|<=|==|[:=<>])(.*)$/);
+    const key = match && keys.get(fold(match[1]));
+    if (!key) {
+      if (match && match[2] !== ":") throw new Error("未识别字段「" + match[1] + "」");
+      if (lookup.has(fold(word))) return tagTest(word);
+      return nameTest(word);
+    }
+    const op = [":", "=="].includes(match[2]) ? "=" : match[2];
+    const value = match[3].replace(/^"(.*)"$/, "$1");
+    if (!value) throw new Error("请补充「" + match[1] + "」的值");
+    if (key === "personal") {
+      if (op !== "=" && op !== "!=") throw new Error("个人标签请用 @、: 或 !=");
+      scope = "catalog";
+      const ids = personal?.get(fold(value)) ?? new Set();
+      const exclude = op === "!=";
+      // An untagged game is a known non-match even outside the detail index.
+      return Object.assign((data,i) => ids.has(data.id[i]) !== exclude, {ids, exclude});
+    }
+    if (["name", "original", "tag", "category", "mechanic"].includes(key)) {
+      if (op !== "=" && op !== "!=") throw new Error("名称和标签请用 : 或 !=");
+      const test = key === "name" || key === "original" ? nameTest(value, key === "original") : tagTest(value, key);
+      return op === "=" ? test : (data, i) => invert(test(data, i));
+    }
+    const axis = dimensions.indexOf(key);
+    const unitless = axis > 0 ? value.replace(/(cm|厘米)$/i, "") :
+      key === "time" || key === "minTime" ? value.replace(/(分|分钟|min)$/i, "") : value;
+    if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(unitless)) throw new Error("「" + match[1] + "」需要数字");
+    const number = Number(unitless);
+    const compare = ops[op];
+    if (axis > 0) {
+      usesBox = true;
+      return (_data, _i, box) => box?.[axis] == null ? null : compare(box[axis], number);
+    }
+    if (["players", "recommended", "best"].includes(key)) {
+      if (!Number.isInteger(number) || number < 1 || (op !== "=" && op !== "!="))
+        throw new Error("人数请用正整数，例如 rp2 表示推荐双人");
+      return (data, i) => {
+        let result;
+        if (key === "players") {
+          const low = data.minPlayers?.[i], high = data.maxPlayers?.[i];
+          if ((low != null && number < low) || (high != null && number > high)) result = false;
+          else result = low == null || high == null ? null : true;
+        } else result = includesPlayer(data[key]?.[i], number);
+        return op === "=" ? result : invert(result);
+      };
+    }
+    if (key === "expansion") scope = "expansion";
+    else if (!detailKeys.has(key)) scope = "catalog";
+    return (data, i) => {
+      const field = data[key]?.[i];
+      return field == null ? null : compare(field, number);
+    };
+  }
+
+  function primary() {
+    const token = tokens[at++];
+    if (token === "!") {
+      const test = primary();
+      return Object.assign((data, i, box) => invert(test(data, i, box)), {op:"not", parts:[test]});
+    }
+    if (token === "(") {
+      const group = sequence();
+      if (tokens[at++] !== ")") throw new Error("请补上右括号");
+      return group;
+    }
+    if (!token || token === "|" || token === ")") throw new Error("请补全检索条件");
+    scope = "detail";
+    const test = atom(token);
+    needsCatalog ||= scope === "catalog";
+    return Object.assign(test, {word:token, detail:scope === "detail"});
+  }
+  function sequence() {
+    const groups = [];
+    do {
+      const choices = [primary()];
+      while (tokens[at] === "|") { at++; choices.push(primary()); }
+      groups.push(combine(choices, true));
+    } while (at < tokens.length && tokens[at] !== ")");
+    return combine(groups, false);
+  }
+  const predicate = tokens.length ? sequence() : () => true;
+  if (at < tokens.length) throw new Error("括号不匹配");
+  // Quantify the whole expression over a single edition at a time.
+  function testBox(data, i) {
+    const boxes = data.box[i];
+    if (!boxes) return predicate(data, i);
+    let verdict = false;
+    for (const box of boxes) {
+      const result = predicate(data, i, box);
+      if (result === true) return true;
+      if (result == null) verdict = null;
+    }
+    return verdict;
+  }
+  return {test: usesBox ? testBox : predicate, needsCatalog, active,
+    matchBox: usesBox ? (data, i) => data.box[i]?.find(box => predicate(data, i, box)) : null};
+}

@@ -1,0 +1,66 @@
+[data-variant] .record {
+  grid-template-columns:minmax(0,1fr) auto;
+  grid-template-rows:auto auto 1fr;align-self:start;align-items:start;
+  grid-template-areas:"pic pic" "name score" "info info";column-gap:8px;
+  contain-intrinsic-block-size:auto clamp(232px,20vw,405px);
+}
+[data-variant] .record :is(.ordinal,.byline,.difficulty) {display:none}
+[data-variant] .record .cover {
+  height:auto;aspect-ratio:1.1;margin-bottom:17px;font-size:38px;
+}
+[data-variant] .record h2 button {
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden
+}
+[data-variant] .topics {display:none}
+[data-variant] .grade {color:var(--accent);line-height:1.4;font-size:18px}
+[data-variant] .numbers {font-size:14px;line-height:1.6;margin-top:5px;color:var(--muted);padding-right:36px}
+[data-variant] .record .quick {grid-area:info;top:0}
+@media (min-width:536px) {
+  [data-variant]:not([data-destination]) .record .numbers {min-height:27px}
+}
+[data-variant] .numbers :is(span:not(.absent) + span,.expansion):before {
+  content:"·";color:var(--muted);margin-inline:.51em;
+}
+@media (min-width:901px) {
+  [data-variant] .record .cover {margin-bottom:12px}
+  [data-variant] .numbers {margin-top:3px;font-size:13px}
+  [data-variant] .grade {font-size:16px}
+  [data-variant] .record {container-type:inline-size}
+}
+/* Keep rank + year and players + duration together on narrow shelves. */
+@container (max-width:232px) {
+  [data-variant] .record .numbers:has(.people:not(.absent))::after {content:"";flex-basis:100%;order:1}
+  [data-variant] .record .numbers :is(.people,.minutes,.expansion) {order:2}
+  [data-variant] .record .numbers .people::before {content:none}
+  [data-variant] .record .numbers :is(.year,.minutes)::before {margin-inline:.38em}
+}
+@media (min-width:901px) and (hover:hover) {
+  /* Show links in the row gap so they never cover the artwork. */
+  [data-variant] .record {padding-bottom:27px}
+  [data-variant] .record .links {
+    display:flex;position:absolute;bottom:0;left:0;gap:16px;height:26px;
+    opacity:0;pointer-events:none;transition:opacity var(--ease);font-size:13px;
+  }
+  [data-variant] .record:is(:hover,:focus-within) .links {opacity:1;pointer-events:auto}
+}
+@media (max-width:535px) {
+  [data-variant] .record {
+    column-gap:5px;grid-template-areas:"pic pic" "name name" "info score";
+  }
+  [data-variant] .record .cover {margin-bottom:11px;font-size:28px}
+  [data-variant] .record .quick {grid-area:name;top:-5px}
+  [data-variant] .record .titles {padding-right:36px}
+  [data-variant] .record h2 {font-size:15px;line-height:1.4;letter-spacing:0}
+  [data-variant] .record .grade {font-size:14px;margin-top:4px}
+  [data-variant] .record .numbers {font-size:12px;line-height:1.55;margin-top:4px;padding-right:0}
+  [data-variant] .numbers .year {display:none}
+  [data-variant] .record .numbers span:before {margin-inline:.3em}
+  [data-variant] .record .numbers .year:last-of-type {display:inline}
+  [data-variant] .record .numbers:has(.people.absent) .year {display:inline}
+  [data-variant] .record h2 button {text-wrap:balance}
+}
+@media (max-width:379px) {
+  [data-variant] .record .numbers:not(:has(.people.absent)) .place {display:none}
+  [data-variant] .record .numbers .people:before {display:none}
+  [data-variant] .record .numbers i {font-size:11px}
+}

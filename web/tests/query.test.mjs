@@ -1,0 +1,578 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Search} from "../engine.js";
+import {dictionary, compile, normalizeSyntax, personalWord} from "../query.js";
+import {insertSuggestion, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
+import {simplified, simplifiedTitle} from "../han.js";
+import {boxInfo, cards, coverage, details, reader} from "../render.js";
+
+const terms = {
+  2023:{title:"合作", english:"Cooperative Game", aliases:["协作"], kind:"mechanic", count:2},
+  1039:{title:"推理", english:"Deduction", aliases:[], kind:"category", count:1},
+  3002:{title:"推理", english:"Deduction", aliases:[], kind:"mechanic", count:1},
+};
+const top = {
+  id:[20,21,22,23], name:["Ark Nova", "Test: One", "Test: Two", "Unknown"],
+  rank:[1,2,3,4], display:{0:"方舟动物园"}, alias:{0:["方舟動物園"]}, stone:{0:123},
+  year:[2020,2023,2024,null], expansion:[0,0,0,0], average:[8.45678,7.3,8.9,null], geek:[8.01,7.1,7.9,null],
+  minPlayers:[2,1,4,null], maxPlayers:[5,2,6,null], recommended:[[2,4],[1,1,2,null],[4,6],null],
+  minTime:[30,45,10,null],
+  best:[[3,3],[2,2],[4,4],null], time:[60,90,40,null], weight:[2.9,3.5,2.5,null],
+  mechanic:[[2023],[2023,3002],[],null], category:[[],[],[1039],null],
+  box:{0:[[111,40,10,4],[222,20,30,6]], 1:[[333,25,24,6]]},
+};
+const rest = {id:[24,25,26], name:["Bonus", "Vanilla", "Unknown type"], average:[9.0, 6.0, null],
+  alias:{},box:{},stone:{},expansion:[1,0,null],rank:[null,null,null],year:[2023,2022,2024]};
+const meta = {top:4,total:7,restTypes:[1,1,1]};
+function engine(full=true) {
+  const index = new Search(top,meta,terms);
+  if (full) index.complete(rest);
+  return index;
+}
+function find(q) {
+  const {rows, unknown, topUnknown} = engine().page({q});
+  return [rows.map(row=>row.id), unknown, topUnknown];
+}
+
+test("random draws only matching detail records across sorts, holes and partial loads", t => {
+  const index = new Search(top, {...meta,missingDetails:[3]}, terms);
+  assert.equal(index.page({random:true}).pending, false);
+  assert.equal(index.page({}).randomCount, 3);
+  index.complete(rest);
+  const random = t.mock.method(Math, "random");
+  for (const sort of ["rank","-rank","-average","year"]) {
+    const ids = [];
+    for (const value of [0,0.5,0.999999]) {
+      random.mock.mockImplementationOnce(() => value);
+      ids.push(index.page({sort,random:true}).rows[0].id);
+    }
+    assert.deepEqual(ids.sort(), [20,21,22]);
+    assert.deepEqual(index.page({sort,q:"rp2 60m !x",random:true}).rows.map(r=>r.id), [20]);
+  }
+  for (const q of ["id:23", "扩展", "Unknown", "id:999"]) {
+    assert.equal(index.page({q}).randomCount, 0);
+    assert.deepEqual(index.page({q,random:true}).rows, []);
+  }
+  assert.equal(index.page({q:"Unknown"}).count, 2);
+});
+
+test("compound filters preserve a third unknown state, including after exclusion", () => {
+  assert.deepEqual(find("推荐人数:2 时长<=60 !扩展"), [[20],3,1]);
+  assert.deepEqual(find("推荐双人、60 分钟内、排除扩展"), [[20],3,1]);
+  assert.deepEqual(find("推荐人数：２ 时长 ≤ 60 ！扩展"), [[20],3,1]);
+  assert.deepEqual(find("最佳双人 时长<=60 !扩展"), [[],3,1]);
+  assert.deepEqual(find("!最佳人数:2"), [[20,22],4,1]);
+  assert.deepEqual(find("!扩展"), [[20,21,22,23,25],1,0]);
+  assert.deepEqual(find("扩展 !合作"), [[],2,0]);
+  assert.deepEqual(find("排名<=4 推荐双人 时长<=60 !扩展"), [[20],3,1]);
+});
+
+test("personal tags are private predicates over the full catalog, independent of BGG tags and votes", () => {
+  const index = engine(false);
+  index.setPersonal([[20,["周五 晚","已玩","推理"]],[24,["已玩"]],[26,["A|B (2)"]],[999,["已玩"]]]);
+  assert.equal(index.page({q:"@已玩"}).pending, true);
+  index.complete(rest);
+  const ids = q => index.page({q}).rows.map(r=>r.id);
+  for (const q of ["@已玩","＠已玩","我的：已玩","my:已玩","个人标签:已玩"]) assert.deepEqual(ids(q), [20,24]);
+  assert.deepEqual(ids('@"周五 晚" rp2 60m !x'), [20]);
+  assert.deepEqual(ids("推理"), [21,22]);
+  assert.deepEqual(ids("@推理"), [20]);
+  assert.deepEqual(ids("!@已玩"), [21,22,23,25,26]);
+  assert.deepEqual(ids("my!=已玩"), [21,22,23,25,26]);
+  assert.deepEqual(ids("(@已玩|" + personalWord("A|B (2)") + ")"), [20,24,26]);
+  assert.deepEqual(ids("!@不存在"), [20,21,22,23,24,25,26]);
+  assert.equal(index.page({q:"@已玩 rp2"}).unknown, 1);
+  assert.equal(index.page({q:"@已玩"}).randomCount, 1);
+  index.setPersonal([[25,["已玩"]]]);
+  assert.deepEqual(ids("@已玩"), [25]); // invalidate both query and mask caches
+  assert.deepEqual(ids("!@已玩"), [20,21,22,23,24,26]);
+  assert.equal(index.page({q:"@已玩"}).randomCount, 0);
+  assert.deepEqual(index.resolve([25,999,20]).map(row=>[row.id,row.pack]), [[25,undefined],[20,0]]);
+  assert.equal(index.resolve([20],true)[0].maxPlayers, 5);
+  assert.equal(index.resolve([20])[0].maxPlayers, undefined);
+});
+
+test("personal labels survive insertion and toggling even with Chinese operator shortcuts", () => {
+  const index = engine();
+  for (const label of ["朋友丨聚会","Ｄ丨Ｌ","上周 5","♡","首选（家人）","@第2批","已购！","《收藏》","1,2"]) {
+    index.setPersonal([[20,[label]]]);
+    const token = personalWord(label), q = normalizeSyntax("rp2 " + token);
+    assert.deepEqual(index.page({q}).rows.map(row => row.id), [20], label);
+    assert.equal(toggleToken(q,token),"rp2",label);
+  }
+});
+
+test("personal completion handles punctuation, negation and typed field names", () => {
+  const personal = [{title:"周五 晚", count:3, words:["周五 晚"]}, {title:"已玩", count:2, words:["已玩"]}];
+  const complete = text => suggestions(text, terms, text.length, false, personal);
+  assert.equal(complete("@").length, 2);
+  assert.equal(complete("个人标签:周")[0].value, '个人标签:"周五 晚"');
+  assert.equal(complete("已")[0].value, "@已玩");
+  assert.equal(insertSuggestion("rp2 !@周", complete("rp2 !@周")[0]).text, 'rp2 !@"周五 晚"');
+  assert.deepEqual(complete("@已玩"), []);
+  assert.deepEqual(complete("my!=已")[0].value, "my!=已玩");
+  assert.equal(toggleToken("rp2 我的:已玩","@已玩"),"rp2");
+  assert.equal(toggleToken('my!="周五 晚" !x','!@"周五 晚"'),"!x");
+  assert.equal(toggleToken("my:NEW !x","!@new"),"!x !@new");
+  assert.equal(toggleToken("(@已玩|@想玩) !x","@想玩"),"(@已玩|@想玩) !x @想玩");
+});
+
+test("player ranges are independent of printed support, disjoint and open ranges work", () => {
+  assert.deepEqual(find("推荐人数:10")[0], [21]);
+  assert.deepEqual(find("人数:2")[0], [20,21]);
+  assert.deepEqual(find("最佳双人")[0], [21]);
+  assert.deepEqual(find("最多人数>=4 重度<3")[0],[20,22]);
+});
+
+test("the 30–120 minute guide example uses t for the upper bound and mt for the lower", () => {
+  const durations = {minTime:[30], time:[120]};
+  const matches = q => compile(q, dictionary(terms)).test(durations, 0);
+  assert.equal(matches("t<=90"), false);
+  assert.equal(matches("mt>=15"), true);
+  assert.equal(matches("mt>=30 t<=120"), true);
+  assert.deepEqual(find("60m"), find("最长时长<=60"));
+  assert.deepEqual(find("t<=90"), find("最长时长<=90"));
+  assert.deepEqual(find("mt>=15"), find("最短时长>=15"));
+});
+
+test("shortcuts preserve votes, printed support, time limits and unknown fields", () => {
+  const target = find("推荐人数:2 时长<=60 !扩展");
+  for (const query of ["rp2 60m !x", "rp:2 t<=60 !exp", "REC2 60min 本体",
+    "ｒｐ：２，ｔ≤６０；！ｘ", "推荐人数 ： ２、时长 《＝ ６０、！扩展", "tj2 t<=60m x:0"]) {
+    assert.deepEqual(find(query), target, query);
+  }
+  assert.deepEqual(find("p2"), find("人数:2"));
+  assert.deepEqual(find("BP2"), find("最佳人数:2"));
+  assert.deepEqual(find("zj:2"), find("最佳双人"));
+  assert.deepEqual(find("minp:2 maxp:4"), find("最少人数:2 最多人数:4"));
+  assert.deepEqual(find("mt≥１５"),[[20,21],4,1]);
+  assert.deepEqual(find("（m：推理｜c：推理） s≥７。５"), find("(机制:推理|类别:推理) 评分>=7.5"));
+  assert.deepEqual(find("y》＝２０２０ w《３．５ r≤3"), find("年份>=2020 重度<3.5 排名<=3"));
+  assert.deepEqual(find("x"), find("名称:x"));
+  assert.throws(() => find("rp0"), /正整数/);
+  assert.throws(() => find("bp:2.5"), /正整数/);
+});
+
+test("correct full-width syntax but keep punctuation inside quoted titles", () => {
+  assert.equal(normalizeSyntax("ｒｐ：２，时长≤６０　！扩展"), "rp:2 时长<=60 !扩展");
+  assert.equal(normalizeSyntax("（合作｜推理）　评分≠８"), "(合作|推理) 评分!=8");
+  assert.equal(normalizeSyntax("原名：“Ｂ：２，！Ａ”"), '原名:"Ｂ：２，！Ａ"');
+  assert.equal(normalizeSyntax("《工业革命：伯明翰》"), '"工业革命：伯明翰"');
+  assert.equal(normalizeSyntax("＃２"), "#2");
+  assert.deepEqual(find("原名：「Ａｒｋ　Ｎｏｖａ」")[0],[20]);
+  assert.deepEqual(find("o： “Test: One”")[0],[21]);
+  let input = "";
+  for (const c of "《Test: One》") input = normalizeSyntax(input + c);
+  assert.deepEqual(find(input)[0],[21]);
+});
+
+test("filter buttons replace equivalent typed shortcuts without touching groups or phrases", () => {
+  const q = "rp2 60m !x";
+  assert.deepEqual([...selectedFilters(q)], ["推荐人数:2","时长<=60","!扩展"]);
+  assert.equal(toggleToken(q, "推荐人数:2", "推荐人数:"), "60m !x");
+  assert.equal(toggleToken(q, "时长<=90", "时长<="), "rp2 !x 时长<=90");
+  assert.equal(toggleToken(q, "!扩展"), "rp2 60m");
+  assert.equal(toggleToken("rp2 ！ ｘ", "!扩展"), "rp2");
+  assert.equal(toggleToken("本体", "!扩展", "", false), "");
+  assert.equal(toggleToken('原名:"Test: One" (rp2 | rp3) bp2', "最佳人数:2", "最佳人数:"), '原名:"Test: One" (rp2 | rp3)');
+  assert.equal(toggleToken("m:推理", "机制:推理"), "");
+  assert.equal(suggestions("rp", terms)[0].value, "rp:");
+  assert.deepEqual(suggestions("rp2", terms), []);
+});
+
+test("clicking a renamed tag toggles the spelling in an existing search link", () => {
+  const labels = {...terms, 2072:{title:"投骰子", english:"Dice Rolling", aliases:["掷骰","掷骰子","投骰"], kind:"mechanic"}};
+  const click = (q, negative = false) => toggleTag(q,2072,labels,negative);
+  for (const text of ["投骰子", "掷骰", "m:掷骰", "机制：擲骰子", 'm:"Dice Rolling"']) {
+    assert.equal(click("rp2 " + text), "rp2", text);
+    assert.equal(click("rp2 !" + text, true), "rp2", text);
+  }
+  assert.equal(click("rp2 m:掷骰", true), "rp2 !机制:掷骰");
+  assert.equal(click('名称:掷骰 "投骰子" (掷骰|合作)'), '名称:掷骰 "投骰子" (掷骰|合作) 投骰子');
+  assert.equal(tagWord(3002,labels,"推理 c:推理"), "机制:推理");
+});
+
+test("clicking a tag treats != and a leading ! as the same exclusion", () => {
+  const labels = {...terms,2072:{title:"投骰子",english:"Dice Rolling",aliases:["掷骰"],kind:"mechanic"}};
+  for (const word of ["投骰子", "掷骰", "Dice Rolling", '"Dice Rolling"']) {
+    const q = "rp2 m!=" + word + " !x";
+    assert.equal(toggleTag(q,2072,labels,true), "rp2 !x");
+    assert.equal(toggleTag(q,2072,labels), "rp2 !x 机制:" + word);
+    assert.equal(toggleTag("!m!=" + word + " !x",2072,labels), "!x");
+  }
+  assert.equal(toggleTag("标签≠合作",2023,labels,true), "");
+  assert.equal(toggleTag("m!=推理 c:推理",1039,labels), "m!=推理");
+  assert.equal(toggleTag('名称:"m!=推理" (m!=推理|合作)',3002,labels), '名称:"m!=推理" (m!=推理|合作) 机制:推理');
+});
+
+test("standalone traditional shortcuts and expansion comparisons use catalog flags", () => {
+  for (const q of ["!擴展", "!擴展包", "排除擴展", "本體", "基礎遊戲", "基礎游戏", "非擴展", "x!=1", "扩展≠1", "!exp!=0"]) {
+    assert.deepEqual(find(q), find("!x"), q);
+    assert.deepEqual([...selectedFilters(q)], ["!扩展"], q);
+    assert.equal(toggleToken("rp2 " + q, "!扩展"), "rp2", q);
+  }
+  for (const q of ["擴展", "擴展包", "x!=0", "!扩展!=1"]) {
+    assert.deepEqual(find(q), find("扩展"), q);
+    assert.deepEqual([...selectedFilters(q)], ["扩展"], q);
+    assert.equal(toggleToken(q, "!扩展"), "!扩展", q);
+  }
+  assert.deepEqual(find("推薦雙人 60 分鐘內 排除擴展"), find("rp2 60m !x"));
+  assert.deepEqual(find("支持兩人"), find("p2"));
+  assert.deepEqual(find("最佳單人"), find("bp1"));
+  const titles = new Search({...top, name:["扩展","新扩展包","基础游戏","其他"]},meta,terms);
+  assert.deepEqual(titles.page({q:'"擴展"'}).rows.map(r=>r.id), [20,21]);
+  assert.deepEqual(titles.page({q:"新擴展包"}).rows.map(r=>r.id), [21]);
+  assert.deepEqual(titles.page({q:"名称:基礎遊戲"}).rows.map(r=>r.id), [22]);
+});
+
+test("the expansion category stays distinct from the catalog expansion flag", () => {
+  const labels = {1042:{kind:"category", title:"扩展", english:"Expansion for Base-game", aliases:["本体扩展"]}};
+  const index = new Search({...top,category:[[1042],[],[],null]},meta,labels);
+  index.complete(rest);
+  for (const q of ["本体扩展", "c:扩展", "类别:本体扩展", "c:扩展 !扩展", "c:擴展 !擴展"]) {
+    assert.deepEqual(index.page({q}).rows.map(row => row.id), [20], q);
+  }
+  assert.deepEqual(index.page({q:"扩展"}).rows.map(row => row.id), [24]);
+  assert.equal(index.page({q:"!扩展"}).count, 5);
+  assert.equal(index.page({q:"!擴展"}).count, 5);
+  assert.equal(index.page({q:"c!=擴展"}).count, 2);
+  assert.equal(toggleTag("x!=1 c!=擴展",1042,labels,true), "x!=1");
+  assert.equal(toggleToken("x!=1 c!=擴展","!扩展","",false,labels), "c!=擴展");
+  assert.equal(tagWord("1042",labels), "类别:扩展");
+  assert.equal(tagWord("1042",labels,"!扩展"), "类别:扩展");
+  assert.equal(tagWord("1042",labels,"本体扩展"), "本体扩展");
+  assert.equal(toggleTag("!扩展",1042,labels), "!扩展 类别:扩展");
+  assert.equal(toggleTag("!扩展 标签:扩展",1042,labels), "!扩展");
+  assert.equal(toggleTag("!扩展 !c:扩展",1042,labels,true), "!扩展");
+  const exclusion = "!Expansion for Base-game";
+  assert.ok(!selectedFilters(exclusion,labels).has("!扩展"));
+  assert.equal(toggleToken(exclusion, "!扩展", "", true, labels), exclusion + " !扩展");
+  assert.equal(toggleTag(exclusion,1042,labels,true), "");
+  assert.equal(suggestions("本体扩展",labels)[0].value, "类别:扩展");
+  assert.equal(suggestions("c:扩",labels)[0].value, "c:扩展");
+});
+
+test("complete English tag names can be pasted without quoting or splitting the phrase", () => {
+  const labels = {...terms,
+    1017:{kind:"category",title:"骰子",english:"Dice",aliases:[]},
+    2072:{kind:"mechanic",title:"投骰子",english:"Dice Rolling",aliases:["掷骰"]},
+    1120:{kind:"category",title:"PNP",english:"Print & Play",aliases:["打印自制"]},
+    1041:{kind:"category",title:"儿童游戏",english:"Children's Game",aliases:["儿童"]},
+    1081:{kind:"category",title:"特工",english:"Spies / Secret Agents",aliases:["间谍"]},
+  };
+  const tags = dictionary(labels);
+  const active = text => [...compile(text,tags).active];
+  for (const q of ["Dice Rolling","!DICE  rolling","m:Dice Rolling",'m:"Dice Rolling"', "机制：Dice Rolling rp2"]) {
+    assert.deepEqual(active(q), [2072], q);
+  }
+  for (const q of ["PNP","PnP","pnp","打印自制","Print & Play","c:Print & Play"]) {
+    assert.deepEqual(active(q), [1120], q);
+  }
+  assert.deepEqual(active("rp2 (Cooperative Game|Dice Rolling) !c:Print & Play"),[2023,2072,1120]);
+  assert.deepEqual(active("Dice Print & Play"),[1017,1120]);
+  assert.deepEqual(active("Dice RollingX"),[1017]);
+  assert.equal(toggleTag("rp2 !m:Dice Rolling 60m",2072,labels,true), "rp2 60m");
+  assert.equal(toggleTag("rp2 c:Print & Play 60m",1120,labels), "rp2 60m");
+  assert.equal(toggleTag("PnP",1120,labels), "");
+  assert.deepEqual(active('"Dice Rolling"'),[]);
+  assert.deepEqual(active('名称:"Dice Rolling"'),[]);
+  assert.deepEqual(active("原名:Dice Rolling"),[]);
+  assert.throws(() => active("c:Dice Rolling"),/未找到标签/);
+  for (const [raw,expected] of [["c:Children's Game","c:儿童游戏"],["Spies / Secret Agents","特工"],
+    ["c:Print & Play","c:PNP"],["m:Dice Rolling","m:投骰子"],["c!=Print & Pl","c!=PNP"],
+    ["m!=Dice Roll","m!=投骰子"],["类别!=Spies / Sec","类别!=特工"]]) {
+    for (const prefix of ["rp2 ", "rp2 !"]) {
+      const input = prefix + raw;
+      const [option] = suggestions(input,labels);
+      assert.equal(insertSuggestion(input,option).text, prefix + expected);
+    }
+  }
+});
+
+test("coverage splits matches and unknowns between the top segment and remaining catalog", () => {
+  const data = {...meta,details:3,boxes:1};
+  const result = engine().page({q:"rp2 60m !x"});
+  assert.equal(result.topCount,1);
+  assert.equal(result.topUnknown,1);
+  const html = coverage(data,result,true);
+  assert.match(html,/全目录<\/th>\s*<td>1<\/td><td>3<\/td><td>3<\/td>/);
+  assert.match(html,/前 4<\/th>\s*<td>1<\/td><td>2<\/td><td>1<\/td>/);
+  assert.match(html,/其余<\/th>\s*<td>0<\/td><td>1<\/td><td>2<\/td>/);
+  const overview = coverage(data,engine().page({}),false);
+  for (const view of [overview, html]) {
+    assert.deepEqual([...view.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m=>m[1]), ["全部桌游","玩法详情","包装尺寸"]);
+    assert.doesNotMatch(view,/简体中文标题|集石链接|优先用集石|已按 BGG ID 核对/);
+  }
+  assert.doesNotMatch(overview,/本次检索/);
+  assert.doesNotMatch(coverage(data,{pending:true},true),/本次检索/);
+  assert.doesNotMatch(overview,/排名归档|索引更新|排名快照/);
+  const dates = {...data,indexDate:"2026-12-15",archiveDate:"2026-12-06"};
+  assert.match(coverage(dates,null,false),/索引更新 2026-12-15 · 排名归档 2026-12-06/);
+  const known = coverage({...dates,rankDate:"2026-12-04"},null,false);
+  assert.match(known,/排名快照 2026-12-04/);
+  assert.doesNotMatch(known,/排名归档/);
+  assert.match(known,/清除网站数据前/);
+  assert.match(known,/LICENSE\.txt"[^>]*>MIT 许可证/);
+});
+
+test("tag completion scopes the dictionary and ranks names, aliases and English prefixes", () => {
+  const labels = {...terms,
+    2082:{title:"工人放置", english:"Worker Placement", aliases:["工放"], kind:"mechanic", count:5},
+    2000:{title:"骰子工放", english:"Worker Placement with Dice Workers", aliases:[], kind:"mechanic", count:7},
+    1000:{title:"工业", english:"Industry", aliases:[], kind:"category", count:9},
+    1089:{title:"动物", english:"Animals", aliases:[], kind:"category", count:10},
+  };
+  const values = text => suggestions(normalizeSyntax(text),labels).map(option => option.value);
+  assert.deepEqual(values("推理"), ["类别:推理","机制:推理"]);
+  assert.deepEqual(values("机制：推"), ["机制:推理"]);
+  assert.deepEqual(values("c:推"), ["c:推理"]);
+  assert.deepEqual(values("工放"), ["工人放置","骰子工放"]);
+  assert.deepEqual(values("协作"), ["合作"]);
+  assert.deepEqual(values("m:COOP"), ["m:合作"]);
+  assert.deepEqual(values("ｃ：動"), ["c:动物"]);
+  assert.deepEqual(values("机制 ： 工"), ["机制:工人放置","机制:骰子工放"]);
+  assert.deepEqual(values("m:WoRk"), ["m:骰子工放","m:工人放置"]);
+  assert.deepEqual(values('m:"Worker Placement"'), ["m:工人放置","m:骰子工放"]);
+  const phrase = "rp2 !m:Worker Place";
+  assert.deepEqual(suggestions(phrase, labels).map(option => insertSuggestion(phrase, option).text),
+    ["rp2 !m:骰子工放","rp2 !m:工人放置"]);
+  assert.equal(values("Worker Placement")[0], "工人放置");
+  assert.equal(values("m:").length,4);
+  assert.equal(values("类别:").length,3);
+  assert.equal(values("分类:").length,3);
+  assert.equal(values("m")[0],"m:");
+  assert.deepEqual(suggestions("",labels,0,true).map(option=>option.value),["机制:","类别:"]);
+  for (const q of ["名称:工","o:hand",'"test 工','明天 "test 工"', "评分:7", "p2", "rp2 !x", "rp2 "]) {
+    assert.deepEqual(values(q),[],q);
+  }
+});
+
+test("completion edits only the word at the caret", () => {
+  for (const [text, caret, expected] of [
+    ["!m:推",4,"!m:推理"],
+    ["rp2 (!c:推|合作) !x",9,"rp2 (!c:推理|合作) !x"],
+    ['名称:"A B" !机制:协 !扩展',14,'名称:"A B" !机制:合作 !扩展'],
+    ["机制 : 协",6,"机制:合作"],
+    ["!m!=推",5,"!m!=推理"],
+  ]) {
+    const [option]=suggestions(text,terms,caret);
+    const result=insertSuggestion(text,option);
+    assert.equal(result.text,expected);
+    assert.equal(result.text.slice(result.caret),text.slice(option.to));
+  }
+});
+
+test("Chinese titles, aliases, original names and tag terms fold to the same script", () => {
+  const data = {...top,display:{0:"魔戒圣战",1:"魔戒圣战：卡牌游戏"},alias:{0:["復仇女神號"]}};
+  const index = new Search(data,meta,{...terms,1089:{title:"动物",english:"Animals",kind:"category",aliases:[]}});
+  for (const q of ["魔戒圣战","魔戒聖戰","魔戒圣戰","名称:魔戒聖战",'《魔戒聖戰》']) {
+    assert.deepEqual(index.page({q}).rows.map(r=>r.id),[20,21],q);
+  }
+  assert.equal(index.page({q:"复仇女神号"}).count,1);
+  assert.equal(index.page({q:"原名:魔戒聖戰"}).count,0);
+  assert.deepEqual(index.page({q:"類別:動物"}).active,[1089]);
+  assert.equal(simplifiedTitle("魔鎮驚魂 (魔镇惊魂 )"),"魔镇惊魂");
+  assert.equal(simplifiedTitle("星蝕：黎明重現"),"星蚀：黎明重现");
+  assert.equal(simplifiedTitle("火情瞭望塔"),"火情瞭望塔");
+  assert.equal(simplified("築夢計畫 乾坤 俱乐部 摔跤 大阪 巨著"),"筑梦计划 乾坤 俱乐部 摔跤 大阪 巨著");
+});
+test("alternatives bind before space, parentheses work, category and mechanism may share a label", () => {
+  assert.deepEqual(find("合作|推理 时长<=60")[0],[20,22]);
+  assert.deepEqual(find("协作 | (类别:推理 评分>8)")[0],[20,21,22]);
+  assert.deepEqual(find("!(合作 | 推理)")[0],[]);
+  assert.deepEqual(find("机制:推理")[0],[21]);
+  assert.deepEqual(find('机制:"Cooperative Game"')[0],[20,21]);
+  assert.equal(tagWord("1039",terms),"类别:推理");
+  assert.equal(tagWord("2023",terms),"合作");
+});
+test("search real names, aliases and precise, unrounded ratings", () => {
+  assert.deepEqual(find("方舟動物園")[0],[20]);
+  assert.deepEqual(find('名称:"Ark Nova" 有集石')[0],[20]);
+  assert.deepEqual(find('原名:"test: ONE"')[0],[21]);
+  assert.deepEqual(find("id:20 BGG评分<8.46")[0],[20]);
+  assert.deepEqual(find("!年份>=2022"),[[20],1,1]);
+  assert.deepEqual(find("年份>=2024|扩展")[0],[22,24,26]);
+});
+test("box constraints may never combine dimensions from different editions", () => {
+  assert.deepEqual(find("长<=30 宽<=25 高<=8"),[[21],5,2]);
+  assert.deepEqual(find("高<=5 长<30")[0],[]);
+  const result=engine().page({q:"(长<=21cm | 长>50) 宽:30 高:6"});
+  assert.deepEqual(result.rows[0].box,[222,20,30,6]);
+  assert.deepEqual(find("!长>25")[0],[20,21]);
+});
+test("separate edition columns can arrive on either side of the catalog", () => {
+  const info = {...meta, separateBoxes:true, boxes:2, restBoxes:1};
+  const columns = [[2,0,0,0,0,1], [111,222,333], [40000,20000,14567], [10000,30000,9432], [4000,6000,1123]];
+  for (const early of [true, false]) {
+    const index = new Search({...top,box:{}},info,terms);
+    if (early) index.complete({...rest,box:{}});
+    assert.equal(index.page({}).count, 7);
+    assert.equal(index.page({q:"rp2 60m !x"}).count, 1);
+    const pending = index.page({q:"长<30"});
+    assert.ok(pending.pending && pending.waitingForBoxes);
+    assert.equal(pending.count, undefined);
+    assert.ok(index.resolve([20],true)[0].waitingForBoxes);
+    assert.ok(index.page({q:"长<30", random:true}).pending);
+    assert.throws(() => index.setBoxes([[2],...columns.slice(1)]), /尺寸/);
+    assert.throws(() => index.setBoxes([columns[0], [111,-2,333], ...columns.slice(2)]), /尺寸/);
+    assert.throws(() => index.setBoxes([columns[0], columns[1], [20001,null,9000], ...columns.slice(3)]), /尺寸/);
+    assert.ok(index.page({q:"长<30"}).pending);
+    index.setBoxes(columns);
+    if (!early) {
+      assert.ok(index.page({q:"长<30"}).pending);
+      index.complete({...rest,box:{}});
+    }
+    const page = index.page({q:"长<30"});
+    assert.deepEqual(page.rows.map(r=>r.box), [[222,20,30,6],[333,14.567,9.432,1.123]]);
+    assert.equal(page.unknown, 5);
+    assert.equal(page.randomCount, 1);
+    assert.equal(index.page({q:"长<30 宽<15"}).count, 1);
+    assert.equal(index.page({q:"长:14.567 宽:9.432 高:1.123"}).count, 1);
+    assert.equal(index.resolve([20],true)[0].box[0], 111);
+  }
+});
+test("the compact tail summary is identical to scanning individual rows", () => {
+  const partial = engine(false), full = engine();
+  for (const q of ["", "合作", "!扩展", "推荐双人 时长<=60 !扩展", "类别:推理 | 扩展", "重度<3", "!最佳双人", "长<10"]) {
+    const before = partial.page({q}), after = full.page({q});
+    assert.equal(before.count, after.count, q);
+    assert.equal(before.unknown, after.unknown, q);
+    const predicate = compile(q,dictionary(terms)).test;
+    const brute = [];
+    for(const data of [top,rest]) data.id.forEach((id,i)=>brute.push([id,predicate(data,i)]));
+    assert.deepEqual(after.rows.map(r=>r.id),brute.filter(([,match])=>match).map(([id])=>id),q);
+    assert.equal(after.unknown,brute.filter(([,match])=>match==null).length,q);
+  }
+  assert.equal(partial.page({q:"Bonus"}).pending,true);
+  assert.equal(partial.page({q:"推荐双人 !扩展"}).pending,false);
+  assert.equal(partial.page({q:"",random:false}).pending,true);
+});
+test("numeric sorting keeps missing values last and stable rank order", () => {
+  assert.deepEqual(engine().page({sort:"-average"}).rows.map(r=>r.id),[24,22,20,21,25,23,26]);
+  assert.deepEqual(engine().page({sort:"time"}).rows.map(r=>r.id),[22,20,21,23,24,25,26]);
+});
+test("unfinished and malformed expressions are visible errors, never an implicit match-all", () => {
+  for (const q of ["(", ")", "评分>", "时长<xyz", "!","人数:0",'名称:"broken',"A|","合作||推理","重读>=2"]) {
+    assert.throws(()=>engine().page({q}),Error,q);
+  }
+});
+test("tag shortcuts preserve other conditions and escaped markup remains text", () => {
+  assert.equal(toggleToken('名称:"a b" 合作','!合作'),'名称:"a b" !合作');
+  assert.equal(toggleToken("评分>7 时长<=120","时长<=60","时长<="),"评分>7 时长<=60");
+  assert.equal(toggleToken("时长<=60","时长<=60","时长<="),"");
+  const content = cards([{name:'<img src=x onerror="1">',id:1}],terms,[]);
+  assert.ok(!content.includes("<img src=x"));
+  assert.match(content,/&lt;img/);
+});
+
+test("details pair each category and mechanism with its escaped BGG name on the same button", () => {
+  const labels = {...terms, 2023:{...terms[2023], english:'Team <Play> & "Cooperation"'}};
+  const row = {id:1, name:"Example", category:[1039], mechanic:[3002, 2023]};
+  const html = details(row, labels, [3002]);
+  assert.match(html, /类别<\/h3>.*data-tag="1039" aria-pressed="false"[^>]*>推理<span lang="en">Deduction<\/span><\/button>/);
+  assert.match(html, /机制<\/h3>.*data-tag="3002" aria-pressed="true"[^>]*>推理<span lang="en">Deduction<\/span><\/button>/);
+  assert.ok(html.includes('合作<span lang="en">Team &lt;Play&gt; &amp; &quot;Cooperation&quot;</span>'));
+  assert.doesNotMatch(html, /<Play>/);
+  const compact = cards([row], labels, []);
+  assert.doesNotMatch(compact, /lang="en"/);
+  assert.match(compact, /title="机制 · Deduction · 点击筛选，右键排除">推理<\/button>/);
+  assert.doesNotMatch(details({id:2, name:"Other"}, labels, []), /all-tags/);
+});
+
+test("book and side pane share bilingual terms, links and the selected edition", () => {
+  const [base] = engine().page({q:"id:20 宽>=30"}).rows;
+  const row = {...base, display:'示例 <script>', name:'Title & "Subtitle"'};
+  const book = details(row, terms, [2023], true);
+  const pane = reader(row, terms, [2023]);
+  for (const html of [book, pane]) {
+    assert.equal((html.match(/gstonegames.com/g) ?? []).length, 1);
+    assert.ok(html.includes("boardgameversion/222"));
+    assert.ok(html.includes("20 × 30 × 6 cm"));
+    assert.match(html, /data-tag="2023" aria-pressed="true"[^>]*>合作<span lang="en">Cooperative Game/);
+    assert.ok(html.includes("示例 &lt;script&gt;"));
+    assert.ok(html.includes("Title &amp; &quot;Subtitle&quot;"));
+    assert.equal((html.match(/<dt>/g) ?? []).length, 10);
+    assert.match(html,/<dl class="(?:metrics|measurements)">[\s\S]*<dt>包装尺寸<\/dt>[\s\S]*boardgameversion\/222[\s\S]*<\/dl>/);
+    assert.ok(html.includes('popovertarget='));
+    assert.doesNotMatch(html,/<h3>包装/);
+  }
+  assert.ok(book.indexOf('class="links"') < book.indexOf('class="metrics"'));
+});
+
+test("box dimensions round only the visible text to the nearest half cm", () => {
+  assert.equal(boxInfo({id:1}),"");
+  assert.match(boxInfo({id:1,waitingForBoxes:true}),/data-box-for="1" hidden/);
+  const view = boxInfo({box:[77,29.749,29.75,8.25]});
+  assert.ok(view.includes('title="BGG 版本 #77 · 长 × 宽 × 高 29.749 × 29.75 × 8.25 cm"'));
+  assert.ok(view.includes(">29.5 × 30 × 8.5 cm<"));
+  assert.ok(boxInfo({box:[78,1.01,1.5,0.025]}).includes(">1 × 1.5 × &lt;0.5 cm<"));
+});
+
+test("index header reverse sorts keep missing values last", () => {
+  const index = engine();
+  const ids = sort => index.page({sort}).rows.map(row => row.id);
+  assert.deepEqual(ids("-rank"), [23,22,21,20,24,25,26]);
+  assert.deepEqual(ids("average"), [25,21,20,22,24,23,26]);
+});
+
+test("bit masks preserve high bits, an incomplete final word and unknowns through eviction", () => {
+  const tail = {id:Array.from({length:101}, (_,i)=>100+i), alias:{}, box:{}, stone:{}};
+  tail.name=tail.id.map(id=>"entry "+id);
+  tail.year=tail.id.map(id=>id%7===0 ? null : id+1800);
+  tail.expansion=tail.id.map(id=>id%5===0 ? null : id%2);
+  tail.rank=tail.id.map(()=>null);
+  const index = new Search(top,{top:4,total:105,restTypes:[40,40,21]},terms);
+  index.complete(tail);
+  for (let k=0;k<50;k++) {
+    const q="(年份>=" + (1900 + k%40) + "|id:131) !扩展";
+    const {test} = compile(q, dictionary(terms));
+    const expected = [];
+    let missing = 0;
+    for (const table of [top,tail]) {
+      table.id.forEach((id,i) => {
+        const result = test(table,i);
+        if (result) expected.push(id);
+        if (result == null) missing++;
+      });
+    }
+    const first = index.page({q});
+    const actual = [];
+    for (let page=1; page<=first.pages; page++) actual.push(...index.page({q,page}).rows.map(r=>r.id));
+    assert.deepEqual(actual,expected);
+    assert.equal(first.unknown,missing);
+  }
+});
+
+test("rank pagination crosses into the unranked tail without dropping records", () => {
+  const tail = {id:Array.from({length:49}, (_,i)=>100+i), alias:{}, box:{}, stone:{}};
+  tail.name=tail.id.map(String);
+  tail.expansion=tail.id.map(()=>0);
+  const index=new Search(top,{top:4,total:53,restTypes:[49,0,0]},terms);
+  assert.equal(index.page({page:3}).pending,true);
+  index.complete(tail);
+  const results = [1,2,3].flatMap(page=>index.page({page}).rows.map(r=>r.id));
+  assert.deepEqual(results,[...top.id,...tail.id]);
+  assert.equal(index.page({page:9}).page,3);
+});
+
+test("Chinese alias punctuation and fully quoted names are searchable", () => {
+  const index = new Search({...top,alias:{0:["工业革命：伯明翰"]}},{top:4,total:4,restTypes:[0,0,0]},terms);
+  assert.equal(index.page({q:"工业革命：伯明翰"}).count,1);
+  assert.equal(index.page({q:'"Test: One"'}).count,1);
+});
+
+test("localized display titles stay searchable alongside aliases and the original", () => {
+  const data = {...top, name:["Brass: Birmingham", ...top.name.slice(1)],
+    display:{0:"工业革命：伯明翰"}, alias:{0:["工業革命：伯明翰"]}};
+  const index = new Search(data,{top:4,total:4,restTypes:[0,0,0]},terms);
+  for (const q of ["工业革命：伯明翰", "名称:伯明翰", "工業革命", '原名:"Brass: Birmingham"']) {
+    assert.deepEqual(index.page({q}).rows.map(row => row.id), [20]);
+  }
+  assert.equal(index.page({q:"原名:伯明翰"}).count, 0);
+  const {rows} = index.page({q:"伯明翰"});
+  assert.match(cards(rows, terms, []), />工业革命：伯明翰<\/button>/);
+  for (const view of [details(rows[0],terms,[]),reader(rows[0],terms,[])]) {
+    assert.match(view,/class="copy-name"[^>]*>工业革命：伯明翰<\/button><\/h2>/);
+    assert.match(view,/class="copy-name"[^>]*>Brass: Birmingham<\/button><\/p>/);
+  }
+});

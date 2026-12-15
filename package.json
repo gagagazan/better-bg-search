@@ -1,0 +1,32 @@
+{
+  "name": "better-bg-search",
+  "description": "BBGS · 更好的桌游检索",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "demo": "node tools/demo.mjs",
+    "build:demo": "node tools/demo.mjs --build",
+    "check:searches": "npm run build && node benchmark/check-searches.mjs",
+    "build": "node web/build.mjs",
+    "dev": "node web/build.mjs --preview && node web/serve.mjs .benchmark/web-preview",
+    "preview": "node web/serve.mjs",
+    "benchmark": "node benchmark/run.mjs",
+    "benchmark:web": "node benchmark/web.mjs",
+    "benchmark:phone": "node benchmark/phone.mjs",
+    "benchmark:personal": "node benchmark/personal.mjs",
+    "benchmark:personal-web": "node benchmark/personal-web.mjs",
+    "check:web": "npm run build && node benchmark/check-web.mjs",
+    "check:themes": "npm run build && node benchmark/check-themes.mjs",
+    "check:layout": "npm run build && node benchmark/check-layout.mjs",
+    "check:library": "npm run build && node benchmark/check-library.mjs && node benchmark/check-local.mjs && node benchmark/personal-web.mjs --smoke --delay-vault",
+    "check:boxes": "npm run build && node benchmark/check-boxes.mjs",
+    "check:details": "npm run build && node benchmark/check-details.mjs",
+    "check:static": "node benchmark/check-static.mjs",
+    "test": "python3 -B -m unittest discover -s benchmark -p 'test_*.py' && python3 -B -m unittest discover -s pipeline/tests && node --test web/tests/*.test.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.62.1",
+    "sql.js": "1.17.0"
+  }
+}

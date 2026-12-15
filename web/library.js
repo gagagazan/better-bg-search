@@ -1,0 +1,555 @@
+import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, move, names, tiers} from "./collection.js";
+import {forms} from "./library-forms.js";
+import {resultControls} from "./library-controls.js";
+import {escape, icon, number} from "./render.js";
+import {personalWord} from "./query.js";
+
+const tabs = {...names, tags:"个人标签"};
+const local = type => {
+  try { return localStorage.getItem("bbgs-" + type); } catch { return null; }
+};
+function remember(type, value) {
+  try { localStorage.setItem("bbgs-" + type,value); } catch {}
+}
+
+export function mountLibrary(app) {
+  const style = document.createElement("style");
+  style.textContent = libraryCSS;
+  document.head.append(style);
+  const get = id => document.getElementById(id);
+  const root = document.documentElement, panel = get("library"), dialog = get("manage");
+  const mine = get("mine"), picking = get("picking"), mobile = matchMedia("(max-width:960px)");
+  const db = app.db;
+  const cache = new Map(), visible = new Map();
+  const ids = {list:local("list"), tier:local("tier")};
+  let tab = local("tab") || "tier", shared, target, drawID = 0, toastTimer;
+  let opener, previousFocus;
+  if (!Object.hasOwn(tabs,tab)) tab = "tier";
+  const toast = document.createElement("div");
+  toast.id = "saved-note";
+  toast.setAttribute("role","status");
+  toast.hidden = true;
+  document.body.append(toast);
+  const warning = db.temporary ? '<p class="warning">浏览器未允许本地保存。资料暂存在本页，请在离开前导出。</p>' : '';
+  const edit = forms({db, sheet, guard, done, select, open, show,
+    rememberChoice(board) { if (panel.hidden && !target) select(board); }});
+  const controls = resultControls({db, edit, put, guard, decorate:app.decorate});
+  function syncControls() {
+    if (target) controls.set(target.type,target);
+    else if (shared || panel.hidden) controls.set(null);
+    else controls.set(tab,current());
+  }
+  const transfer = {db, sheet, guard, done, games, shareHost:app.shareHost};
+  const watcher = new IntersectionObserver(entries => {
+    for (const item of entries) if (item.isIntersecting) {
+      watcher.unobserve(item.target);
+      app.showCover(item.target);
+    }
+  }, {rootMargin:"80px"});
+
+  function flash(message, before, onUndo) {
+    clearTimeout(toastTimer);
+    toast.hidden = !message;
+    if (!message) return;
+    toast.replaceChildren();
+    const text = document.createElement("span");
+    text.textContent = message;
+    toast.append(text);
+    if (before) {
+      const after = db.data;
+      const undo = document.createElement("button");
+      undo.textContent = "撤销";
+      undo.onclick = guard(async () => {
+        await db.save(before, after);
+        onUndo?.();
+        flash("已撤销");
+      });
+      toast.append(undo);
+    }
+    toastTimer = setTimeout(() => { toast.hidden = true; }, before ? 6000 : 3400);
+  }
+  function guard(action) {
+    return async event => {
+      if (event?.type === "submit") event.preventDefault();
+      const error = dialog.querySelector(".form-error");
+      if (error) error.hidden = true;
+      try { await action(event); }
+      catch (e) {
+        if (!dialog.open) return flash(e.message);
+        const out = dialog.querySelector(".form-error");
+        out.hidden = false;
+        out.textContent = e.message;
+      }
+    };
+  }
+  function done(message, before) {
+    dialog.close();
+    if (message) {
+      get("detail").close();
+      flash(message,before);
+    }
+  }
+  function sheet(title, html) {
+    flash("");
+    dialog.innerHTML = '<div class="sheet-head"><h2 id="manage-title" title="' + escape(title) + '">' + escape(title) +
+      '</h2><button class="close" aria-label="关闭">' + icon("close") + '</button></div>' +
+      '<div class="form-error" role="alert" hidden></div><div class="sheet-body">' + warning + html + '</div>';
+    if (!dialog.open) app.showModal(dialog);
+    const body = dialog.querySelector(".sheet-body");
+    body.scrollTop = 0;
+    for (const b of body.querySelectorAll("[data-cancel]")) b.onclick = () => dialog.close();
+    return body;
+  }
+  function select(board) {
+    // Saving a game from a read-only link may target a different board type.
+    // Keep the shared page unchanged until the user chooses to leave it.
+    if (shared) return;
+    tab = board.type;
+    ids[tab] = board.id;
+    if (target) target = null;
+    visible.clear();
+    remember("tab",tab);
+    remember(tab, board.id);
+    if (!panel.hidden) draw(true);
+    pickBar();
+  }
+  function current() {
+    if (shared) return shared;
+    if (tab === "tags") return null;
+    const boards = db.data.boards.filter(b => b.type === tab);
+    return boards.find(b => b.id === ids[tab]) || boards[0];
+  }
+  function pickBar() {
+    if (!target) {
+      picking.hidden = true;
+      delete root.dataset.picking;
+      return;
+    }
+    picking.hidden = false;
+    root.dataset.picking = "true";
+    picking.innerHTML = '<span>添加到「' + escape(target.title) + '」</span><button>完成</button>';
+    picking.querySelector("button").onclick = () => open(target.type);
+  }
+  function pick(board) {
+    target = board;
+    close(false);
+    pickBar();
+    window.scrollTo(0,0);
+    get("query").focus({preventScroll:true});
+  }
+  function place() {
+    const full = !panel.hidden && mobile.matches;
+    get("site").inert = get("collection").inert = full;
+    if (get("reader")) get("reader").inert = full;
+    if (panel.hidden) delete root.dataset.library;
+    else root.dataset.library = shared ? "shared" : "local";
+    mine.setAttribute("aria-expanded",String(!panel.hidden));
+    syncControls();
+  }
+  mobile.addEventListener("change", place);
+
+  function open(type = tab) {
+    if (panel.hidden) {
+      opener = document.activeElement;
+      previousFocus = window.scrollY;
+    }
+    tab = type;
+    if (!shared) remember("tab", type);
+    target = null;
+    pickBar();
+    panel.hidden = false;
+    place();
+    visible.clear();
+    draw(true);
+    if (!mobile.matches && shared) window.scrollTo(0,0);
+    if (mobile.matches || shared) panel.querySelector("button")?.focus({preventScroll:true});
+  }
+  function close(returnFocus = true) {
+    stopTouch();
+    if (shared) {
+      shared = null;
+      app.release();
+      tab = local("tab") || "tier";
+      if (!Object.hasOwn(tabs,tab)) tab = "tier";
+    }
+    watcher.disconnect();
+    drawID++;
+    panel.hidden = true;
+    panel.replaceChildren();
+    place();
+    if (returnFocus) {
+      if (mobile.matches) window.scrollTo(0,previousFocus || 0);
+      (opener?.isConnected && opener !== document.body ? opener : mine).focus({preventScroll:true});
+    }
+  }
+
+  async function resolve(requested) {
+    const missing = requested.filter(id => !cache.has(id));
+    if (!missing.length) return;
+    const rows = await app.resolve(missing);
+    for (const row of rows) cache.set(row.id,{...row, title:row.display || row.name});
+    for (const id of missing) if (!cache.has(id)) cache.set(id,{id, title:"BGG #" + id, missing:true});
+  }
+  async function games(board) {
+    const all = board.groups.flat();
+    await resolve(all);
+    const out = new Map();
+    await Promise.all(all.map(async id => {
+      const game = cache.get(id);
+      const cover = game.missing ? undefined : await app.coverURL(id,game.pack,undefined,"print");
+      out.set(id,{...game,cover});
+    }));
+    return out;
+  }
+  async function show(id) {
+    const [row] = await app.resolve([id],true);
+    if (row) return app.showDetail(row);
+    sheet("BGG #" + id, '<p>当前目录暂未收录这款游戏。导出和再次分享时仍会保留它。</p>' +
+      '<div class="actions"><a href="https://boardgamegeek.com/boardgame/' + id +
+      '" target="_blank" rel="noopener noreferrer">查看 BGG' + icon("ext") + '</a></div>');
+  }
+  function initials(title) {
+    return title.split(/[\s:–-]+/).slice(0,2).map(word => Array.from(word)[0]).join("").toUpperCase();
+  }
+  function tile(id) {
+    const game = cache.get(id), title = game?.title || "BGG #" + id;
+    const info = game && !game.missing ? ' data-pack="' + (game.pack ?? "") + '"' : "";
+    return '<button class="game-tile" data-id="' + id + '" data-game="' + id + '" draggable="' +
+      !shared + '" title="' + escape(title) + '" aria-label="' + escape(title) + '"' +
+      (game ? "" : ' data-resolving') + '>' +
+      '<span class="book-pic"' + info + '><span>' + escape(initials(title)) + '</span></span>' +
+      '<span class="book-name">' + escape(title) + '</span></button>';
+  }
+
+  function fillTiles() {
+    // Resolving names must not replace a focused tile, detach a drag target
+    // or jump back to the top of a long collection.
+    for (const tile of panel.querySelectorAll("[data-resolving]")) {
+      const game = cache.get(+tile.dataset.game);
+      delete tile.dataset.resolving;
+      if (!game || game.missing) continue;
+      tile.title = game.title;
+      tile.setAttribute("aria-label",game.title);
+      tile.querySelector(".book-name").textContent = game.title;
+      const pic = tile.querySelector(".book-pic");
+      pic.firstChild.textContent = initials(game.title);
+      pic.dataset.pack = game.pack ?? "";
+      watcher.observe(pic);
+    }
+  }
+
+  function labelList() {
+    const rows = db.labels.slice(0,visible.get(-1) || 80);
+    const more = db.labels.length - rows.length;
+    return '<h2 class="library-title">个人标签</h2>' +
+      '<p class="note">点标签即可检索，也可以在搜索框输入 @。每款最多 3 个。</p>' +
+      (rows.length ? '<div class="tag-index">' + rows.map(item =>
+        '<button data-filter-mine="' + escape(item.title) + '"><span>@' + escape(item.title) +
+        '</span><small>' + number(item.count) + ' 款' + icon("right") + '</small></button>').join("") +
+        (more ? '<button class="reveal" data-reveal="-1">再看 ' + number(Math.min(80,more)) +
+          ' 个标签 · 共 ' + number(db.labels.length) + ' 个</button>' : "") + '</div>' :
+        '<p class="empty-note">点游戏旁的加号，给它标上「想玩」或「已玩」。</p>') +
+      '<button class="back-catalog" data-action="back">回到检索</button>';
+  }
+
+  function actions(board) {
+    if (shared) return '<div class="board-bar"><h2 class="library-title">' + escape(board.title) +
+      '</h2><button data-action="share">' + icon("share") + '分享</button></div>';
+    return '<div class="board-bar">' + (board ?
+      '<button class="switch-board" title="切换' + names[tab] + '" data-action="switch"><span>' + escape(board.title) +
+      '</span>' + icon("down") + '</button>' : '<h2 class="library-title">我的' + names[tab] + '</h2>') +
+      '<button data-action="new">' + icon("plus") + '新建</button>' +
+      (board ? '<button data-action="share">' + icon("share") + '分享</button>' +
+       '<button aria-label="更多操作" title="重命名或删除" data-action="more">' + icon("more") + '</button>' : "") + '</div>';
+  }
+
+  function boardHTML(board, requested) {
+    const tier = tab === "tier";
+    const groups = board?.groups || (tier ? tiers.map(() => []) : [[]]);
+    const total = board ? countGames(board) : 0;
+    const renderGroup = (list,i) => {
+      const limit = visible.get(i) || 80;
+      const slice = list.slice(0,limit);
+      requested.push(...slice);
+      return '<div class="band" data-group="' + i + '">' +
+        (tier ? '<h3>' + tiers[i] + '</h3>' : "") +
+        '<div class="tiles">' + slice.map(tile).join("") +
+        (!list.length && !tier ? '<span class="empty-note">' + (shared ? "清单里还没有游戏" :
+          '从检索结果拖入游戏，或点加号添加。') + '</span>' : "") +
+        (slice.length < list.length ? '<button class="reveal" data-reveal="' + i + '">再看 ' +
+          Math.min(80,list.length-slice.length) + ' 款</button>' : "") + '</div></div>';
+    };
+    return actions(board) + '<div class="bands ' + tab + '">' + groups.map(renderGroup).join("") + '</div>' +
+      '<div class="shelf-foot">' +
+        (shared ? '<span>' + number(total) + ' 款 · 点游戏查看详情</span>' :
+          '<button data-action="pick">' + icon("plus") + '添加游戏</button>' +
+          (total ? '<button data-action="convert">' + (tier ? "转为清单" : "转为夯拉榜待排") + icon("right") + '</button>' :
+            tier ? '<span class="how">' + (mobile.matches ? "点封面调整档位" : "拖动游戏或点封面调整档位") + '</span>' : "")) +
+      '</div>';
+  }
+
+  function draw(reset = false) {
+    syncControls();
+    if (panel.hidden) return;
+    stopTouch();
+    const epoch = ++drawID;
+    const board = current();
+    const y = reset ? 0 : panel.querySelector(".shelf-body")?.scrollTop || 0;
+    const requested = [];
+    const nav = shared ?
+      '<span class="read-only">分享的' + names[tab] + '</span><button data-action="copy" class="save-copy">存为副本</button>' :
+      Object.entries(tabs).map(([id,name]) => '<button data-tab="' + id + '" aria-pressed="' + (tab===id) + '">' + name +
+        '</button>').join("") + '<button data-action="backup">导入导出</button>';
+    const content = tab === "tags" ? labelList() : boardHTML(board,requested);
+    panel.innerHTML = '<nav class="shelf-nav" aria-label="我的桌游">' + nav +
+      '<button aria-label="关闭我的桌游" data-action="close">' + icon("close") + '</button></nav>' +
+      '<div class="shelf-body">' + warning + content + "</div>";
+    const body = panel.querySelector(".shelf-body");
+    body.scrollTop = y;
+    watcher.disconnect();
+    for (const pic of panel.querySelectorAll(".book-pic[data-pack]")) watcher.observe(pic);
+    if (requested.some(id => !cache.has(id))) resolve(requested).then(() => {
+      if (epoch === drawID) fillTiles();
+    }).catch(error => flash(error.message));
+  }
+
+  async function put(board,id,{group,beforeID,title}) {
+    const before = db.data;
+    if (board) {
+      board = before.boards.find(item => item.id === board.id);
+      if (!board) return flash("这份资料已删除，请重新选择。");
+    } else board = createBoard(tab,"我的" + names[tab]);
+    const present = groupOf(board,id);
+    if (group == null && present !== -1) {
+      // The clicked result already carries its title. Never pair a stale
+      // board with a newer database revision after an asynchronous lookup.
+      return edit.game(board,id,title || cache.get(id)?.title || "BGG #" + id);
+    }
+    const next = move(board,id,group,beforeID);
+    if (next === board) return;
+    await db.save(changeBoard(before,next),before);
+    const label = board.type === "tier" ? tiers[group ?? tiers.length - 1] : board.title;
+    flash((present === -1 ? "已加入" : "已移到") + "「" + label + "」",before);
+  }
+  async function quick(id,title,focusTags) {
+    if (!title) { await resolve([id]); title = cache.get(id).title; }
+    edit.quick(id,title,focusTags);
+  }
+  function filter(name, negative = false) {
+    get("detail").close();
+    if (!panel.hidden) close(false);
+    app.toggleFilter((negative ? "!" : "") + personalWord(name));
+  }
+
+  panel.onclick = guard(async event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const {action,tab:nextTab,filterMine,game,reveal} = button.dataset;
+    const board = current();
+    if (action === "close" || action === "back") return close();
+    if (nextTab) return open(nextTab);
+    if (filterMine) return filter(filterMine);
+    if (reveal != null) {
+      visible.set(+reveal,(visible.get(+reveal) || 80) + 80);
+      return draw();
+    }
+    if (game) {
+      if (shared) return show(+game);
+      return edit.game(board,+game,button.title);
+    }
+    if (action === "share") return (await import("./transfer.js")).sharing(board,transfer);
+    if (action === "copy") {
+      const data = db.data, copy = {...board,id:key()};
+      await db.save(changeBoard(data,copy),data);
+      close(false);
+      select(copy);
+      open(copy.type);
+      return flash("已存为本机副本");
+    }
+    if (shared) return;
+    if (action === "backup") return (await import("./transfer.js")).backup(transfer);
+    if (action === "new") return edit.nameForm(tab);
+    if (action === "switch") return edit.choose(board);
+    if (action === "more") return edit.more(board);
+    if (action === "pick") {
+      if (!board) return edit.nameForm(tab, null, null, pick);
+      return pick(board);
+    }
+    if (action === "convert") {
+      const before = db.data;
+      const next = convertBoard(board);
+      const previous = ids[next.type];
+      await db.save(changeBoard(before,next),before);
+      select(next);
+      const result = next.type === "tier" ? "放入待排，原清单已保留" : "加入新清单，原榜单已保留";
+      flash("已将 " + number(countGames(board)) + " 款" + result, before, () => {
+        if (ids[next.type] !== next.id) return;
+        ids[next.type] = previous;
+        remember(next.type,previous || "");
+        if (tab === next.type) select(board);
+      });
+    }
+  });
+  panel.oncontextmenu = event => {
+    const tag = event.target.closest("[data-filter-mine]");
+    if (!tag) return;
+    event.preventDefault();
+    filter(tag.dataset.filterMine,true);
+  };
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.isComposing || document.querySelector("dialog[open]") ||
+        !get("popup").hidden || !get("suggestions").hidden || !get("variants").hidden) return;
+    if (!panel.hidden) close();
+    else if (target) open(target.type);
+  },true);
+
+  const gameType = "application/x-bbgs-game";
+  let hover, insertion;
+  function highlight(element, x) {
+    hover?.classList.remove("over");
+    insertion?.classList.remove("insert");
+    hover = element?.closest(".band");
+    insertion = element?.closest("[data-game]");
+    if (insertion) {
+      const rect = insertion.getBoundingClientRect();
+      if (x > rect.x + rect.width/2) insertion = insertion.nextElementSibling?.closest("[data-game]");
+    }
+    hover?.classList.add("over");
+    insertion?.classList.add("insert");
+  }
+  async function drop(id) {
+    const lane = hover, before = insertion?.dataset.game;
+    highlight(null);
+    if (!lane || shared || !id) return;
+    await put(current(),id,{group:+lane.dataset.group,beforeID:before ? +before : undefined});
+  }
+  panel.ondragstart = event => {
+    const tile = event.target.closest("[data-game]");
+    if (shared || !tile) return event.preventDefault();
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData(gameType,tile.dataset.game);
+  };
+  panel.ondragover = event => {
+    if (shared || !event.dataTransfer.types.includes(gameType)) return;
+    event.preventDefault();
+    highlight(event.target,event.clientX);
+  };
+  panel.ondragleave = event => { if (!panel.contains(event.relatedTarget)) highlight(null); };
+  panel.ondrop = guard(event => {
+    event.preventDefault();
+    if (!event.dataTransfer.types.includes(gameType)) return;
+    highlight(event.target,event.clientX);
+    return drop(+event.dataTransfer.getData(gameType));
+  });
+  document.addEventListener("dragend", () => {
+    highlight(null);
+    mine.classList.remove("over");
+  });
+  // Pointer dragging on touch screens starts on the cover. The caption,
+  // whitespace and lane labels remain scrollable. A tap always opens the menu.
+  let touch;
+  function stopTouch() {
+    if (!touch) return;
+    cancelAnimationFrame(touch.frame);
+    touch.ghost?.remove();
+    touch = null;
+    highlight(null);
+  }
+  window.addEventListener("blur",stopTouch);
+  panel.onlostpointercapture = event => {
+    // On touch, the inner cover first yields implicit capture to its tile.
+    if (event.pointerId === touch?.id && event.target === touch.tile) stopTouch();
+  };
+  // Holding still near the edge should let a game travel between the first
+  // tier and a waiting list several screens away. The footer covers the
+  // bottom of the scroll area, so use its visible edge as the boundary.
+  function scrollTouch(now) {
+    const t = touch;
+    if (!t?.ghost) return;
+    t.frame = 0;
+    const top = t.body.getBoundingClientRect().top;
+    const bottom = t.foot.getBoundingClientRect().top;
+    const outside = Math.min(0,t.cy-top-40) + Math.max(0,t.cy-bottom+40);
+    const speed = Math.min(1,Math.max(-1,outside/40));
+    if (!speed) return;
+    const before = t.body.scrollTop;
+    t.body.scrollTop += Math.sign(speed) * Math.max(1,Math.abs(speed)*.78*Math.min(32,now-t.time));
+    if (before === t.body.scrollTop) return;
+    t.time = now;
+    highlight(document.elementFromPoint(t.cx,t.cy),t.cx);
+    t.frame = requestAnimationFrame(scrollTouch);
+  }
+  panel.onpointerdown = event => {
+    const tile = event.target.closest(".book-pic")?.closest("[data-game]");
+    if (!tile || shared || !event.isPrimary || event.pointerType === "mouse") return;
+    stopTouch();
+    touch = {tile, id:event.pointerId, x:event.clientX, y:event.clientY};
+  };
+  panel.onpointermove = event => {
+    if (touch?.id !== event.pointerId) return;
+    const x = event.clientX, y = event.clientY;
+    if (!touch.ghost) {
+      if (Math.hypot(x-touch.x,y-touch.y) < 8) return;
+      touch.tile.setPointerCapture(touch.id);
+      const ghost = touch.tile.querySelector(".book-pic").cloneNode(true);
+      ghost.classList.add("floating-pic");
+      document.body.append(ghost);
+      touch.ghost = ghost;
+      touch.body = panel.querySelector(".shelf-body");
+      touch.foot = panel.querySelector(".shelf-foot");
+    }
+    touch.ghost.style.transform = "translate(" + (x-26) + "px," + (y-64) + "px)";
+    highlight(document.elementFromPoint(x,y),x);
+    touch.cx = x;
+    touch.cy = y;
+    if (!touch.frame) {
+      touch.time = performance.now();
+      touch.frame = requestAnimationFrame(scrollTouch);
+    }
+  };
+  panel.onpointerup = panel.onpointercancel = guard(event => {
+    if (touch?.id !== event.pointerId) return;
+    const {tile,ghost} = touch;
+    stopTouch();
+    if (!ghost || event.type === "pointercancel") return;
+    const cancel = e => { e.stopImmediatePropagation(); e.preventDefault(); };
+    tile.addEventListener("click",cancel,{capture:true,once:true});
+    setTimeout(() => tile.removeEventListener("click",cancel,true),400);
+    highlight(document.elementFromPoint(event.clientX,event.clientY),event.clientX);
+    return drop(+tile.dataset.game);
+  });
+
+  db.listen(external => {
+    if (target) {
+      target = db.data.boards.find(board => board.id === target.id);
+      pickBar();
+    }
+    if (!shared) draw();
+    if (external) {
+      if (dialog.open) dialog.close();
+      flash("本机资料已在另一个页面更新");
+    }
+  });
+
+  return {
+    toggle() { if (panel.hidden) open(); else close(); },
+    quick, filter, cardControls:controls.decorate,
+    async readShare(url) {
+      try {
+        const {readShareURL} = await import("./share.js");
+        const board = await readShareURL(url);
+        if (!board || url !== location.href) return;
+        dialog.close();
+        get("detail").close();
+        shared = board;
+        open(board.type);
+      } catch (error) {
+        if (url !== location.href) return;
+        if (shared) close(false);
+        app.release();
+        sheet("无法打开分享",'<p>' + escape(error.message) + '</p><div class="actions"><button data-cancel>回到检索</button></div>');
+      }
+    },
+    leaveShare() { if (shared) close(false); },
+  };
+}

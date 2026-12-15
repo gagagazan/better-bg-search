@@ -1,0 +1,160 @@
+// Two loopback origins exercise the real cross-origin preload, Brotli decoding
+// and browser worker. Only the temporary test context uses a self-signed cert.
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {existsSync} from "node:fs";
+import {mkdir, mkdtemp, readdir, readFile, rm, symlink} from "node:fs/promises";
+import {createServer} from "node:https";
+import {join, resolve, basename} from "node:path";
+import {brotliDecompressSync} from "node:zlib";
+import {chromium} from "playwright";
+import {hash, serve} from "../web/serve.mjs";
+
+const manifest = resolve(existsSync(".data/current.json") ? ".data/current.json" : ".data/preview.json");
+await mkdir(".benchmark",{recursive:true});
+const output = await mkdtemp(".benchmark/static-check-");
+let server, browser, storage;
+try {
+  const files = new Map(), calls = [], errors = [], prints = [];
+  let cover;
+  const key = join(output,"test.key"), cert = join(output,"test.crt");
+  execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=127.0.0.1",
+    "-keyout",key,"-out",cert],{stdio:"ignore"});
+  storage = createServer({key:await readFile(key),cert:await readFile(cert)}, (req,res) => {
+    const url = new URL(req.url,base).href;
+    const body = files.get(url), headers = req.headers;
+    if (url.startsWith(covers) && req.method === "GET") {
+      const id = url.slice(covers.length);
+      if (!/^\d+\.webp$/.test(id) || headers.cookie || headers.referer || headers.authorization)
+        errors.push(url);
+      if (headers.origin) {
+        if (headers.origin !== origin) errors.push(url);
+        prints.push(id);
+        if (prints.length === 1) return res.writeHead(503,{"Access-Control-Allow-Origin":origin}).end();
+      }
+      res.writeHead(200,{"Access-Control-Allow-Origin":origin, "Content-Type":"image/webp",
+        "Cache-Control":"no-store","Vary":"Origin"});
+      return res.end(cover);
+    }
+    if (!body || req.method!=="GET") return res.writeHead(404).end();
+    calls.push(url);
+    if (headers.origin!==origin || headers.cookie || headers.referer || headers.authorization) errors.push(url);
+    res.writeHead(200,{"Access-Control-Allow-Origin":origin, "Content-Type":"application/json",
+      "Content-Encoding":"br","Content-Length":body.length, "Cache-Control":"public,max-age=31536000,immutable"});
+    res.end(body);
+  });
+  await new Promise((ok,fail)=>storage.once("error",fail).listen(0,"127.0.0.1",ok));
+  const base = "https://127.0.0.1:" + storage.address().port + "/bgg/";
+  const covers = base + "covers/";
+  await mkdir(join(output,".benchmark"));
+  await mkdir(".benchmark/web-cache",{recursive:true});
+  await symlink(resolve(".benchmark/web-cache"),join(output,".benchmark/web-cache"),"dir");
+  execFileSync(process.execPath,[resolve("web/build.mjs"),"--manifest",manifest,"--data-url",base,"--cover-url",covers],{
+    cwd:output,env:{...process.env,PYTHONPATH:resolve(".")},stdio:"inherit"
+  });
+  const root = join(output,"dist"), bucket = join(output,".data/web-r2");
+  const {urls,sizes,meta} = JSON.parse(await readFile(join(output,".benchmark/web-dist.json")));
+  const html = await readFile(join(root,"index.html"),"utf8");
+  assert.doesNotMatch(html,/previewHost|192\.168\./);
+  const [bundle] = await readdir(join(root,"assets"));
+  const code = await readFile(join(root,"assets",bundle,"app.js"),"utf8");
+  assert.doesNotMatch(html+code,/cf\.geekdo-images\.com|file:\/\/|\.sqlite|\.data\/|\.benchmark\//);
+  assert.match(await readFile(join(root,"_headers"),"utf8"),/^\/\n +Cache-Control: no-cache/m);
+  assert.deepEqual((await readdir(root)).sort(),["_headers","assets","index.html"]);
+  const parts = ["top","rest","terms",...(meta.boxes ? ["boxes"] : [])].sort();
+  assert.deepEqual(Object.keys(urls).sort(),parts);
+  assert.equal((await readdir(bucket)).length, parts.length);
+  for (const [name,url] of Object.entries(urls)) {
+    const body = await readFile(join(bucket,basename(url)));
+    const raw = brotliDecompressSync(body);
+    assert.equal(url,base + name + "." + hash(raw) + ".json");
+    assert.equal(sizes[name].compressed,body.length);
+    assert.equal(sizes[name].raw,raw.length);
+    files.set(url,body);
+  }
+  server = await serve(root);
+  const origin = "http://127.0.0.1:" + server.address().port;
+  browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE || undefined});
+  const ctx = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,ignoreHTTPSErrors:true});
+  ctx.setDefaultTimeout(10000);
+  const page = await ctx.newPage();
+  cover = Buffer.from(await page.evaluate(() => {
+    const art = document.createElement("canvas");
+    art.width = art.height = 64;
+    const ctx = art.getContext("2d");
+    ctx.fillStyle = "#23665b";
+    ctx.fillRect(0,0,64,64);
+    return art.toDataURL("image/webp").split(",")[1];
+  }), "base64");
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("requestfailed",req=>console.error(req.url(),req.failure()));
+  await ctx.route("**/*",async route => {
+    const req=route.request(), url=req.url();
+    if (req.method()==="GET") {
+      if (new URL(url).origin===origin || files.has(url) || url.startsWith(covers)) return route.continue();
+    }
+    errors.push(req.method() + " " + url);
+    return route.abort();
+  });
+  await page.goto(origin+"/#q=rp2+60m+%21x");
+  await page.waitForSelector('html[data-index=full] #results[aria-busy=false]');
+  if (urls.boxes) await page.waitForSelector('html[data-boxes=ready]');
+  assert.deepEqual(calls.sort(),Object.values(urls).sort());
+  assert.ok(await page.locator(".record").count() > 0);
+  await page.tap("#scope");
+  const notice = page.getByRole("link",{name:"MIT 许可证"});
+  const licenseURL = origin + "/assets/" + bundle + "/LICENSE.txt";
+  assert.equal(await notice.getAttribute("href"),licenseURL);
+  assert.equal(await page.evaluate(url => performance.getEntriesByName(url).length,licenseURL),0);
+  const opened = ctx.waitForEvent("page");
+  await notice.tap();
+  const license = await opened;
+  await license.waitForURL(licenseURL);
+  assert.equal(await license.locator("pre").textContent(),await readFile("LICENSE","utf8"));
+  await license.close();
+  await page.tap("#coverage .close");
+  await page.locator(".quick").first().tap();
+  await page.fill("#label-name","本机私有");
+  await page.press("#label-name","Enter");
+  await page.waitForSelector("[data-remove-tag]");
+  await page.click("#manage .close");
+  await page.fill("#query","@本机私有");
+  await page.press("#query","Enter");
+  await page.waitForFunction(()=>document.querySelector("#count b")?.textContent==="1");
+  assert.equal(await page.locator(".record").count(),1);
+  assert.deepEqual(calls.sort(),Object.values(urls).sort());
+  assert.deepEqual(errors,[]);
+  console.log("分离构建通过，" + calls.length + " 个跨域压缩文件各读取一次，个人标签检索没有额外请求。");
+  // Simulate a licensed cross-origin cover on R2. Failure on the first
+  // export must leave a usable PNG, then a retry must replace it in place.
+  const file = await page.locator(".record").getAttribute("data-id") + ".webp";
+  await page.tap(".record .quick");
+  await page.tap('#manage [data-create="list"]');
+  await page.fill("#board-name","本地测试");
+  await page.tap("#manage [type=submit]");
+  await page.tap("#mine");
+  await page.tap('#library [data-action="share"]');
+  const link = await page.inputValue("#share-link");
+  assert.deepEqual(prints,[]);
+  await page.tap("#share-image");
+  await page.waitForSelector("#picture img");
+  const first = await page.getAttribute("#save-image","href");
+  assert.match(await page.textContent("#cover-note"),/^1 款/);
+  assert.equal(await page.textContent("#share-image"),"重新生成");
+  await page.tap("#share-image");
+  await page.waitForSelector("#share-image",{state:"hidden"});
+  assert.ok(await page.isHidden("#cover-note"));
+  assert.notEqual(await page.getAttribute("#save-image","href"),first);
+  assert.equal(await page.locator("#picture img").count(),1);
+  assert.equal(await page.inputValue("#share-link"),link);
+  assert.deepEqual(prints,[file,file]);
+  assert.deepEqual(errors,[]);
+  console.log("同一份清单跨域封面首次失败可保存，重试补齐，分享链接不变。");
+} finally {
+  await browser?.close();
+  server?.closeAllConnections();
+  server?.close();
+  storage?.closeAllConnections();
+  storage?.close();
+  await rm(output,{recursive:true,force:true});
+}

@@ -1,0 +1,219 @@
+<!doctype html>
+<!-- better-bg-search -->
+<html lang="zh-CN" data-variant="A">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>BBGS · 更好的桌游检索</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23284367' d='M16 1Q11 1 11 8Q-6 13 8 17L3 30H12L16 24L20 30H29L24 17Q38 13 21 8Q21 1 16 1'/%3E%3C/svg%3E">
+  <script>
+    {
+      const params = new URLSearchParams(location.search);
+      const data = document.documentElement.dataset;
+      let variant, mode;
+      try {
+        variant = localStorage.getItem("bg-variant");
+        mode = localStorage.getItem("bg-theme");
+      } catch {}
+      // Old prototype links may request a one-time preview. Only explicit choices are saved.
+      const pick = params.get("variant")?.toUpperCase();
+      if (/^[A-E]$/.test(pick)) variant = pick;
+      if (["light","dark"].includes(params.get("theme"))) mode = params.get("theme");
+      data.theme = ["light","dark"].includes(mode) ? mode :
+        matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      if (location.hash.includes("=")) data.wait = "";
+      if (/^[B-E]$/.test(variant)) {
+        data.initial = variant;
+        // Never strand the pre-rendered rows behind a stalled script download.
+        setTimeout(() => {
+          if (data.initial && document.body) document.body.style.visibility = "visible";
+        }, 2500);
+      }
+    }
+  </script>
+  <link rel="modulepreload" href="./assets/{{prefix}}render.js">
+  <link rel="modulepreload" href="./assets/{{prefix}}filters.js">
+  <link rel="modulepreload" href="./assets/{{prefix}}query.js">
+  <link rel="modulepreload" href="./assets/{{prefix}}app.js">
+  <link rel="modulepreload" href="./assets/{{prefix}}appearance.js">
+  <link rel="preload" href="{{top}}" as="fetch" crossorigin>
+  <link rel="preload" href="{{terms}}" as="fetch" crossorigin>
+  <style>{{style}}</style>
+  <style id="theme-css"></style>
+  <script id="config" type="application/json">{{config}}</script>
+  <script type="module" src="./assets/{{prefix}}app.js"></script>
+</head>
+<body>
+  {{icons}}
+  <header id="site">
+    <div class="frame">
+      <div class="mast">
+        <h1><a href="./" title="返回全部桌游" id="home">
+          <span class="symbol" lang="en">BBGS</span>
+          <span class="han">更好的桌游检索</span>
+          <span class="full-name" lang="en">Better Board Game Search</span>
+        </a></h1>
+        <form id="search" role="search" autocomplete="off">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <input id="query" name="q" type="text" maxlength="1024" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false"
+            autocapitalize="off" aria-label="搜索桌游、标签或条件" placeholder="搜索桌游、标签或条件"
+            role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="suggestions">
+          <kbd aria-hidden="true">/</kbd>
+          <button type="button" id="clear" title="清空检索" aria-label="清空检索" hidden><svg class="icon"><use href="#i-close"/></svg></button>
+          <button type="button" id="saved" aria-label="常用检索" title="保存或使用常用检索" aria-haspopup="dialog" aria-controls="saved-dialog"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg><span>常用检索</span></button>
+          <div id="suggestions" role="listbox" aria-label="检索补全" hidden></div>
+        </form>
+        <div class="utilities">
+          <button id="random" aria-label="随机一款" title="从有玩法详情的结果中随机一款" disabled><svg class="icon"><use href="#i-shuffle"/></svg><span>随机一款</span></button>
+          <button id="mine" aria-label="我的桌游" title="我的桌游 · 夯拉榜、清单、个人标签和备份" aria-controls="library" aria-expanded="false"><svg class="icon"><use href="#i-bookmark"/></svg><span>我的桌游</span></button>
+          <button id="help" aria-label="检索语法" title="检索语法"><svg class="icon"><use href="#i-help"/></svg><span>检索语法</span></button>
+          <div id="appearance">
+            <button id="picker" aria-label="切换主题" aria-expanded="false" aria-controls="variants" title="切换主题">
+              <svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg><span>主题</span><svg class="icon arrow" aria-hidden="true"><use href="#i-down"/></svg>
+            </button>
+            <div id="variants" role="group" aria-label="选择主题" hidden>
+              <button data-pick="A"><b>A</b><span>书目</span></button>
+              <button data-pick="B"><b>B</b><span>索引</span></button>
+              <button data-pick="C"><b>C</b><span>影厅</span></button>
+              <button data-pick="D"><b>D</b><span>对照</span></button>
+              <button data-pick="E"><b>E</b><span>展柜</span></button>
+            </div>
+          </div>
+          <button id="theme" aria-label="切换亮暗模式" title="切换亮暗模式"><svg class="icon moon"><use href="#i-moon"/></svg><svg class="icon sun"><use href="#i-sun"/></svg></button>
+        </div>
+      </div>
+      <div class="criteria">
+        <div id="filters">
+          <button data-filter="players"><svg class="icon"><use href="#i-players"/></svg>人数<svg class="icon arrow"><use href="#i-down"/></svg></button>
+          <button data-filter="time"><svg class="icon"><use href="#i-clock"/></svg>时长<svg class="icon arrow"><use href="#i-down"/></svg></button>
+          <button data-filter="weight"><svg class="icon"><use href="#i-weight"/></svg>重度<svg class="icon arrow"><use href="#i-down"/></svg></button>
+          <button data-filter="mechanic"><svg class="icon"><use href="#i-layers"/></svg>机制<svg class="icon arrow"><use href="#i-down"/></svg></button>
+          <button data-filter="category"><svg class="icon"><use href="#i-tag"/></svg>类别<svg class="icon arrow"><use href="#i-down"/></svg></button>
+          <label class="exclude"><input type="checkbox" id="exclude">排除扩展</label>
+        </div>
+        <button data-filter="mobile" id="compact"><svg class="icon"><use href="#i-filter"/></svg>筛选</button>
+        <div class="summary">
+          <button id="count" title="查看检索范围与资料覆盖情况" aria-live="polite">共 <b>{{count}}</b> 款</button>
+          <button id="order" data-filter="sort" aria-label="切换排序"><span>BGG 排名</span><svg class="icon arrow"><use href="#i-down"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div id="popup" role="dialog" aria-label="筛选与排序" hidden></div>
+  <main class="frame">
+    <section id="collection" aria-label="检索结果">
+      <div id="picking" hidden></div>
+      <div id="notice" role="status" hidden></div>
+      <div id="progress">正在读取检索条件…</div>
+      <div id="results">{{initial}}</div>
+      <nav class="pager" aria-label="翻页">
+        <button id="prev" aria-label="上一页" disabled><svg class="icon"><use href="#i-left"/></svg></button>
+        <form id="jump"><input aria-label="跳至页码" type="number" value="1" min="1" inputmode="numeric"> / <span id="pages">{{pages}}</span></form>
+        <button id="next" aria-label="下一页"><svg class="icon"><use href="#i-right"/></svg></button>
+      </nav>
+      <footer>
+        <a class="bgg-credit" target="_blank" rel="noopener noreferrer" href="https://boardgamegeek.com/"><img alt="Powered by BoardGameGeek" loading="lazy" decoding="async" width="136" height="40" src="./assets/{{prefix}}powered-by-bgg.png"></a>
+        <button id="scope">数据与隐私</button>
+      </footer>
+    </section>
+    <aside id="library" aria-label="我的桌游" hidden></aside>
+  </main>
+  <dialog id="guide" class="sheet" aria-labelledby="guide-title">
+    <div class="sheet-head">
+      <h2 id="guide-title">检索语法</h2>
+      <button class="close" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="guide-nav" role="tablist" aria-label="检索语法">
+      <button role="tab" id="examples-tab" aria-controls="examples" aria-selected="true">常用示例</button>
+      <button role="tab" id="codes-tab" aria-controls="codes" aria-selected="false" tabindex="-1">条件简写</button>
+      <button role="tab" id="rules-tab" aria-controls="rules" aria-selected="false" tabindex="-1">组合规则</button>
+    </div>
+    <div class="sheet-body">
+      <section role="tabpanel" id="examples" aria-labelledby="examples-tab">
+        <p class="note">点示例直接搜，输入 <code>m:</code> 或 <code>c:</code> 可浏览标签。</p>
+        <div class="examples">
+          <button data-example><span>推荐双人，60 分钟内，排除扩展</span><code>rp2 60m !x</code></button>
+          <button data-example><span>四人最佳，合作或推理，评分至少 7</span><code>合作|推理 bp4 s&gt;=7</code></button>
+          <button data-example><span>动物题材，玩法包含手牌管理</span><code>动物 手牌管理</code></button>
+          <button data-example><span>2015 年起出版，工人放置，重度低于 3.5</span><code>工放 y&gt;=2015 w&lt;3.5</code></button>
+          <button data-example><span>包装不超过 30 × 25 × 8 厘米</span><code>长&lt;=30 宽&lt;=25 高&lt;=8</code></button>
+        </div>
+        <div class="syntax-note"><span>中文符号自动转换</span><code>（“沙丘”） <span>→</span> ("沙丘")</code></div>
+      </section>
+      <section role="tabpanel" id="codes" aria-labelledby="codes-tab" hidden>
+        <p class="note">简写和中文都能用，点一行试试。</p>
+        <div class="quick-list">
+          <button data-example><code>p2</code><span>人数:2</span><small>规则支持双人</small></button>
+          <button data-example><code>rp2</code><span>推荐人数:2</span><small>社区推荐双人</small></button>
+          <button data-example><code>bp2</code><span>最佳人数:2</span><small>社区票选双人最佳</small></button>
+          <button data-example><code>60m</code><span>最长时长&lt;=60</span><small>等同于 t&lt;=60</small></button>
+          <button data-example><code>!x</code><span>排除扩展</span><small>只看本体</small></button>
+          <button data-example><code>s&gt;=7</code><span>评分&gt;=7</span><small>用户均分至少 7</small></button>
+          <button data-example><code>w&lt;3</code><span>重度&lt;3</span><small>复杂度低于 3</small></button>
+          <button data-example><code>r&lt;=100</code><span>排名&lt;=100</span><small>BGG 前 100 名</small></button>
+          <button data-example><code>y&gt;=2020</code><span>年份&gt;=2020</span><small>2020 年起出版</small></button>
+        </div>
+        <p class="note players-note">《方舟动物园》支持 1–4 人。按 BGG 玩家投票，推荐 1–3 人，最佳 2 人。</p>
+        <details>
+          <summary>更多条件</summary>
+          <div class="syntax-note duration-note">
+            <span>以 30–120 分钟为例</span>
+            <span><code>t</code> 看 120，<code>mt</code> 看 30</span>
+          </div>
+          <div class="quick-list">
+            <button data-example><code>t&lt;=90</code><span>最长时长&lt;=90</span><small>上限不超过 90 分钟</small></button>
+            <button data-example><code>mt&gt;=15</code><span>最短时长&gt;=15</span><small>下限不低于 15 分钟</small></button>
+            <button data-example><code>minp:2</code><span>最少人数:2</span><small>最低人数为 2</small></button>
+            <button data-example><code>maxp:4</code><span>最多人数:4</span><small>人数上限为 4</small></button>
+            <button data-example><code>m:推理</code><span>机制:推理</span><small>按玩法筛选</small></button>
+            <button data-example><code>c:动物</code><span>类别:动物</span><small>按题材或类型筛选</small></button>
+            <button data-example><code>n:伯明翰</code><span>名称:伯明翰</span><small>包含原名和别名</small></button>
+            <button data-example><code>o:Brass</code><span>原名:Brass</span><small>只查 BGG 原名</small></button>
+            <button data-example><code>id:13</code><span>编号:13</span><small>按 BGG ID 查找</small></button>
+            <button data-example><code>v&gt;=500</code><span>评分数&gt;=500</span><small>至少 500 人评分</small></button>
+            <button data-example><code>g&gt;=7</code><span>贝叶斯评分&gt;=7</span><small>BGG 加权评分</small></button>
+            <button data-example class="extra"><code>策略排名&lt;=50</code><span>策略游戏榜前 50 名</span></button>
+            <button data-example class="extra"><code>有集石</code><span>能直达集石详情页</span></button>
+          </div>
+        </details>
+      </section>
+      <section role="tabpanel" id="rules" aria-labelledby="rules-tab" hidden>
+        <div class="rules-list">
+          <button data-example><span>空格</span><b>同时满足</b><code>合作 动物</code></button>
+          <button data-example><span>|</span><b>满足任一</b><code>合作|推理</code></button>
+          <button data-example><span>!</span><b>排除</b><code>!扩展</code></button>
+          <button data-example><span>( )</span><b>组合条件</b><code>(合作|推理) p4</code></button>
+          <button data-example><span>" "</span><b>完整短语</b><code>"Ark Nova"</code></button>
+        </div>
+        <p class="note">先算括号，再算「或」，最后看空格。</p>
+        <h3>机制和类别有什么区别？</h3>
+        <div class="rule-tags">
+          <button data-example><span>机制</span>怎么玩<code>机制:手牌管理</code></button>
+          <button data-example><span>类别</span>题材或类型<code>类别:动物</code></button>
+        </div>
+        <p class="note">搜「推理」时，机制或类别匹配都算。搜「股票」「持股」或 Stock Holding 都能找到同一机制。</p>
+        <h3>个人标签</h3>
+        <p class="note">点游戏旁的加号，每款最多设 3 个标签。输入 <code>@</code> 选自己的标签，例如 <code>@想玩 rp2 !x</code>。用 <code>!@已玩</code> 排除玩过的游戏。</p>
+        <div class="syntax-note"><span>点标签加入条件<span class="desktop-tip">，右键排除</span></span><span class="desktop-tip"><kbd>/</kbd> 聚焦搜索框</span></div>
+      </section>
+    </div>
+  </dialog>
+  <dialog id="detail" class="sheet" aria-labelledby="detail-title"></dialog>
+  <dialog id="manage" class="sheet" aria-labelledby="manage-title"></dialog>
+  <dialog id="saved-dialog" class="sheet" aria-labelledby="saved-title">
+    <div class="sheet-head">
+      <h2 id="saved-title">常用检索</h2>
+      <button class="close" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="sheet-body"></div>
+  </dialog>
+  <dialog id="coverage" class="sheet" aria-labelledby="coverage-title">
+    <div class="sheet-head">
+      <h2 id="coverage-title">数据范围</h2>
+      <button class="close" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="counts" class="sheet-body"></div>
+  </dialog>
+</body>
+</html>

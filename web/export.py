@@ -1,0 +1,302 @@
+"""Build the browser's data files offline. Never copy an upstream response to the site."""
+import argparse
+from collections import defaultdict
+from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import json
+from pathlib import Path
+import re
+import sqlite3
+import xml.etree.ElementTree as ET
+
+from pipeline.versions import version_sources
+
+
+def database(path):
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    return closing(db)
+
+
+def dump(path, data):
+    with path.open("w", encoding="utf8") as out:
+        json.dump(data, out, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def measurements(version):
+    # Keep the same 0.001 cm precision in the index, filters and display.
+    # The source is in inches. Never silently reinterpret a suspected unit error.
+    dims = []
+    for field in ("length", "width", "depth"):
+        node = version.find(field)
+        if node is None:
+            return
+        try:
+            n = Decimal(node.get("value", ""))
+            if not n.is_finite() or not 0 < n < 80:
+                return
+            dims.append(int((n * 2540).to_integral_value(rounding=ROUND_HALF_UP)))
+        except InvalidOperation:
+            return
+    if min(dims) > 0 and 1000 <= max(dims) <= 200000:
+        return tuple(dims)
+
+
+def read_boxes(paths):
+    """Index distinct dimension triples per game; keep a real edition for each."""
+    boxes = defaultdict(dict)
+    for folder in paths:
+        for path in sorted(folder.glob("*.xml")):
+            for item in ET.parse(path).findall("item"):
+                for version in item.findall("versions/item"):
+                    dims = measurements(version)
+                    if dims:
+                        boxes[int(item.get("id"))][int(version.get("id"))] = dims
+    for game, versions in boxes.items():
+        first = {}
+        for key, dims in sorted(versions.items()):
+            first.setdefault(dims, key)
+        boxes[game] = [(key, *dims) for dims, key in first.items()]
+    return boxes
+
+
+def pack_boxes(core, tail):
+    # Columnar sidecar, indexed by the same positions as top + rest. Trimming
+    # trailing zeroes avoids writing 170k empty slots for the basic catalog.
+    counts, ids, lengths, widths, heights = [], [], [], [], []
+    offset = 0
+    for part in (core, tail):
+        for i, versions in sorted(part["box"].items()):
+            counts.extend([0] * (offset + i - len(counts)))
+            counts.append(len(versions))
+            for key, length, width, height in versions:
+                ids.append(key)
+                lengths.append(length)
+                widths.append(width)
+                heights.append(height)
+        part["box"] = {}
+        offset += len(part["id"])
+    return [counts, ids, lengths, widths, heights]
+
+
+BASE = ("id", "name", "year", "rank", "average", "geek", "votes", "expansion")
+RANKS = ("abstracts", "cgs", "childrensgames", "familygames", "partygames",
+         "strategygames", "thematic", "wargames")
+DETAIL = ("minPlayers", "maxPlayers", "minTime", "time", "weight", "weightVotes",
+          "recommended", "best", "category", "mechanic")
+
+
+def table():
+    return {**{name: [] for name in BASE},
+            **{name: {} for name in (*RANKS, "display", "stone", "alias", "box")}}
+
+
+def read_titles(catalog, details, root):
+    if catalog.execute("PRAGMA user_version").fetchone()[0] >= 3:
+        return dict(catalog.execute("SELECT bgg_id, name FROM localized_names"))
+    # Older snapshots only contain the original CSV and verified spellings.
+    from pipeline.titles import gstone_titles, resolve_titles
+    links = dict(catalog.execute("SELECT bgg_id, gstone_id FROM gstone_links"))
+    return {game: value[0] for game, value in resolve_titles(details, gstone_titles(root, links)).items()}
+
+
+def build_catalog(db, maximum, boxes, titles):
+    core, tail = table(), table()
+    names = defaultdict(set)
+    for game_id, name in db.execute("SELECT bgg_id, name FROM verified_names"):
+        names[game_id].add(name)
+    # Sort only once. Concatenating both parts preserves the BGG order.
+    for row in db.execute("""
+        SELECT g.*, l.gstone_id AS stone
+        FROM games g
+        LEFT JOIN gstone_links l ON l.bgg_id=g.id
+        ORDER BY NULLIF(g.rank,0) IS NULL, NULLIF(g.rank,0), g.id
+    """):
+        game_id, rank = row["id"], row["rank"] or None
+        part = core if rank and rank <= maximum else tail
+        i = len(part["id"])
+        values = (game_id, row["name"], row["yearpublished"] or None, rank,
+                  row["average"] or None, row["bayesaverage"] or None, row["usersrated"], row["is_expansion"])
+        for key, value in zip(BASE, values):
+            part[key].append(value)
+        for key in RANKS:
+            if row[key + "_rank"]:
+                part[key][i] = row[key + "_rank"]
+        if row["stone"]:
+            part["stone"][i] = row["stone"]
+        if game_id in titles and titles[game_id] != row["name"]:
+            part["display"][i] = titles[game_id]
+        if game_id in names:
+            part["alias"][i] = sorted(names[game_id])
+        if game_id in boxes:
+            part["box"][i] = boxes[game_id]
+    return core, tail
+
+
+def add_details(db, core):
+    """Only the top segment has detail columns. A missing vote is never a 'no'."""
+    positions = {key: i for i, key in enumerate(core["id"])}
+    for key in DETAIL:
+        core[key] = [None] * len(positions)
+    for row in db.execute("""
+        SELECT id,min_players,max_players,min_minutes,max_minutes,weight,weight_votes,name FROM details
+    """):
+        i = positions[row["id"]]
+        for key, value in zip(DETAIL[:6], row[1:7]):
+            core[key][i] = value
+        if row["name"] and row["name"] != core["name"][i]:
+            core["alias"].setdefault(i, []).append(row["name"])
+    for game, name in db.execute("SELECT game_id, name FROM aliases ORDER BY game_id,name"):
+        core["alias"].setdefault(positions[game], []).append(name)
+    for game, kind, low, high in db.execute("""
+        SELECT game_id,kind,min_players,max_players FROM player_ranges ORDER BY game_id,kind,position
+    """):
+        i = positions[game]
+        if core[kind][i] is None:
+            core[kind][i] = []
+        core[kind][i].extend((low, high))
+    labels = json.loads(Path(__file__).with_name("terms.json").read_text())
+    terms = {}
+    for kind, key, english in db.execute("SELECT kind,id,name FROM terms ORDER BY id"):
+        if key in terms:
+            raise ValueError(f"BGG 类别与机制 ID 冲突 {key}")
+        words = labels.get(str(key), english).split("|")
+        terms[key] = dict(kind=kind, title=words[0], english=english, aliases=words[1:], count=0)
+    for game, kind, key in db.execute("SELECT * FROM game_terms ORDER BY game_id,kind,term_id"):
+        i = positions[game]
+        if core[kind][i] is None:
+            core[kind][i] = []
+        core[kind][i].append(key)
+        terms[key]["count"] += 1
+    return terms
+
+
+def deduplicate_names(part):
+    # The worker searches display titles as well. Ship each spelling once.
+    for i, names in list(part["alias"].items()):
+        aliases = set(names) - {part["name"][i], part["display"].get(i)}
+        if aliases:
+            part["alias"][i] = sorted(aliases)
+        else:
+            del part["alias"][i]
+
+
+def export_sample(path):
+    # The baseline has only a 2-player verdict, never use this adapter for real data.
+    sample = table()
+    with database(path) as db:
+        for key in DETAIL:
+            sample[key] = []
+        for row in db.execute("SELECT * FROM games JOIN details USING(id) ORDER BY rank IS NULL,rank,id"):
+            for key, value in zip(BASE, (row["id"], row["name"], row["year"], row["rank"],
+                                         row["average"], None, row["ratings"], row["is_expansion"])):
+                sample[key].append(value)
+            for key in DETAIL:
+                value = None
+                if key in {"best", "recommended"}:
+                    verdict = row[key + "_two"]
+                    value = None if verdict is None else [2, 2] if verdict else []
+                if key == "time":
+                    value = row["max_minutes"]
+                sample[key].append(value)
+    return sample
+
+
+def cover_packs(db, core, out):
+    # Local preview only. Neither the original images nor the raw XML are bundled.
+    positions = {game_id: i for i, game_id in enumerate(core["id"])}
+    packs = defaultdict(dict)
+    patterns = {
+        "thumb": re.compile(rb"<thumbnail>(https://cf\.geekdo-images\.com/[^<]+)</thumbnail>"),
+        "large": re.compile(rb"<image>(https://cf\.geekdo-images\.com/[^<]+)</image>"),
+    }
+    for game, xml in db.execute("SELECT game_id,xml FROM cached_details"):
+        if game not in positions:
+            continue
+        for kind, pattern in patterns.items():
+            match = pattern.search(xml)
+            if match:
+                packs[kind, positions[game] // 500][game] = match[1].decode("utf8").replace("&amp;", "&")
+    for (kind, number), pack in packs.items():
+        dump(out / f"{kind}-{number}.json", pack)
+
+
+def update_dates(manifest):
+    """Expose calendar dates, never local paths, source URLs or credentials."""
+    dates = {}
+    if built := manifest.get("built_at"):
+        moment = datetime.fromisoformat(built.replace("Z", "+00:00"))
+        if moment.tzinfo is not None:
+            moment = moment.astimezone(timezone(timedelta(hours=8)))
+        dates["indexDate"] = moment.date().isoformat()
+    source = manifest.get("source") or {}
+    if snapshot := source.get("snapshot_date"):
+        dates["rankDate"] = date.fromisoformat(snapshot).isoformat()
+    elif archived := re.search(r"GitHub 提交 (\d{4}-\d\d-\d\d)", source.get("label", "")):
+        dates["archiveDate"] = date.fromisoformat(archived[1]).isoformat()
+    return dates
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--versions", type=Path, action="append")
+    parser.add_argument("--preview-covers", action="store_true")
+    parser.add_argument("--sample", type=Path)
+    args = parser.parse_args()
+    out = args.out
+    out.mkdir(exist_ok=True, parents=True)
+    if args.sample:
+        source = {}
+        core, tail, terms = export_sample(args.sample), table(), {}
+        details, maximum, missing = len(core["id"]), None, []
+    else:
+        path = args.manifest or next((path for path in map(Path, (".data/current.json", ".data/preview.json"))
+                                     if path.exists()), None)
+        if path is None:
+            parser.error("没有找到本地快照，请先依照 pipeline/README.md 生成 .data/current.json 或 .data/preview.json")
+        source = json.loads(path.read_text())
+        root = path.parent
+        if path.name == "manifest.json":
+            root = path.parents[2]
+        maximum = source["detail_filter"]["maximum_rank"]
+        artifacts = source["artifacts"]
+        versions = args.versions or version_sources(root)
+        with (database(root / artifacts["catalog"]["sqlite"]["file"]) as catalog,
+              database(root / artifacts["details"]["sqlite"]["file"]) as detail_db):
+            titles = read_titles(catalog, detail_db, root)
+            core, tail = build_catalog(catalog, maximum, read_boxes(versions), titles)
+            terms = add_details(detail_db, core)
+            loaded = {row[0] for row in detail_db.execute("SELECT id FROM details")}
+            details = len(loaded)
+            # A row with missing votes still has details. Keep just the holes
+            # in the ranked segment, independent of which fields are populated.
+            missing = [i for i, game in enumerate(core["id"]) if game not in loaded]
+        deduplicate_names(core)
+        deduplicate_names(tail)
+        if len(core["id"]) + len(tail["id"]) != artifacts["catalog"]["rows"] or details != artifacts["details"]["rows"]:
+            raise ValueError("本地清单与索引条数不一致")
+        if args.preview_covers and (root / "state.sqlite").is_file():
+            with database(root / "state.sqlite") as db:
+                cover_packs(db, core, out)
+    rest_boxes = len(tail["box"])
+    boxes = len(core["box"]) + rest_boxes
+    if boxes:
+        dump(out / "boxes.json", pack_boxes(core, tail))
+    dump(out / "top.json", core)
+    if tail["id"]:
+        dump(out / "rest.json", tail)
+    dump(out / "terms.json", terms)
+    dump(out / "meta.json", {
+        **update_dates(source),
+        "total": len(core["id"]) + len(tail["id"]), "top": len(core["id"]),
+        "details": details, "maximum": maximum, "boxes": boxes, "separateBoxes": bool(boxes),
+        "restBoxes": rest_boxes, "missingDetails": missing,
+        "restTypes": [tail["expansion"].count(kind) for kind in (0, 1, None)],
+    })
+
+
+if __name__ == "__main__":
+    main()

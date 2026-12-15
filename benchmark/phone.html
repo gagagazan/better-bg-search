@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>BBGS · 真机检索测速</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:20px;max-width:640px;background:#faf8f2;color:#27231d;font:16px/1.6 system-ui,sans-serif}
+h1,h2{font-family:"Songti SC",serif;line-height:1.25}h1{font-size:28px;margin:12px 0}h2{font-size:21px}
+header{border-bottom:1px solid;padding:8px 0}summary,small,#about{font-size:14px;color:#61594e}
+button{cursor:pointer;color:#a33823;background:#faf8f2;border:1px solid currentColor;padding:10px;font:inherit}
+button:last-child{background:#a33823;color:white}button:disabled{opacity:.5}
+iframe{position:fixed;inset:0;border:0;width:100%;height:100%;pointer-events:none}#running{position:fixed;bottom:10px;right:10px;background:#faf8f2;border:1px solid #a33823;padding:0 0 0 12px;font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}th,td{border-bottom:1px solid #dad7cf;padding:8px 0;text-align:right}td:first-child,th:first-child{text-align:left}
+textarea{width:100%;height:150px;font-size:16px}#error{color:#a33823}
+</style>
+<header><small>BBGS · Better Board Game Search</small><h1>真机检索测速</h1></header>
+<p id="about"></p>
+<p>分别打开首页和「推荐双人、最长 60 分钟、排除扩展」。每轮首次使用新地址，随后原址重开。请保持前台，结果只在本页显示。</p>
+<div><button id="quick">快速测 2 轮</button> <button id="full">完整测 20 轮</button></div>
+<p id="error" role="alert"></p>
+<section hidden id="result">
+<h2>实测结果</h2>
+<p id="check"></p>
+<table>
+<thead><tr><th>耗时（毫秒）</th><th>中位数</th><th>P95</th></tr></thead>
+<tbody></tbody>
+</table>
+<p id="cache"></p><details><summary>查看或复制原始数据</summary><textarea readonly aria-label="实测数据"></textarea></details>
+</section>
+<script>
+"use strict";
+/* stats */
+const config = /* config */;
+const $ = sel => document.querySelector(sel);
+$("#about").textContent = config.total.toLocaleString("en-US") + " 款 · 不含远程封面 · 版本 " + config.build.slice(0,8);
+const resource = /\/data\/(top|rest|terms|boxes)\./;
+const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
+async function perform(rounds) {
+  const controls = [$("#quick"),$("#full")];
+  if (controls[0].disabled) return;
+  controls.forEach(b => b.disabled=true);
+  $("#error").textContent = "";
+  $("#result").hidden = true;
+  const bar = document.createElement("div");
+  bar.id = "running";
+  bar.innerHTML = '<span></span> <button>停止</button>';
+  document.body.append(bar);
+  const progress = bar.firstChild;
+  let frame, stopped;
+  const background = () => { if (document.hidden) stopped = "页面离开了前台，请重新测量。"; };
+  document.addEventListener("visibilitychange",background);
+  bar.querySelector("button").onclick = () => { stopped = "已停止。"; };
+  async function until(fn) {
+    const deadline = performance.now()+30000;
+    while (!fn()) {
+      if (stopped) throw new Error(stopped);
+      if (performance.now() > deadline) throw new Error("等待超时。请确认设备能打开本站，且未开启节省流量模式。");
+      await wait(10);
+    }
+    if (stopped) throw new Error(stopped);
+  }
+  const report = {build:config.build,total:config.total,rounds,viewport:[innerWidth,innerHeight],pages:[],input:[]};
+  function validate(got,want) {
+    if (got.count!==want.count || got.unknown!==want.unknown || String(got.ids)!==String(want.ids.slice(0,20)))
+      throw new Error("结果总数、资料不足数或首批游戏不一致。请检查本次构建。");
+  }
+  try {
+    if (navigator.connection?.saveData) throw new Error("此设备已开启节省流量模式，无法测量全库加载。");
+    for (const [profile,initial] of [["首页",config.home],["双人",config.queries[0]]]) {
+      for (let i=0;i<rounds;i++) {
+        const token = [...crypto.getRandomValues(new Uint8Array(8))].map(x=>x.toString(16).padStart(2,"0")).join("");
+        const url = "/r" + token + "/index.html" + (initial.q ? "#q="+encodeURIComponent(initial.q) : "");
+        for (const warm of [false,true]) {
+          progress.textContent = profile + (warm ? "重开 " : "首访 ") + (i+1) + " / " + rounds;
+          frame?.remove();
+          frame = document.createElement("iframe");
+          frame.title = "正在测量检索";
+          frame.src = url;
+          document.body.insertBefore(frame,bar);
+          const w = frame.contentWindow;
+          await until(()=>w.probe?.first && w.probe.result && w.probe.full && w.probe.boxes);
+          const {first,result,full,boxes} = w.probe;
+          validate(result,initial);
+          const entries = w.performance.getEntriesByType("resource").filter(r=>resource.test(r.name));
+          const transferred = new Set(entries.filter(e=>e.transferSize>0).map(e=>e.name)).size;
+          const files = new Set(entries.map(e=>e.name)).size;
+          const bytes = entries.reduce((n,e)=>n+(e.transferSize||0),0);
+          report.pages.push({profile,warm,first,ready:result.elapsed,full,boxes,files,transferred,bytes});
+        }
+      }
+    }
+    const w = frame.contentWindow, input = w.document.querySelector("#query");
+    const changes = rounds === 2 ? 6 : 100;
+    for (let i=1;i<=changes;i++) {
+      progress.textContent = "连续检索 " + i + " / " + changes;
+      const want = config.queries[i % config.queries.length];
+      const prev = w.probe.result.seq;
+      input.value = want.q;
+      input.dispatchEvent(new w.Event("input",{bubbles:true}));
+      await until(()=>w.probe.result.seq>prev);
+      validate(w.probe.result,want);
+      report.input.push(w.probe.result.elapsed);
+    }
+    const pages = report.pages;
+    report.verifiedCache = pages.every(p => p.files===4 && p.transferred===(p.warm ? 0 : 4));
+    const lines = [];
+    for (const profile of ["首页","双人"]) for (const warm of [false,true]) {
+      const batch = pages.filter(p => p.profile===profile && p.warm===warm);
+      lines.push([profile+(warm ? "重开可见" : "首访可见"),stats(batch.map(p=>p.first))]);
+      if (profile === "首页") lines.push([warm ? "重开全库就绪" : "首访全库就绪",stats(batch.map(p=>p.full))]);
+    }
+    lines.push(["输入到结果",stats(report.input.slice())]);
+    report.summary = Object.fromEntries(lines);
+    const tbody = $("tbody");
+    tbody.replaceChildren();
+    for (const [title,s] of lines) {
+      const row = tbody.insertRow();
+      for (const v of [title,s.median,s.p95]) row.insertCell().textContent=v;
+    }
+    const q = config.queries[0];
+    $("#check").textContent = "双人条件匹配 " + q.count + " 款，资料不足 " + q.unknown + " 款。已核对 " + changes + " 次输入。";
+    $("#cache").textContent = report.verifiedCache ? "每次重开的四份索引均命中缓存。" : "资源计时未能证实所有缓存命中。重开数据仅代表第二次访问。";
+    $("textarea").value = JSON.stringify(report);
+    $("#result").hidden = false;
+  } catch(e) {
+    $("#error").textContent = e.message;
+  } finally {
+    frame?.remove();
+    bar.remove();
+    document.removeEventListener("visibilitychange",background);
+    controls.forEach(b=>b.disabled=false);
+  }
+}
+$("#quick").onclick = () => perform(2);
+$("#full").onclick = () => perform(20);
+</script>
+</html>

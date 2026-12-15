@@ -1,0 +1,108 @@
+@layer palette {
+:root[data-variant=B] {--head:108px;--radius:4px;--edge:clamp(30px,4.3vw,90px);--width:1820px}
+}
+
+/* B — 索引. Tabular figures share a baseline across the entire list. */
+[data-variant=B] .mast {padding-top:10px}
+[data-variant=B] .symbol {font:900 32px/1 "Arial Black",var(--heavy);letter-spacing:-.083em}
+[data-variant=B] #search {background:color-mix(in srgb,var(--accent) 4%,var(--paper))}
+[data-variant=B] .criteria {height:46px;border-bottom:1.5px solid var(--text)}
+[data-variant=B] :is(.record,#columns) {
+  display:grid;grid-template-columns:4.7% 56px minmax(0,1fr) 7.8% 7.3% 10.5% 6.5% 6.5% 20%;
+  grid-template-areas:"ord pic name yr pl tm wt score tags";padding:0 6px;
+  align-items:center;border-bottom:1px solid var(--line);font-size:15px;
+}
+[data-variant=B] #columns {
+  grid-template-areas:"ord name name yr pl tm wt score tags";position:sticky;z-index:4;top:var(--head);
+  color:var(--muted);background:var(--paper);font-weight:400;font-size:14px;height:48px;
+}
+#columns button {display:flex;justify-content:start;gap:4px;height:100%;width:max-content}
+#columns button:hover,#columns .sorted {color:var(--accent)}
+#columns button:first-child {grid-area:ord}
+#columns>span:nth-child(2) {grid-area:name}
+#columns [data-col=year],.record .year {grid-area:yr}
+#columns .player-heading,.record .people {grid-area:pl}
+#columns [data-col=time],.record .minutes {grid-area:tm}
+#columns [data-col=weight],.record .difficulty {grid-area:wt}
+#columns [data-col=average] {grid-area:score}
+#columns .topic-heading {grid-area:tags}
+[data-variant=B] .record {
+  min-height:clamp(60px,4.44vw,78px);scroll-margin-top:calc(var(--head) + 50px);transition:background-color 90ms ease-out;
+}
+[data-variant=B] .record:is(:hover,:focus-within) {background:var(--tint)}
+[data-variant=B] .ordinal {font-size:14px;color:var(--accent);font-weight:500}
+[data-variant=B] .cover {width:40px;height:40px;font-size:14px}
+[data-variant=B] .titles {display:flex;align-items:baseline;gap:14px;padding-right:20px}
+[data-variant=B] .titles h2 {font-size:16px;flex-shrink:0;max-width:100%;font-weight:550}
+[data-variant=B] .titles h2 button,[data-variant=B] .byline {
+  overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+}
+[data-variant=B] .byline {font-size:14px}
+[data-variant=B] .byline .pub,[data-variant=B] .numbers :is(i,.place,.expansion) {display:none}
+[data-variant=B] .byline:not(:has([lang])) {display:none}
+[data-variant=B] .numbers {display:contents;color:var(--text)}
+[data-variant=B] .numbers .absent {display:block;color:var(--muted)}
+[data-variant=B] .grade {font-size:16px;font-weight:600}
+[data-variant=B] .topics {color:var(--sub);font-size:14px}
+[data-variant=B] .topics .tag {font-size:inherit;flex-shrink:1;display:block;min-width:0;text-overflow:ellipsis;overflow:hidden}
+@media (min-width:1161px) and (hover:hover) {
+  [data-variant=B] .record>.links {
+    display:flex;grid-area:name;gap:18px;font-size:12px;justify-self:start;transform:translateY(20px);
+    opacity:0;pointer-events:none;transition:opacity var(--ease);
+  }
+  [data-variant=B] .record>.links .icon {height:12px;width:12px}
+  [data-variant=B] .record:is(:hover,:focus-within)>.links {opacity:1;pointer-events:auto}
+}
+@media (min-width:901px) {
+  [data-variant=B] #columns {height:39px;font-size:13px}
+  [data-variant=B] .record {min-height:clamp(51px,3.8vw,61px);font-size:14px;scroll-margin-top:calc(var(--head) + 41px)}
+  [data-variant=B] .cover {width:35px;height:35px}
+  [data-variant=B] .titles h2,[data-variant=B] .grade {font-size:15px}
+  [data-variant=B] :is(.byline,.ordinal,.topics) {font-size:13px}
+  [data-variant=B] .record>.links {transform:translateY(17px);line-height:14px}
+}
+@media (max-width:1160px) {
+  [data-variant=B] :is(.record,#columns) {
+    grid-template-columns:6% 52px minmax(0,1fr) 9% 9% 13% 8% 7% 0;grid-template-areas:"ord pic name yr pl tm wt score tags"
+  }
+  [data-variant=B] .topics,#columns .topic-heading {display:none}
+}
+@media (max-width:900px) {
+  [data-variant=B] .symbol {font-size:29px}
+  [data-variant=B] .criteria {height:49px}
+  [data-variant=B] :is(.record,#columns) {grid-template-columns:6.5% 49px minmax(0,1fr) 9% 9% 14% 9% 7% 0;padding-inline:2px;font-size:14px}
+  [data-variant=B] .titles {display:block;padding-right:12px}
+  [data-variant=B] .byline {font-size:12px}
+  [data-variant=B] .titles h2 {font-size:15px}
+  [data-variant=B] #columns {font-size:13px;height:41px}
+  [data-variant=B] .ordinal {font-size:13px}
+}
+@media (max-width:720px) {
+  [data-variant=B] :is(.record,#columns) {grid-template-columns:7.5% 46px minmax(0,1fr) 0 11% 17% 9% 8% 0}
+  [data-variant=B] .year,#columns [data-col=year] {display:none}
+}
+@media (max-width:560px) {
+  :root[data-variant=B] {--edge:15px}
+  [data-variant=B] :is(.record,#columns) {grid-template-columns:12% 0 minmax(0,1fr) 0 12% 20% 0 11.5% 0;font-size:13px;padding-inline:0}
+  [data-variant=B] .cover,[data-variant=B] .record .difficulty,#columns [data-col=weight] {display:none}
+  [data-variant=B] .record {min-height:61px}
+  [data-variant=B] #columns {font-size:12px}
+  [data-variant=B] #columns button {gap:1px}
+  [data-variant=B] .titles h2 {font-size:14px}
+  [data-variant=B] .grade {font-size:14px}
+  [data-variant=B] .titles {padding-right:8px}
+  [data-variant=B] .ordinal {font-size:12px;overflow:hidden}
+  [data-variant=B] #columns button span {font-size:11px}
+  [data-variant=B] .symbol {font-size:26px}
+  [data-variant=B] .byline .pub {display:inline}
+  [data-variant=B] .byline {display:flex;flex-direction:row-reverse;justify-content:start;gap:6px;max-width:100%}
+  [data-variant=B] .byline [lang] {text-overflow:ellipsis;overflow:hidden}
+  [data-variant=B] .byline:not(:has([lang])) {display:block}
+  [data-variant=B] .grade,#columns [data-col=average] {justify-self:end}
+}
+@media (max-width:380px) {
+  [data-variant=B] :is(.record,#columns) {grid-template-columns:13.5% 0 minmax(0,1fr) 0 12% 21% 0 13% 0;font-size:12px}
+  [data-variant=B] #columns [data-col=time] {font-size:0;gap:1px}
+  [data-variant=B] #columns [data-col=time]::before {content:"分钟";font-size:12px}
+  [data-variant=B] #columns [data-col=time] span {font-size:12px}
+}

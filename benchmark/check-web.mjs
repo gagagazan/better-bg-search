@@ -1,0 +1,147 @@
+// Validate the browser's projections against independent, native SQLite queries.
+// Run this after building the ordinary (single-origin) static site.
+import assert from "node:assert/strict";
+import {existsSync, readdirSync, readFileSync} from "node:fs";
+import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
+import {simplifiedTitle} from "../web/han.js";
+
+const json = file => JSON.parse(readFileSync(file));
+const manifest = json(existsSync(".data/current.json") ? ".data/current.json" : ".data/preview.json");
+const {meta, urls} = json(".benchmark/web-dist.json");
+const data = key => json(join("dist", urls[key]));
+// Load exactly the code a visitor receives, including the reduced Han table.
+const bundle = readdirSync("dist/assets").find(dir => /^[a-f0-9]{16}$/.test(dir));
+const {Search} = await import("../dist/assets/" + bundle + "/engine.js");
+const {suggestions, toggleTag} = await import("../dist/assets/" + bundle + "/filters.js");
+const {fold} = await import("../dist/assets/" + bundle + "/query.js");
+const terms = data("terms");
+const index = new Search(data("top"),meta,terms);
+if (urls.rest) index.complete(data("rest"));
+if (urls.boxes) index.setBoxes(data("boxes"));
+const db = new DatabaseSync(join(".data", manifest.artifacts.catalog.sqlite.file), {readOnly:true});
+db.prepare("ATTACH DATABASE ? AS detaildb").run(join(".data",manifest.artifacts.details.sqlite.file));
+const from = " FROM games g LEFT JOIN details d USING(id)";
+const pair = kind => `(CASE WHEN EXISTS (
+    SELECT 1 FROM player_ranges p WHERE p.game_id=g.id AND kind='${kind}'
+      AND min_players<=2 AND (max_players IS NULL OR max_players>=2)) THEN 1
+    WHEN EXISTS (SELECT 1 FROM player_ranges p WHERE p.game_id=g.id AND kind='${kind}') THEN 0 END)`;
+const coop = `CASE WHEN EXISTS (SELECT 1 FROM game_terms WHERE game_id=g.id AND kind='mechanic')
+              THEN EXISTS (SELECT 1 FROM game_terms WHERE game_id=g.id AND kind='mechanic' AND term_id=2023) END`;
+const cases = [
+  ["", "1"], ["!扩展", "g.is_expansion=0"], ["扩展", "g.is_expansion=1"],
+  ["rp2 60m !x", pair("recommended") + " AND d.max_minutes<=60 AND g.is_expansion=0"],
+  ["ｒｐ：２，时长≤６０，！扩展", pair("recommended") + " AND d.max_minutes<=60 AND g.is_expansion=0"],
+  ["bp2 60m !x", pair("best") + " AND d.max_minutes<=60 AND g.is_expansion=0"],
+  ["原名:the 评分>=7", "instr(lower(g.name),'the') AND NULLIF(g.average,0)>=7"],
+  ["原名:dragon 评分>=8", "instr(lower(g.name),'dragon') AND NULLIF(g.average,0)>=8"],
+  ["年份>=2020 !扩展 评分>=7", "NULLIF(g.yearpublished,0)>=2020 AND g.is_expansion=0 AND NULLIF(g.average,0)>=7"],
+  ["有集石", "EXISTS (SELECT 1 FROM gstone_links WHERE bgg_id=g.id)"],
+  ["合作 !扩展 推荐人数:2 时长<=60 bgg评分>=7",
+    `(${coop}) AND g.is_expansion=0 AND ${pair("recommended")} AND d.max_minutes<=60 AND NULLIF(g.average,0)>=7`],
+  ["!合作|扩展", `NOT (${coop}) OR g.is_expansion=1`],
+  ["重度>=3.5 !扩展", "d.weight>=3.5 AND g.is_expansion=0"],
+  ["评分>=7", "NULLIF(g.average,0)>=7","-votes","g.usersrated DESC,"],
+];
+if (manifest.catalog_schema_version >= 3) {
+  for (const spellings of [["伯明翰"],["奥丁的盛宴","奧丁的盛宴"],["星空觅迹","星空覓跡"],
+    ["生命循环","生命循環"],["魔戒圣战","魔戒聖戰"],["星蚀","星蝕"],["复仇女神号","復仇女神號"]]) {
+    const where = spellings.map(word => `instr(g.name,'${word}') OR instr(COALESCE(d.name,''),'${word}')
+      OR EXISTS (SELECT 1 FROM localized_names WHERE bgg_id=g.id AND instr(name,'${word}'))
+      OR EXISTS (SELECT 1 FROM aliases WHERE game_id=g.id AND instr(name,'${word}'))
+      OR EXISTS (SELECT 1 FROM verified_names WHERE bgg_id=g.id AND instr(name,'${word}'))`).join(" OR ");
+    for (const word of spellings) cases.push(["名称:" + word, where]);
+  }
+}
+for (const [key, label] of [["best","最佳"],["recommended","推荐"]]) {
+  for (const [limit, exclude] of [[60,true],[90,true],[90,false],[60,false]]) {
+    cases.push([label + "人数:2 时长<=" + limit + (exclude ? " !扩展" : ""),
+      pair(key) + " AND d.max_minutes<=" + limit + (exclude ? " AND g.is_expansion=0" : "")]);
+  }
+}
+try {
+  const tagRows = db.prepare(`SELECT t.id, t.kind, t.name, COUNT(DISTINCT gt.game_id) AS n
+    FROM terms t LEFT JOIN game_terms gt ON gt.term_id=t.id AND gt.kind=t.kind
+    GROUP BY t.id,t.kind,t.name`).all();
+  const remaining = new Map(tagRows.map(row => [String(row.id), row]));
+  let aliasCount = 0;
+  for (const field of ["m:", "c:"]) {
+    for (const {tag, value} of suggestions(field, terms)) {
+      const source = remaining.get(tag.id);
+      assert.equal(source.kind, field === "m:" ? "mechanic" : "category");
+      assert.equal(tag.english, source.name);
+      const result = index.page({q:value});
+      assert.deepEqual(result.active,[source.id],value);
+      assert.equal(result.count,source.n,value);
+      assert.equal(tag.count,source.n,value);
+      aliasCount += terms[tag.id].aliases.length;
+      for (const name of [tag.english, ...terms[tag.id].aliases]) {
+        const q = field + name;
+        const byName = index.page({q});
+        assert.deepEqual(byName.active,[source.id],q);
+        assert.equal(byName.count,source.n,q);
+        assert.equal(byName.unknown,result.unknown,q);
+        assert.equal(suggestions(q,terms)[0]?.value,value,q);
+        assert.equal(toggleTag(q,tag.id,terms), "", q);
+        assert.equal(toggleTag("!" + q,tag.id,terms,true), "", q);
+      }
+      remaining.delete(tag.id);
+    }
+  }
+  assert.equal(remaining.size,0,"all tags reachable through autocomplete");
+  console.log(tagRows.length, "个标签已核对英文名、类型、ID 和命中数，", aliasCount, "个别名均可检索和补全");
+  if (manifest.catalog_schema_version >= 3) {
+    const expected = new Map(db.prepare(
+      "SELECT id,original_name,display_name FROM game_names WHERE display_name<>original_name"
+    ).all().map(r=>[r.id,r]));
+    const links = new Map(db.prepare("SELECT bgg_id,gstone_id FROM gstone_links")
+      .all().map(r=>[r.bgg_id,r.gstone_id]));
+    for (const key of ["top", "rest"]) {
+      if (!urls[key]) continue;
+      const {id, name, display, search, stone} = index[key];
+      for (const [i, title] of Object.entries(display)) {
+        const row = expected.get(id[i]);
+        assert.equal(name[i], row.original_name, id[i] + " BGG original");
+        assert.equal(title, simplifiedTitle(row.display_name), id[i] + " display");
+        for (const spelling of [row.original_name, row.display_name, title])
+          assert.ok(search[i].includes(fold(spelling)), id[i] + " searchable " + spelling);
+        expected.delete(id[i]);
+      }
+      for (const [i, site] of Object.entries(stone)) {
+        assert.equal(site, links.get(id[i]), id[i] + " Gstone destination");
+        links.delete(id[i]);
+      }
+    }
+    assert.equal(expected.size, 0, "all localized titles present");
+    assert.equal(links.size, 0, "all Gstone links present");
+  }
+  for (const [q, where, sort="rank", order=""] of cases) {
+    const sql = `SELECT g.id, g.rank, (${where}) AS matches ${from}
+      ORDER BY ${order} NULLIF(g.rank,0) IS NULL,NULLIF(g.rank,0),g.id`;
+    let unknown=0, topUnknown=0, topCount=0;
+    const expected=[];
+    for (const row of db.prepare(sql).iterate()) {
+      if (row.matches) {
+        expected.push(row.id);
+        if (row.rank > 0 && row.rank <= meta.maximum) topCount++;
+      }
+      if (row.matches == null) {
+        unknown++;
+        if (row.rank > 0 && row.rank <= meta.maximum) topUnknown++;
+      }
+    }
+    const result = index.page({q,sort});
+    assert.equal(result.pending,false);
+    assert.equal(result.count,expected.length,q);
+    assert.equal(result.unknown,unknown,q);
+    assert.equal(result.topCount,topCount,q);
+    assert.equal(result.topUnknown,topUnknown,q);
+    for (let page=1, offset=0;page<=result.pages;page++) {
+      const {rows} = index.page({q,sort,page});
+      assert.ok(rows.length);
+      for (const row of rows) assert.equal(row.id,expected[offset++],q+" page "+page);
+      if (page===result.pages) assert.equal(offset,expected.length,q);
+    }
+    console.log(q || "全部", result.count, "匹配", unknown, "未知，前段未知", topUnknown);
+  }
+} finally { db.close(); }

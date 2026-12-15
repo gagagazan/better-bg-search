@@ -1,0 +1,33 @@
+#saved-dialog {width:496px}
+#saved-dialog .sheet-body {font:400 14px/1.45 var(--ui);overflow-wrap:anywhere}
+#saved-dialog .sheet-body button {min-height:36px;color:var(--accent)}
+#saved-dialog .sheet-body button:hover {text-decoration:underline;text-underline-offset:3px}
+#saved-dialog .search-name {display:flex;align-items:center;gap:12px;width:100%;margin:0}
+#saved-dialog .search-current {margin:0 0 12px}
+#saved-dialog .search-current .search-name {margin-top:12px}
+#saved-dialog .search-name input {border:1px solid var(--rule);border-radius:var(--radius);
+  background:var(--paper);min-width:0;flex:1;font-size:16px;padding:7px 9px;line-height:1.4;color:var(--text)}
+#saved-dialog .search-name .search-save {padding:0 16px;min-height:38px;border-radius:var(--radius);
+  background:var(--accent);color:var(--surface);font-weight:550}
+#saved-dialog .search-summary {display:flex;align-items:baseline;gap:3px 12px;justify-content:space-between;
+  flex-wrap:wrap;font-size:14px}
+#saved-dialog small {font-size:13px;white-space:nowrap;color:var(--sub)}
+#saved-dialog .search-feedback:empty {display:none}
+#saved-dialog .search-feedback {margin:0 0 8px;color:var(--accent)}
+#saved-dialog .search-start {margin-top:8px}
+#saved-dialog .search-list {padding:0;margin:0;list-style:none}
+#saved-dialog .search-list li {display:flex;align-items:center;gap:14px;padding:11px 0;border-top:1px solid var(--line)}
+#saved-dialog .search-list li:first-child {padding-top:10px}
+#saved-dialog .search-list li:last-child {padding-bottom:0}
+#saved-dialog .search-confirm,#saved-dialog .sheet-body .search-use {flex:1;min-width:0;text-align:left;color:var(--text)}
+#saved-dialog .search-list [aria-current=true] strong {color:var(--accent)}
+#saved-dialog .search-use {display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+#saved-dialog .search-use strong {font-weight:600;font-size:15px}
+#saved-dialog .search-use .search-summary {justify-content:flex-start;color:var(--sub);font-size:13px}
+#saved-dialog .sheet-body .search-use:hover {text-decoration:none;color:var(--accent)}
+@media(max-width:500px) {
+  #saved-dialog .search-name {gap:8px}
+  #saved-dialog .search-name .search-save {padding-inline:10px}
+  #saved-dialog .search-list li {gap:10px}
+  #saved-dialog .sheet-body button {min-height:40px}
+}

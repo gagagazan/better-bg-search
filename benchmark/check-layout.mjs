@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {serve} from "../web/serve.mjs";
+import {uiBrowser} from "./ui-browser.mjs";
+
+const browser = await uiBrowser({scrollbars:true});
+const server = await serve("dist");
+const base = "http://127.0.0.1:" + server.address().port + "/";
+const issues = [];
+const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+
+// Test a scrollbar that takes up space even on Macs with overlay scrollbars.
+// Measuring clientWidth alone misses a background that moves inside the gutter.
+async function geometry(page) {
+  await page.evaluate(settle);
+  return page.evaluate(() => {
+    const rects = {scroll:[scrollX,scrollY]};
+    for (const selector of ["#home","#help","#search","#count","#results",".record",".record .titles",".record .quick","#reader"]) {
+      const node = document.querySelector(selector);
+      if (!node) continue;
+      const r = node.getBoundingClientRect();
+      rects[selector] = [r.x,r.y,r.width];
+    }
+    return rects;
+  });
+}
+
+async function dialogs(page, name) {
+  for (const [trigger,dialog] of [["#help","#guide"],["#random","#detail"],["#count","#coverage"]]) {
+    const before = await geometry(page);
+    const compare = async stage => {
+      const after = await geometry(page);
+      for (const [key,rect] of Object.entries(before)) {
+        if (rect.some((v,i) => Math.abs(after[key][i] - v) > .5)) {
+          issues.push([name,trigger,stage,key,rect,after[key]]);
+          break;
+        }
+      }
+    };
+    await page.click(trigger);
+    await page.waitForSelector(dialog + "[open]");
+    await compare("open");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(dialog + "[open]", {state:"detached"});
+    await compare("close");
+  }
+}
+
+async function controls(page, name) {
+  await page.evaluate(settle);
+  const problems = await page.evaluate(() => {
+    const errors = new Set();
+    const top = Math.max(document.getElementById("site").getBoundingClientRect().bottom,
+      document.getElementById("picking")?.getBoundingClientRect().bottom || 0);
+    for (const button of document.querySelectorAll(".record .quick,.record .assign")) {
+      const card = button.closest(".record").getBoundingClientRect();
+      if (card.top >= innerHeight || card.bottom <= top) continue;
+      const r = button.getBoundingClientRect();
+      if (r.width < 32 || r.height < 32) errors.add("small");
+      for (const side of ["top","left","bottom","right"]) {
+        const clipped = (r[side] - card[side]) * (side === "top" || side === "left" ? -1 : 1);
+        if (clipped > .5) errors.add(side + " " + clipped.toFixed(1));
+      }
+      // The DOM can report the full size while paint containment clips the hit box.
+      for (const x of [r.left + 2,r.right - 2]) for (const y of [r.top + 2,r.bottom - 2]) {
+        if (y < top || y >= innerHeight) continue;
+        const hit = document.elementFromPoint(x,y);
+        if (hit?.closest("button") !== button) errors.add("hit " + (hit?.id || hit?.className || hit?.tagName));
+      }
+    }
+    return [...errors];
+  });
+  if (problems.length) issues.push([name,...problems]);
+}
+
+async function layout(width,classic) {
+  const page = await browser.newPage({viewport:{width,height:900},reducedMotion:"reduce",
+    isMobile:width < 800,hasTouch:width < 800});
+  page.setDefaultTimeout(6000);
+  await page.route("**/*",route => new URL(route.request().url()).origin === new URL(base).origin ? route.continue() : route.abort());
+  if (classic) {
+    // On WebKit, styling a scrollbar after it has been created takes effect
+    // only the next time the scrollbar appears. Install the fixture at parse time.
+    const html = await readFile("dist/index.html","utf8");
+    const body = html.replace("</head>","<style>:root::-webkit-scrollbar{width:17px;height:17px}</style></head>");
+    await page.route(base,route => route.fulfill({contentType:"text/html; charset=utf-8",body}));
+  }
+  page.on("pageerror",err => console.error(err.message));
+  await page.goto(base);
+  await page.waitForSelector("html[data-index=full] #results[aria-busy=false]", {state:"attached"});
+  await page.locator(".record .quick").first().click();
+  await page.click('[data-create="tier"]');
+  await page.fill("#board-name","周末");
+  await page.click("#manage [type=submit]");
+  await page.waitForSelector(".record .quick.saved");
+  // Exercise restored bookmarks without a transient undo toast over the last row.
+  await page.reload();
+  await page.waitForSelector("html[data-index=full] .record .quick.saved");
+  const gutter = await page.evaluate(() => innerWidth-document.documentElement.clientWidth);
+  if (classic) assert.ok(gutter > 0,"测试滚动条未占宽");
+  for (const theme of "ABCDE") {
+    await page.click("#picker");
+    await page.click('[data-pick="'+theme+'"]');
+    const key = theme+" "+width;
+    await controls(page,key);
+    await page.evaluate(() => window.scrollTo(0,215));
+    await dialogs(page,key);
+    await page.evaluate(() => window.scrollTo(0,0));
+    await page.click("#mine");
+    await page.waitForSelector("#library .shelf-nav");
+    if (width <= 960) await page.click('#library [data-action="pick"]');
+    await controls(page,key+" edit");
+    if (width <= 960) await page.click("#picking button");
+    await page.click('#library [data-action="close"]');
+    await page.waitForSelector("#library", {state:"hidden"});
+  }
+  console.log(width,"px · gutter",gutter,"px",JSON.stringify(issues.filter(row => row[0].includes(String(width)))));
+  await page.close();
+}
+
+try {
+  await layout(1440,true);
+  await layout(390,false);
+  assert.deepEqual(issues,[]);
+  console.log("五套主题的弹窗、滚动位置、书签和编辑按钮边界与点击区域通过");
+} finally {
+  await browser.close();
+  server.close();
+}
