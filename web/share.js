@@ -1,31 +1,80 @@
-// Only the title and ordered BGG IDs go in the fragment. No private record
-// keys, search state, storage metadata, game names or cover URLs travel with it.
-const MAX_GAMES = 10_000, MAX_TITLE = 160;
+// Only the public board fields go in the fragment. In particular, pending
+// games must not affect its bytes, even through ID width or cloud markers.
+const MAX_GAMES = 10_000, MAX_TITLE = 160, MAX_DESCRIPTION = 140, MAX_LABEL = 10;
+const TIERS = ["夯","顶级","人上人","NPC","拉完了","论外"];
+const MAX_TEXT = 4 * (MAX_TITLE + MAX_DESCRIPTION) + 1;
+const MAX_BYTES = 3 + MAX_TEXT + 2 + MAX_GAMES * 4 + Math.ceil(MAX_GAMES / 8) + 4;
 const INVALID = "分享内容不完整或已损坏，请重新复制完整链接。";
 const TOO_MANY = "每份分享最多包含 10,000 款桌游。";
 
+const controls = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/u;
 function checkTitle(title) {
   if (typeof title !== "string" || title.length > 2 * MAX_TITLE || [...title].length > MAX_TITLE ||
-      !title.trim() || /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/u.test(title))
+      !title.trim() || controls.test(title))
     throw new Error("分享标题须为 1 至 160 个字符的单行文字。");
 }
 
-function inspect({type, title, groups} = {}) {
-  checkTitle(title);
-  if (!Array.isArray(groups) || groups.length !== (type === "list" ? 1 : type === "tier" ? 6 : -1))
-    throw new Error(INVALID);
+function field(value, multiline) {
+  if (typeof value !== "string") throw new Error(INVALID);
+  if (multiline) value = value.replace(/\r\n?/g, "\n");
+  if (controls.test(multiline ? value.replaceAll("\n", " ") : value)) throw new Error(INVALID);
+  const text = value.trim(), max = multiline ? MAX_DESCRIPTION : MAX_LABEL;
+  if (text.length > max * 2 || [...text].length > max)
+    throw new Error(multiline ? "清单简介最多 140 个字。" : "档名最多 10 个字。");
+  return text;
+}
+
+function inspect(groups, visible = groups.length) {
   const seen = new Set();
-  let largest = 1;
-  for (const group of groups) {
+  let largest = 1, count = 0;
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i];
     if (!Array.isArray(group)) throw new Error(INVALID);
     if (seen.size + group.length > MAX_GAMES) throw new Error(TOO_MANY);
+    if (i < visible) count += group.length;
     for (const id of group) {
       if (!Number.isInteger(id) || id <= 0 || id > 0xffffffff || seen.has(id)) throw new Error(INVALID);
       seen.add(id);
-      largest = Math.max(largest, id);
+      if (i < visible) largest = Math.max(largest, id);
     }
   }
-  return {count:seen.size, width:32 - Math.clz32(largest)};
+  return {seen, count, width:32 - Math.clz32(largest)};
+}
+
+// A local tier board always ends in 待排, including old six-group records.
+// The detached image and URL share exactly the same six public tiers.
+function snapshot({type, title, groups, description, labels, cloudIds} = {}) {
+  checkTitle(title);
+  const tier = type === "tier";
+  if (!Array.isArray(groups) || !(tier ? [6,7].includes(groups.length) : type === "list" && groups.length === 1))
+    throw new Error(INVALID);
+  if (tier ? description !== undefined : labels !== undefined) throw new Error(INVALID);
+  const visible = tier ? groups.length - 1 : 1;
+  const {seen, count, width} = inspect(groups, visible);
+  const board = {type, title, groups:groups.slice(0,visible).map(ids => ids.slice())};
+  if (tier) {
+    if (visible === 5) board.groups.push([]);
+    if (labels !== undefined) {
+      if (!Array.isArray(labels) || labels.length !== TIERS.length) throw new Error(INVALID);
+      const overrides = TIERS.map((name,i) => {
+        const label = field(labels[i], false);
+        return label === name ? "" : label;
+      });
+      if (overrides.some(Boolean)) board.labels = overrides;
+    }
+  } else if (description !== undefined) {
+    const text = field(description, true);
+    if (text) board.description = text;
+  }
+  if (cloudIds !== undefined) {
+    if (!Array.isArray(cloudIds) || cloudIds.length > seen.size) throw new Error(INVALID);
+    const marks = new Set(cloudIds);
+    if (marks.size !== cloudIds.length) throw new Error(INVALID);
+    for (const id of marks) if (!seen.has(id)) throw new Error(INVALID);
+    const ids = board.groups.flat().filter(id => marks.has(id));
+    if (ids.length) board.cloudIds = ids;
+  }
+  return {board, count, width};
 }
 
 // CRC-32 catches copy/paste damage. Links are editable, so readers still
@@ -46,18 +95,73 @@ function base64url(bytes) {
   return btoa(raw).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-// Version 1: 2 version bits, 1 type bit, 5 bits for (ID width - 1).
-// Big-endian uint16 title length + UTF-8, one uint16 count per group,
-// then all IDs in order packed low bit first (normally 19 bits), then CRC.
-function encode(board) {
-  const {count, width} = inspect(board);
-  const title = new TextEncoder().encode(board.title);
-  const bytes = new Uint8Array(3 + title.length + 2 * board.groups.length + Math.ceil(count * width / 8) + 4);
+// The two high bits of the text length select a cloud marker format.
+// Positions follow the public game order. All or none takes zero bytes.
+const NONE = 0, BITS = 1, MARKED = 2, UNMARKED = 3;
+function cloudMode(count, n) {
+  if (!n) return NONE;
+  if (Math.ceil(count / 8) <= 2 * Math.min(n, count - n)) return BITS;
+  return n < count - n ? MARKED : UNMARKED;
+}
+
+function writeCloud(board, count) {
+  const n = board.cloudIds?.length ?? 0, mode = cloudMode(count,n);
+  const size = mode === BITS ? Math.ceil(count / 8) : 2 * (mode === UNMARKED ? count - n : n);
+  const bytes = new Uint8Array(size);
+  if (size) {
+    const marks = new Set(board.cloudIds), view = new DataView(bytes.buffer);
+    let i = 0, pos = 0;
+    for (const group of board.groups) for (const id of group) {
+      const marked = marks.has(id);
+      if (mode === BITS) {
+        if (marked) bytes[i >> 3] |= 1 << (i & 7);
+      } else if (marked === (mode === MARKED)) {
+        view.setUint16(pos, i);
+        pos += 2;
+      }
+      i++;
+    }
+  }
+  return {mode, bytes};
+}
+
+function readCloud(mode, bytes, ids) {
+  if (mode === BITS) {
+    if (bytes.length !== Math.ceil(ids.length / 8)) throw new Error(INVALID);
+    return ids.filter((_,i) => bytes[i >> 3] & (1 << (i & 7)));
+  }
+  if (bytes.length % 2 || bytes.length >= Math.ceil(ids.length / 8)) throw new Error(INVALID);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length), positions = new Set();
+  for (let pos = 0; pos < bytes.length; pos += 2) positions.add(view.getUint16(pos));
+  return ids.filter((_,i) => positions.has(i) === (mode === MARKED));
+}
+
+// The third high bit selects UTF-16LE for CJK-heavy notes and labels.
+// Keep original links byte-identical when no optional text was entered.
+const WIDE_TEXT = 0x2000;
+
+// Both formats use 2 version bits, 1 type bit, 5 bits for ID width minus 1,
+// then a big-endian text size, text, uint16 group lengths, packed IDs and CRC.
+// V2 repurposes the sixth count for 论外, extends text using reserved control
+// characters (0 = description, 1..6 = tier override) and appends marks before CRC.
+function encode({board, count, width}) {
+  const cloud = writeCloud(board, count);
+  let text = board.title;
+  if (board.description) text += "\0" + board.description;
+  board.labels?.forEach((label,i) => { if (label) text += String.fromCharCode(i + 1) + label; });
+  const version = text !== board.title || board.groups[5]?.length || cloud.mode ? 2 : 1;
+  const header = new TextEncoder().encode(text);
+  const wide = text !== board.title && 2 * text.length < header.length;
+  const textSize = wide ? 2 * text.length : header.length;
+  const bytes = new Uint8Array(3 + textSize + 2 * board.groups.length +
+    Math.ceil(count * width / 8) + cloud.bytes.length + 4);
   const view = new DataView(bytes.buffer);
-  bytes[0] = 0x40 | (board.type === "tier" ? 0x20 : 0) | (width - 1);
-  view.setUint16(1, title.length);
-  bytes.set(title, 3);
-  let pos = 3 + title.length;
+  bytes[0] = (version << 6) | (board.type === "tier" ? 0x20 : 0) | (width - 1);
+  view.setUint16(1, cloud.mode << 14 | (wide ? WIDE_TEXT : 0) | textSize);
+  if (wide) {
+    for (let i = 0; i < text.length; i++) view.setUint16(3 + i * 2, text.charCodeAt(i), true);
+  } else bytes.set(header, 3);
+  let pos = 3 + textSize;
   for (const group of board.groups) {
     view.setUint16(pos, group.length);
     pos += 2;
@@ -75,25 +179,28 @@ function encode(board) {
     }
   }
   if (bits) bytes[pos] = value;
+  bytes.set(cloud.bytes, bytes.length - 4 - cloud.bytes.length);
   view.setUint32(bytes.length - 4, checksum(bytes));
   return base64url(bytes);
 }
 
 function decode(payload) {
-  // Longest possible payload is 40,659 bytes before unpadded Base64.
-  if (payload.length > 54_212) throw new Error(TOO_MANY);
+  if (payload.length > Math.ceil(MAX_BYTES * 4 / 3)) throw new Error(TOO_MANY);
   if (payload.length < 14 || payload.length % 4 === 1 || !/^[\w-]+$/.test(payload)) throw new Error(INVALID);
   const raw = atob(payload.replaceAll("-", "+").replaceAll("_", "/"));
   const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
   const view = new DataView(bytes.buffer);
-  if (base64url(bytes) !== payload || view.getUint32(bytes.length - 4) !== checksum(bytes)) throw new Error(INVALID);
-  if (bytes[0] >>> 6 !== 1) throw new Error("此分享使用了新格式，请刷新页面后重试。");
+  if (view.getUint32(bytes.length - 4) !== checksum(bytes)) throw new Error(INVALID);
+  const version = bytes[0] >>> 6;
+  if (version !== 1 && version !== 2) throw new Error("此分享使用了新格式，请刷新页面后重试。");
   const tier = Boolean(bytes[0] & 0x20), width = (bytes[0] & 31) + 1;
-  const titleSize = view.getUint16(1), lengths = [];
-  let pos = 3 + titleSize, count = 0;
-  if (titleSize > 4 * MAX_TITLE || pos + (tier ? 12 : 2) + 4 > bytes.length) throw new Error(INVALID);
-  let title;
-  try { title = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(bytes.subarray(3, pos)); }
+  const size = view.getUint16(1), mode = size >>> 14, wide = size & WIDE_TEXT, textSize = size & 0x1fff;
+  const lengths = [];
+  let pos = 3 + textSize, count = 0;
+  if ((version === 1 && (mode || wide)) || textSize > MAX_TEXT || pos + (tier ? 12 : 2) + 4 > bytes.length)
+    throw new Error(INVALID);
+  let text;
+  try { text = new TextDecoder(wide ? "utf-16le" : "utf-8", {fatal:true, ignoreBOM:true}).decode(bytes.subarray(3, pos)); }
   catch { throw new Error(INVALID); }
   for (let i = 0; i < (tier ? 6 : 1); i++) {
     const size = view.getUint16(pos);
@@ -102,7 +209,8 @@ function decode(payload) {
     count += size;
   }
   if (count > MAX_GAMES) throw new Error(TOO_MANY);
-  if (pos + Math.ceil(count * width / 8) + 4 !== bytes.length) throw new Error(INVALID);
+  const end = pos + Math.ceil(count * width / 8);
+  if (end + 4 > bytes.length || (!mode && end + 4 !== bytes.length)) throw new Error(INVALID);
   let value = 0, bits = 0;
   const groups = lengths.map(size => Array.from({length:size}, () => {
     while (bits < width) {
@@ -114,8 +222,30 @@ function decode(payload) {
     bits -= width;
     return id;
   }));
-  const board = {type:tier ? "tier" : "list", title, groups};
-  if (value || inspect(board).width !== width) throw new Error(INVALID);
+  if (value) throw new Error(INVALID);
+  const board = {type:tier ? "tier" : "list", title:text, groups};
+  if (version === 1) {
+    checkTitle(text);
+    if (inspect(groups).width !== width || base64url(bytes) !== payload) throw new Error(INVALID);
+    // Validate legacy IDs before discarding the old pending group.
+    if (tier) groups[5] = [];
+  } else if (tier) {
+    const parts = text.split(/([\x01-\x06])/);
+    board.title = parts[0];
+    if (parts.length > 1) {
+      board.labels = Array(6).fill("");
+      for (let i = 1; i < parts.length; i += 2) board.labels[parts[i].charCodeAt(0)-1] = parts[i+1];
+    }
+  } else if (text.includes("\0")) {
+    const cut = text.indexOf("\0");
+    board.title = text.slice(0,cut);
+    board.description = text.slice(cut+1);
+  }
+  if (mode) board.cloudIds = readCloud(mode,bytes.subarray(end,-4),groups.flat());
+  if (tier) groups.push([]);
+  // Reject noncanonical labels, marker positions, widths and unused bits even
+  // if an edited link has a valid checksum. The snapshot also validates IDs.
+  if (version === 2 && encode(snapshot(board)) !== payload) throw new Error(INVALID);
   return board;
 }
 
@@ -126,11 +256,15 @@ function httpURL(value) {
   return url;
 }
 
-export async function makeShareURL(board, base = location.href) {
+function shareURL(copy, base) {
   const url = httpURL(base);
   url.username = url.password = url.search = "";
-  url.hash = "s=" + encode(board);
+  url.hash = "s=" + encode(copy);
   return url.href;
+}
+
+export async function makeShareURL(board, base = location.href) {
+  return shareURL(snapshot(board),base);
 }
 
 export async function readShareURL(url = location.href) {
@@ -148,10 +282,8 @@ export async function renderShareImage(board, games, url, options = {}) {
   if (!fitsQR(target)) throw new Error("链接太长，无法放进一个二维码。请改用链接分享，或减少桌游数量。");
   // Freeze the contents at the click, even if a user changes the open board
   // while the separate image and QR modules load.
-  const {type, title, groups} = board;
-  inspect(board);
-  const copy = {type, title, groups:groups.map(ids => ids.slice())};
-  if (await makeShareURL(copy, target) !== target) throw new Error("分享内容已变化，请重新生成图片。");
+  const copy = snapshot(board);
+  if (shareURL(copy,target) !== target) throw new Error("分享内容已变化，请重新生成图片。");
   const {render} = await import("./share-image.js");
-  return render(copy, games, target, options);
+  return render(copy.board, games, target, options);
 }

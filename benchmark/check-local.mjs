@@ -112,19 +112,19 @@ try {
   assert.equal(await a.evaluate(()=>window.waitingForTitles),0);
   await tap(a,"#manage .close");
   await tap(a,"#picking button");
-  await a.waitForSelector('[data-group="5"] .game-tile:not([data-resolving])');
+  await a.waitForSelector('[data-group="6"] .game-tile:not([data-resolving])');
   await touchDrag(a,'.game-tile .book-pic','[data-group="0"] .tiles');
   await a.waitForSelector('[data-group="0"] .game-tile');
   assert.equal(await a.isVisible("#manage"),false);
   assert.equal(await a.locator(".floating-pic").count(),0);
   await a.setViewportSize({width:320,height:568});
-  for (const [edge,group] of [["down",5],["up",0]]) {
+  for (const [edge,group] of [["down",6],["up",0]]) {
     await touchDrag(a,".game-tile .book-pic",'[data-group="'+group+'"] .tiles',edge);
     await a.waitForSelector('[data-group="'+group+'"] .game-tile');
   }
   await a.setViewportSize({width:390,height:844});
   const initial = await overview(a);
-  assert.deepEqual(initial.boards[0].groups, [[game],[],[],[],[],[]]);
+  assert.deepEqual(initial.boards[0].groups, [[game],[],[],[],[],[],[]]);
   console.log("首次添加、手机拖动及剪贴板不可用时的文本导出通过");
 
   const b = current = await pageIn(ctx);
@@ -167,7 +167,7 @@ try {
   await tap(b,'[data-rank="3"]');
   await b.waitForSelector('[data-group="4"] .game-tile');
   const actual = await overview(b);
-  assert.deepEqual(actual.boards[0].groups,[[],[],[],[],[game],[]]);
+  assert.deepEqual(actual.boards[0].groups,[[],[],[],[],[game],[],[]]);
   assert.deepEqual(actual.tags.get(game),["已玩"]);
   await ctx.close();
   console.log("跨页变动、个人标签恢复和冲突保护通过");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import test from "node:test";
-import {changeTags, deleteSearch, saveSearch} from "../collection.js";
+import {changeBoard, changeTags, createBoard, deleteSearch, move, saveSearch} from "../collection.js";
 import {openVault} from "../vault.js";
 
 // Control the order of transaction snapshots, commits and event delivery
@@ -67,8 +67,29 @@ function fixture(t) {
     await finishRead();
     return opening;
   }
-  return {open, update, reads, writes, finishRead};
+  return {open, update, reads, writes, finishRead, stored:() => records};
 }
+
+test("old tier queues upgrade on read only and persist their new order, labels and cloud marks", async t => {
+  const {open,writes,stored} = fixture(t);
+  const old = {...createBoard("tier","现有榜"),groups:[[9],[],[],[],[10],[5,6]]};
+  stored().boards.set(old.id,old);
+  stored().state.set("order",[old.id]);
+  const vault = await open();
+  const tier = vault.data.boards[0];
+  assert.deepEqual(tier.groups,[[9],[],[],[],[10],[],[5,6]]);
+  assert.deepEqual(stored().boards.get(old.id).groups,old.groups);
+  assert.equal(writes.length,0);
+  const ranked = move({...tier,labels:["重刷","","","","","未开"],cloudIds:[5,9]},5,5);
+  const list = createBoard("list","周末",[5],{description:"下周一起玩",cloudIds:[5]});
+  const next = changeBoard(changeBoard(vault.data,ranked),list);
+  const saving = vault.save(next,vault.data);
+  const complete = writes.shift()();
+  complete();
+  await saving;
+  assert.deepEqual(stored().boards.get(old.id).groups,[[9],[],[],[],[10],[5],[6]]);
+  assert.deepEqual((await open()).data,next);
+});
 
 test("saved searches persist in the same revision, without rebuilding the personal tag index", async t => {
   const {open,writes,reads} = fixture(t);

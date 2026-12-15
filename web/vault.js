@@ -1,4 +1,4 @@
-import {empty, key, tagIndex} from "./collection.js";
+import {empty, key, tagIndex, upgradeBoard} from "./collection.js";
 export {labelPairs} from "./collection.js";
 
 // Only explicitly saved searches enter the vault, never the input history.
@@ -32,7 +32,8 @@ function read(db) {
     const tags = tx.objectStore("tags").getAll();
     tx.onabort = () => reject(new Error("本地资料未能读出，请刷新后再试。"));
     tx.oncomplete = () => {
-      const records = new Map(boards.result.map(b => [b.id,b]));
+      // Upgrade in memory. A board is persisted in this shape on its next edit.
+      const records = new Map(boards.result.map(b => [b.id,upgradeBoard(b)]));
       const sorted = (order.result || []).map(id => records.get(id)).filter(Boolean);
       resolve({version:version.result, data:{boards:sorted, tags:new Map(tags.result), searches:searches.result ?? []}});
     };

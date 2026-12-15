@@ -19,6 +19,12 @@ npm run demo -- --check
 
 `npm test` 用来验证条件解析、查询逻辑和本地数据处理。`npm run demo -- --check` 会在临时目录用 34 款虚构游戏完整构建一次，校验代表性查询后自动清理目录，全程不访问上游。
 
+### 单独检查分享图
+
+装好 npm 依赖和 Playwright 的 Chromium 后，运行 `npm run check:share`。测试使用虚构清单和本地生成的封面，检查图片上的简介、档名、云评图标，以及分享链接里有没有混进待排游戏。无需准备真实目录。
+
+加上 `-- --scan` 可逐张识别二维码，核对扫码结果与分享链接是否一致。macOS 需要 Swift 和 Vision，Linux 需要 `zbarimg`。
+
 ## 真实目录与浏览器回归
 
 运行浏览器检查前，先按 [BGG 数据准备](../docs/bgg.md) 生成本地快照，再安装 npm 测试依赖和 Chromium。

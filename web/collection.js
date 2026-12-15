@@ -7,7 +7,8 @@ import {orders} from "./filters.js";
 export const labelPairs = "";
 if (labelPairs) addPairs(labelPairs);
 
-export const tiers = ["夯","顶级","人上人","NPC","拉完了","待排"];
+export const tiers = ["夯","顶级","人上人","NPC","拉完了","论外","待排"];
+export const tierLabels = board => board?.labels ? tiers.map((name,i) => board.labels[i] || name) : tiers;
 export const names = {tier:"夯拉榜", list:"清单"};
 export const maxGames = 10_000;
 export const empty = () => ({boards:[], tags:new Map(), searches:[]});
@@ -34,7 +35,27 @@ function gameID(id) {
   if (!Number.isInteger(id) || id < 1 || id > 0xffffffff) throw new Error("备份中有无效的 BGG ID。");
   return id;
 }
-export function checkBoard({id, type, title, groups}) {
+
+// Old IndexedDB records and v1/v2 backups put 待排 immediately after 拉完了.
+// Insert the new 论外 slot without relabelling the existing queue.
+export function upgradeBoard(board) {
+  if (board.type !== "tier" || !Array.isArray(board.groups) || board.groups.length !== 6) return board;
+  const groups = board.groups.slice();
+  groups.splice(5,0,[]);
+  return {...board,groups};
+}
+
+function optionalText(value, multiline) {
+  if (typeof value === "string") {
+    if (multiline) value = value.replace(/\r\n?/g,"\n");
+    const text = value.trim(), limit = multiline ? 140 : 10;
+    if (text.length <= 2 * limit && [...text].length <= limit &&
+        !control.test(multiline ? value.replaceAll("\n"," ") : value)) return text;
+  }
+  throw new Error(multiline ? "简介最多 140 个字符，请勿使用控制字符。" : "档名最多 10 个字符，请使用单行文字。");
+}
+
+export function checkBoard({id, type, title, groups, description, labels, cloudIds}) {
   const size = type === "tier" ? tiers.length : type === "list" ? 1 : 0;
   if (!validKey(id) || !size ||
       !Array.isArray(groups) || groups.length !== size) throw new Error("榜单或清单格式不正确。");
@@ -47,19 +68,44 @@ export function checkBoard({id, type, title, groups}) {
       seen.add(game);
     }
   }
-  return {id, type, title:boardTitle(title), groups};
+  const board = {id, type, title:boardTitle(title), groups};
+  if (description !== undefined) {
+    if (type !== "list") throw new Error("只有清单可以设置简介。");
+    const text = optionalText(description,true);
+    if (text) board.description = text;
+  }
+  if (labels !== undefined) {
+    if (type !== "tier" || !Array.isArray(labels) || labels.length !== tiers.length - 1)
+      throw new Error("自定义档名格式不正确。");
+    const values = Array.from(labels,(label,i) => {
+      const text = optionalText(label,false);
+      return text === tiers[i] ? "" : text;
+    });
+    if (values.some(Boolean)) board.labels = values;
+  }
+  if (cloudIds !== undefined) {
+    if (!Array.isArray(cloudIds) || cloudIds.length > seen.size)
+      throw new Error("云评记录格式不正确。");
+    const marked = new Set(cloudIds);
+    const ordered = marked.size ? [...seen].filter(id => marked.has(id)) : [];
+    if (ordered.length !== cloudIds.length)
+      throw new Error("云评记录重复或游戏不在这份清单或榜单中。");
+    if (ordered.length) board.cloudIds = ordered;
+  }
+  return board;
 }
 
-export function createBoard(type, title, ids = []) {
+export function createBoard(type, title, ids = [], {description, labels, cloudIds} = {}) {
   const groups = Array.from({length:type === "tier" ? tiers.length : 1}, () => []);
   groups[groups.length - 1] = ids.slice();
-  return checkBoard({id:key(), type, title, groups});
+  return checkBoard({id:key(), type, title, groups, description, labels, cloudIds});
 }
 
 // Use the full stored order (including 待排), even for collapsed groups.
 export function convertBoard(board) {
-  return board.type === "tier" ? createBoard("list",board.title,board.groups.flat()) :
-    createBoard("tier",board.title,board.groups[0]);
+  const tier = board.type === "tier";
+  return createBoard(tier ? "list" : "tier",board.title,tier ? board.groups.flat() : board.groups[0],
+    {cloudIds:board.cloudIds});
 }
 
 export function changeBoard(data, board) {
@@ -116,7 +162,8 @@ export function move(board, id, group = board.groups.length - 1, before) {
     const target = groups[group], at = target.indexOf(before);
     target.splice(at < 0 ? target.length : at, 0, id);
   }
-  return checkBoard({...board, groups});
+  const cloudIds = group < 0 ? board.cloudIds?.filter(game => game !== id) : board.cloudIds;
+  return checkBoard({...board, groups, cloudIds});
 }
 
 export function checkedTags(values, legacy = false) {
@@ -155,8 +202,8 @@ export function tagIndex(tags) {
 
 // Only user-authored data. Do not embed game metadata, query history, covers
 // or the current origin. IDs survive a new catalog and a change of hostname.
-export function serialize({boards, tags, searches}) {
-  return JSON.stringify({format:"BBGS", version:searches === undefined ? 1 : 2, boards, tags:[...tags], searches});
+export function serialize({boards, tags, searches = []}) {
+  return JSON.stringify({format:"BBGS", version:3, boards, tags:[...tags], searches});
 }
 
 const searchKey = item => item.sort + "\0" + item.q;
@@ -165,13 +212,19 @@ export function parseBackup(text) {
   let input;
   try { input = JSON.parse(text.trim()); }
   catch { throw new Error("无法读取 JSON，请选择 BBGS 备份文件，或粘贴完整的备份文本。"); }
-  if (input?.format !== "BBGS" || ![1,2].includes(input.version) ||
+  if (input?.format !== "BBGS" || ![1,2,3].includes(input.version) ||
       !Array.isArray(input.boards) || !Array.isArray(input.tags))
     throw new Error("这不是支持的 BBGS 备份格式。");
   const ids = new Set();
   const boards = input.boards.map(board => {
     if (!board || ids.has(board.id)) throw new Error("备份中有空白或重复的榜单编号。");
     ids.add(board.id);
+    if (input.version < 3) {
+      if ((board.type === "tier" && (!Array.isArray(board.groups) || board.groups.length !== 6)) ||
+          board.description !== undefined || board.labels !== undefined || board.cloudIds !== undefined)
+        throw new Error("备份版本与清单或夯拉榜的内容不符。");
+      return checkBoard(upgradeBoard(board));
+    }
     return checkBoard(board);
   });
   const tags = new Map();
@@ -200,7 +253,7 @@ export function parseBackup(text) {
 export function mergeBackup(local, incoming) {
   const boards = local.boards.slice(), tags = new Map(local.tags);
   const byId = new Map(boards.map(b => [b.id,b]));
-  const signature = b => JSON.stringify([b.type,b.title,b.groups]);
+  const signature = b => JSON.stringify([b.type,b.title,b.groups,b.description,b.labels,b.cloudIds]);
   let skipped = 0, added = 0, copies = 0, signatures;
   for (let b of incoming.boards) {
     if (byId.has(b.id)) {

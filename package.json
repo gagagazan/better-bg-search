@@ -22,6 +22,7 @@
     "check:library": "npm run build && node benchmark/check-library.mjs && node benchmark/check-local.mjs && node benchmark/personal-web.mjs --smoke --delay-vault",
     "check:boxes": "npm run build && node benchmark/check-boxes.mjs",
     "check:details": "npm run build && node benchmark/check-details.mjs",
+    "check:share": "node benchmark/check-share.mjs",
     "check:static": "node benchmark/check-static.mjs",
     "test": "python3 -B -m unittest discover -s benchmark -p 'test_*.py' && python3 -B -m unittest discover -s pipeline/tests && node --test web/tests/*.test.mjs"
   },

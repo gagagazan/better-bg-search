@@ -1,4 +1,4 @@
-import {names, tiers} from "./collection.js";
+import {names, tierLabels} from "./collection.js";
 import {icon} from "./render.js";
 
 // The primary action belongs to the open list, tier board or tags tab. The
@@ -19,7 +19,7 @@ export function resultControls({db, edit, put, guard, decorate}) {
       board?.groups.forEach((ids,group) => {
         for (const id of ids) positions.set(id,group);
       });
-      view = {type,board,tags,positions,painted:new WeakSet()};
+      view = {type,board,tags,positions,ranks:tierLabels(board),clouds:new Set(board?.cloudIds),painted:new WeakSet()};
       root.dataset.destination = type;
     }
     decorate(results);
@@ -36,9 +36,11 @@ export function resultControls({db, edit, put, guard, decorate}) {
     const name = names[type] + "「" + board.title + "」";
     if (!positions.has(id)) return type === "tier" ?
       ["plus","加入待排","加入" + name + "的待排"] : ["plus","加入清单","加入" + name];
-    const rank = tiers[positions.get(id)];
-    return type === "tier" ? ["check",rank,"已在" + name + "的「" + rank + "」档，调整档位或移出"] :
-      ["check","已加入","已在" + name + "，点此管理或移出"];
+    const rank = view.ranks[positions.get(id)];
+    const cloud = view.clouds.has(id), symbol = cloud ? "cloud" : "check";
+    const status = (cloud ? "云评，" : "") + "已在" + name;
+    return type === "tier" ? [symbol,rank,status + "的「" + rank + "」档，调整档位或移出"] :
+      [symbol,"已加入",status + "，点此管理或移出"];
   }
 
   function cardControls(menu,id) {
@@ -67,8 +69,10 @@ export function resultControls({db, edit, put, guard, decorate}) {
     const button = tools.firstElementChild;
     const [symbol,label,title] = action(id);
     button.innerHTML = icon(symbol);
-    button.append(label);
-    button.classList.toggle("joined",symbol === "check");
+    const text = document.createElement("span");
+    text.textContent = label;
+    button.append(text);
+    button.classList.toggle("joined",symbol === "check" || symbol === "cloud");
     button.title = title;
     button.setAttribute("aria-label",tools.closest(".record").querySelector("h2").textContent + "，" + title);
     if (symbol === "plus" && view.board) button.removeAttribute("aria-haspopup");

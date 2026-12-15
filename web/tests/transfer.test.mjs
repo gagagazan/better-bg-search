@@ -76,7 +76,7 @@ test("saved searches are included in clipboard, file and import preview, with du
   assert.deepEqual(db.data.searches.map(x => x.title),["bp2","二人局","二人局"]);
 });
 
-test("v1 restore leaves local searches intact and only an explicit v2 restore can clear them", async t => {
+test("a backup without searches leaves them intact and only an explicit search restore can clear them", async t => {
   const local = saveSearch(changeTags(empty(),9,["待玩"]),{q:"@待玩",sort:"-year"});
   const db = {data:local, async save(next,before) {
     assert.equal(before,this.data);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {changeBoard, changeTags, checkBoard, convertBoard, createBoard, countGames, deleteSearch, empty,
-        groupOf, maxGames, mergeBackup, move, parseBackup, saveSearch, serialize, tagIndex} from "../collection.js";
+        groupOf, key, maxGames, mergeBackup, move, parseBackup, saveSearch, serialize, tagIndex, tierLabels, tiers} from "../collection.js";
 import {readShareURL, makeShareURL} from "../share.js";
 import {usesPersonal} from "../library-bridge.js";
 import {normalizeSyntax} from "../query.js";
@@ -11,13 +11,13 @@ test("lists stay independent when copied into the unranked queue", () => {
   const list = createBoard("list","周末",[12,45,23]);
   const tier = convertBoard(list);
   assert.notEqual(list.id,tier.id);
-  assert.notEqual(tier.groups[5],list.groups[0]);
-  assert.deepEqual(tier.groups,[[],[],[],[],[],[12,45,23]]);
+  assert.notEqual(tier.groups[6],list.groups[0]);
+  assert.deepEqual(tier.groups,[[],[],[],[],[],[],[12,45,23]]);
   const first = move(tier,45,0);
   const next = move(first,23,0,45);
-  assert.deepEqual(next.groups,[[23,45],[],[],[],[],[12]]);
+  assert.deepEqual(next.groups,[[23,45],[],[],[],[],[],[12]]);
   assert.deepEqual(move(next,45,0,23).groups[0],[45,23]);
-  assert.equal(groupOf(next,12),5);
+  assert.equal(groupOf(next,12),6);
   assert.equal(countGames(move(next,45,-1)),2);
   assert.equal(countGames(move(next,45,4)),3);
   assert.equal(move(next,23,0,23),next);
@@ -25,23 +25,108 @@ test("lists stay independent when copied into the unranked queue", () => {
   assert.equal(countGames(move(list,12)),3);
   assert.throws(()=>move(list,2,3));
   assert.throws(()=>createBoard("tier","  "));
-  assert.throws(()=>checkBoard({...tier,groups:[[12],[],[],[],[],[12]]}));
+  assert.throws(()=>checkBoard({...tier,groups:[[12],[],[],[],[],[],[12]]}));
 });
 
 test("tier to list keeps all ranks in order, pending last, with a new independent ID", () => {
-  const groups = [[89,34],[10],[],[8,5],[140],[22,3]];
+  const groups = [[89,34],[10],[],[8,5],[140],[67,29],[22,3]];
   const board = checkBoard({...createBoard("tier","聚会游戏"), groups});
   const list = convertBoard(board);
   assert.equal(list.type,"list");
   assert.equal(list.title,board.title);
   assert.notEqual(list.id,board.id);
-  assert.deepEqual(list.groups,[[89,34,10,8,5,140,22,3]]);
-  assert.deepEqual(convertBoard(list).groups,[[],[],[],[],[],list.groups[0]]);
+  assert.deepEqual(list.groups,[[89,34,10,8,5,140,67,29,22,3]]);
+  assert.deepEqual(convertBoard(list).groups,[[],[],[],[],[],[],list.groups[0]]);
   const saved = changeBoard(changeBoard(empty(),board),move(list,89,-1));
   assert.deepEqual(parseBackup(serialize(saved)).boards[0].groups,groups);
-  assert.deepEqual(saved.boards[1].groups,[[34,10,8,5,140,22,3]]);
+  assert.deepEqual(saved.boards[1].groups,[[34,10,8,5,140,67,29,22,3]]);
   const all = Array.from({length:maxGames},(_,i) => maxGames-i);
   assert.deepEqual(convertBoard(createBoard("tier","全部",all)).groups,[all]);
+});
+
+test("optional descriptions normalize line endings and count Unicode code points", () => {
+  const list = createBoard("list","小盒",[1],{description:"  一起玩\r\n可多刷\r第三行   "});
+  assert.equal(list.description,"一起玩\n可多刷\n第三行");
+  const description = "🎲".repeat(140);
+  assert.equal(checkBoard({...list,description:" "+description+" "}).description,description);
+  assert.equal(Object.hasOwn(checkBoard({...list,description:" \r\n "}),"description"),false);
+  assert.equal(move(list,2).description,list.description);
+  assert.equal(convertBoard(list).description,undefined);
+  for (const bad of [description+"!",null,[],17,"\ud800","\ud800\n\udc00","a\tb","\u0000","a\u2028b","\u202e"])
+    assert.throws(()=>checkBoard({...list,description:bad}), /简介/);
+  assert.throws(()=>createBoard("tier","小盒",[],{description}),/清单/);
+});
+
+test("six optional overrides resolve independently, never renaming the pending queue", () => {
+  const last = "🎲".repeat(10);
+  const labels = [" 很好玩 ","顶级","","　","难评",last];
+  const tier = createBoard("tier","朋友们",[4,5],{labels});
+  labels[0] = "改动原数组";
+  assert.deepEqual(tier.labels,["很好玩","","","","难评",last]);
+  assert.deepEqual(tierLabels(),["夯","顶级","人上人","NPC","拉完了","论外","待排"]);
+  assert.deepEqual(tierLabels(tier),["很好玩","顶级","人上人","NPC","难评",last,"待排"]);
+  assert.equal(checkBoard({...tier,labels:tiers.slice(0,-1)}).labels,undefined);
+  assert.deepEqual(move(tier,4,5).labels,tier.labels);
+  assert.equal(convertBoard(tier).labels,undefined);
+  const badValues = [last+"字","\n","x\ty","\udfff","\u202e",1,null];
+  for (const labels of [null,[],Array(6),tiers,"档名",...badValues.map(value=>["","","",value,"",""])])
+    assert.throws(()=>checkBoard({...tier,labels}),/档名/);
+  assert.throws(()=>createBoard("list","周末",[],{labels}),/档名/);
+});
+
+test("cloud marks are per board, follow moves and conversion, and disappear on removal", () => {
+  const list = createBoard("list","周末",[11,22,33],{cloudIds:[33,11],description:"未拆封"});
+  assert.deepEqual(list.cloudIds,[11,33]);
+  const tier = convertBoard(list);
+  assert.notEqual(tier.cloudIds,list.cloudIds);
+  assert.deepEqual(tier.cloudIds,list.cloudIds);
+  const ranked = move(move(tier,33,5),22,0);
+  assert.deepEqual(ranked.cloudIds,[33,11]);
+  assert.deepEqual(convertBoard(ranked).cloudIds,[33,11]);
+  const reduced = move(ranked,33,-1);
+  assert.deepEqual(move(reduced,33).cloudIds,[11]);
+  assert.equal(move(reduced,11,-1).cloudIds,undefined);
+  assert.deepEqual(list.cloudIds,[11,33]);
+  assert.equal(checkBoard({...list,cloudIds:[]}).cloudIds,undefined);
+  for (const cloudIds of [[33,33],[404],["11"],[null],Array(1),null,{},11])
+    assert.throws(()=>checkBoard({...list,cloudIds}),/云评/);
+});
+
+test("v1/v2 queues keep their games on upgrade, v3 snapshots include all local fields", () => {
+  const old = {...createBoard("tier","今年玩过"),groups:[[10],[11],[],[],[12],[16,15]]};
+  const legacy = {format:"BBGS",version:1,boards:[old],tags:[]};
+  for (const source of [legacy,{...legacy,version:2,searches:[]}]) {
+    const data = parseBackup(JSON.stringify(source));
+    assert.deepEqual(data.boards[0],{...old,groups:[[10],[11],[],[],[12],[],[16,15]]});
+    assert.deepEqual(data.searches,source.searches);
+  }
+  const labels = ["常开","","","","","已卖"];
+  const tier = move({...parseBackup(JSON.stringify(legacy)).boards[0],labels,cloudIds:[15,16]},16,5);
+  const list = createBoard("list","想试",[1,2],{description:"开一局\n再一局",cloudIds:[2]});
+  const data = changeBoard(changeBoard(empty(),tier),list);
+  const v3 = JSON.parse(serialize(data));
+  assert.equal(v3.version,3);
+  assert.deepEqual(parseBackup(JSON.stringify(v3)),data);
+  for (const input of [
+    {...v3,boards:[old]}, {...v3,version:2}, {...legacy,boards:[list]},
+    {...v3,boards:[tier,{...list,description:"长".repeat(141)}]},
+    {...v3,boards:[list,{...tier,labels:tiers}]}, {...v3,boards:[tier,{...list,cloudIds:[15]}]},
+  ]) assert.throws(()=>parseBackup(JSON.stringify(input)));
+});
+
+test("merging the same IDs with changed description, labels, or marks makes one copy per edit", () => {
+  const list = createBoard("list","想试",[1,2]);
+  const tier = convertBoard(list);
+  const local = changeBoard(changeBoard(empty(),list),tier);
+  for (const edit of [{...list,description:"下次带"}, {...tier,labels:["首选","","","","",""]},
+    {...list,cloudIds:[2]}, {...tier,cloudIds:[1,2]}]) {
+    const incoming = changeBoard(local,edit);
+    const {data,copies} = mergeBackup(local,incoming);
+    assert.equal(copies,1);
+    assert.deepEqual({...data.boards[2],id:edit.id},edit);
+    assert.deepEqual(mergeBackup(data,incoming).data,data);
+    assert.equal(local.boards.length,2);
+  }
 });
 
 test("three distinct, searchable personal tags per game and a folded index", () => {
@@ -67,7 +152,7 @@ test("load local data only for private predicates, outside quoted titles", () =>
 
 test("backups from narrower character tables preserve spelling without double-counting", () => {
   const legacy = {boards:[],tags:new Map([[5,["已眾籌","已众筹"]],[7,["已众筹"]]])};
-  const restored = parseBackup(serialize(legacy));
+  const restored = parseBackup(JSON.stringify({format:"BBGS",version:1,boards:[],tags:[...legacy.tags]}));
   assert.deepEqual(restored,legacy);
   assert.deepEqual(mergeBackup(empty(),restored).data,{...legacy,searches:[]});
   assert.deepEqual(tagIndex(restored.tags),[{title:"已眾籌",words:["已众筹"],count:2,ids:[5,7]}]);
@@ -117,14 +202,14 @@ test("saved search validation rejects malformed rows and normalizes punctuation 
     {title:"\u202e"}, {title:["a"]},
   ]) assert.throws(() => saveSearch(saved,{...first,...extra}));
   const base = JSON.parse(serialize(saved));
-  assert.equal(base.version,2);
+  assert.equal(base.version,3);
   assert.equal(parseBackup(JSON.stringify({...base,version:1,searches:[]})).searches,undefined);
   for (const searches of [
     undefined, {}, [null], [first,first], [first,{...first,id:"0".repeat(32)}],
     [{...first,sort:"bad"}], [{...first,id:undefined}], [{...first,title:undefined}],
     [{...first,q:"\n"}], [{...first,q:"x".repeat(1025)}],
   ]) assert.throws(() => parseBackup(JSON.stringify({...base,searches})));
-  assert.throws(() => parseBackup(JSON.stringify({...base,version:3})));
+  assert.throws(() => parseBackup(JSON.stringify({...base,version:4})));
 });
 
 test("merging searches preserves local titles, keeps both edits, and survives different catalog versions", () => {
@@ -167,8 +252,10 @@ test("long personal completion lists format only visible rows", () => {
 });
 
 test("private backups include saved searches and tags while shares only contain the selected board", async () => {
-  const list = createBoard("list","春日🌸 < & > '",[1,11,55]);
-  const tier = move(createBoard("tier","玩过的",[11,7]),7,3);
+  const list = createBoard("list","春日🌸 < & > '",[1,11,55],{description:"周五\n五个人",cloudIds:[55]});
+  const tier = move(createBoard("tier","玩过的",[11,7],{
+    labels:["","","","","","未发售"], cloudIds:[11,7],
+  }),7,5);
   const local = changeBoard(changeBoard(changeTags(empty(),11,["仅自己可见"]),list),tier);
   const data = saveSearch(local,{q:"@仅自己可见",title:"我的检索",sort:"rank"});
   const backup = serialize(data);
@@ -179,6 +266,13 @@ test("private backups include saved searches and tags while shares only contain 
   const {id, ...publicBoard} = list;
   assert.ok(!url.includes(id) && !url.includes("variant"));
   assert.deepEqual(await readShareURL(url), publicBoard);
+  const shared = await readShareURL(await makeShareURL(tier,"https://example.com/"));
+  const copy = checkBoard({...shared,id:key()});
+  assert.deepEqual(copy.groups,[[],[],[],[],[],[7],[]]);
+  assert.deepEqual(copy.labels,tier.labels);
+  assert.deepEqual(copy.cloudIds,[7]);
+  assert.deepEqual(tier.groups[6],[11]);
+  assert.deepEqual(tier.cloudIds,[7,11]);
 });
 
 test("merging is idempotent, retains conflicts as copies, respects the tag limit and doesn't mutate inputs", () => {

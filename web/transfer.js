@@ -115,17 +115,22 @@ export function backup({db, sheet, guard, done}) {
 }
 
 export async function sharing(board, {sheet, guard, games, shareHost}) {
-  const {makeShareURL, renderShareImage, fitsQR} = await import("./share.js");
+  const {makeShareURL, readShareURL, renderShareImage, fitsQR} = await import("./share.js");
   const base = new URL(location.href);
   const loopback = host => ["localhost","127.0.0.1","[::1]"].includes(host);
   if (shareHost && loopback(base.hostname) && ["4173","4174"].includes(base.port)) base.hostname = shareHost;
   const url = await makeShareURL(board,base);
+  // Resolve covers and count games from exactly what the recipient gets.
+  // This keeps pending games out of the image request path as well.
+  const snapshot = await readShareURL(url);
   const canGenerate = fitsQR(url);
   const local = loopback(base.hostname);
   const lan = local || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(base.hostname);
   const box = sheet("分享" + names[board.type],
-    '<h3>' + escape(board.title) + '</h3><p class="note">' + number(countGames(board)) +
-    ' 款 · 分享当前版本，不含个人标签。以后修改不会影响这份分享。</p>' +
+    '<h3>' + escape(snapshot.title) + '</h3>' +
+    (snapshot.description ? '<p class="board-description">' + escape(snapshot.description) + '</p>' : "") +
+    '<p class="note">' + number(countGames(snapshot)) + ' 款 · 只读副本，不含' +
+    (board.type === "tier" ? "待排游戏和" : "") + '个人标签。</p>' +
     (lan ? '<p class="warning">' + (local ? "这是本机地址。要让手机扫码，请从局域网地址打开再分享。" :
       "这是局域网地址。接收者需要能访问同一网络。") + '</p>' : '') +
     '<input id="share-link" readonly aria-label="分享链接" spellcheck="false">' +
@@ -155,7 +160,7 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
     status.textContent = "正在生成图片…";
     let blob, covers;
     try {
-      blob = await renderShareImage(board, await games(board), url, {
+      blob = await renderShareImage(snapshot, await games(snapshot), url, {
         signal,
         onCovers: result => { covers = result; },
         onProgress(done,total) {

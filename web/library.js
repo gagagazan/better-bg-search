@@ -1,4 +1,4 @@
-import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, move, names, tiers} from "./collection.js";
+import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, move, names, tierLabels} from "./collection.js";
 import {forms} from "./library-forms.js";
 import {resultControls} from "./library-controls.js";
 import {escape, icon, number} from "./render.js";
@@ -163,7 +163,8 @@ export function mountLibrary(app) {
     visible.clear();
     draw(true);
     if (!mobile.matches && shared) window.scrollTo(0,0);
-    if (mobile.matches || shared) panel.querySelector("button")?.focus({preventScroll:true});
+    if (shared) panel.querySelector(".read-only").focus({preventScroll:true});
+    else if (mobile.matches) panel.querySelector("button")?.focus({preventScroll:true});
   }
   function close(returnFocus = true) {
     stopTouch();
@@ -212,13 +213,14 @@ export function mountLibrary(app) {
   function initials(title) {
     return title.split(/[\s:–-]+/).slice(0,2).map(word => Array.from(word)[0]).join("").toUpperCase();
   }
-  function tile(id) {
+  function tile(id, cloud) {
     const game = cache.get(id), title = game?.title || "BGG #" + id;
     const info = game && !game.missing ? ' data-pack="' + (game.pack ?? "") + '"' : "";
     return '<button class="game-tile" data-id="' + id + '" data-game="' + id + '" draggable="' +
-      !shared + '" title="' + escape(title) + '" aria-label="' + escape(title) + '"' +
+      !shared + '" title="' + escape(title) + '" aria-label="' + escape(title) + (cloud ? "，云评" : "") + '"' +
       (game ? "" : ' data-resolving') + '>' +
-      '<span class="book-pic"' + info + '><span>' + escape(initials(title)) + '</span></span>' +
+      '<span class="book-pic"' + info + '><span>' + escape(initials(title)) + '</span>' +
+      (cloud ? '<i class="cloud-badge" title="云评 · 只看过规则，没实际玩过">' + icon("cloud") + '</i>' : "") + '</span>' +
       '<span class="book-name">' + escape(title) + '</span></button>';
   }
 
@@ -230,7 +232,7 @@ export function mountLibrary(app) {
       delete tile.dataset.resolving;
       if (!game || game.missing) continue;
       tile.title = game.title;
-      tile.setAttribute("aria-label",game.title);
+      tile.setAttribute("aria-label",game.title + (tile.querySelector(".cloud-badge") ? "，云评" : ""));
       tile.querySelector(".book-name").textContent = game.title;
       const pic = tile.querySelector(".book-pic");
       pic.firstChild.textContent = initials(game.title);
@@ -261,26 +263,36 @@ export function mountLibrary(app) {
       '</span>' + icon("down") + '</button>' : '<h2 class="library-title">我的' + names[tab] + '</h2>') +
       '<button data-action="new">' + icon("plus") + '新建</button>' +
       (board ? '<button data-action="share">' + icon("share") + '分享</button>' +
-       '<button aria-label="更多操作" title="重命名或删除" data-action="more">' + icon("more") + '</button>' : "") + '</div>';
+       '<button aria-label="更多操作" title="编辑或删除" data-action="more">' + icon("more") + '</button>' : "") + '</div>';
   }
 
   function boardHTML(board, requested) {
     const tier = tab === "tier";
-    const groups = board?.groups || (tier ? tiers.map(() => []) : [[]]);
+    const ranks = tierLabels(board);
+    const groups = shared && tier ? board.groups.slice(0,-1) : board?.groups || (tier ? ranks.map(() => []) : [[]]);
     const total = board ? countGames(board) : 0;
+    const clouds = new Set(board?.cloudIds);
+    const description = !tier && board?.description ? '<p class="board-description">' + escape(board.description) + '</p>' : "";
+    const legend = clouds.size ? '<p class="cloud-legend">' + icon("cloud") + '云评 · 只看过规则，没实际玩过</p>' : "";
+    const heading = i => {
+      const rank = escape(ranks[i]);
+      const editable = board && !shared && i < ranks.length - 1;
+      const label = editable ? '<button data-action="labels" data-index="' + i + '" title="编辑档名" aria-label="编辑档名「' +
+        rank + '」">' + rank + '</button>' : rank;
+      return '<h3' + ([...ranks[i]].length > 4 ? ' class="long-rank"' : '') + '>' + label + '</h3>';
+    };
     const renderGroup = (list,i) => {
       const limit = visible.get(i) || 80;
       const slice = list.slice(0,limit);
       requested.push(...slice);
-      return '<div class="band" data-group="' + i + '">' +
-        (tier ? '<h3>' + tiers[i] + '</h3>' : "") +
-        '<div class="tiles">' + slice.map(tile).join("") +
+      return '<div class="band" data-group="' + i + '">' + (tier ? heading(i) : "") +
+        '<div class="tiles">' + slice.map(id => tile(id,clouds.has(id))).join("") +
         (!list.length && !tier ? '<span class="empty-note">' + (shared ? "清单里还没有游戏" :
           '从检索结果拖入游戏，或点加号添加。') + '</span>' : "") +
         (slice.length < list.length ? '<button class="reveal" data-reveal="' + i + '">再看 ' +
           Math.min(80,list.length-slice.length) + ' 款</button>' : "") + '</div></div>';
     };
-    return actions(board) + '<div class="bands ' + tab + '">' + groups.map(renderGroup).join("") + '</div>' +
+    return actions(board) + description + legend + '<div class="bands ' + tab + '">' + groups.map(renderGroup).join("") + '</div>' +
       '<div class="shelf-foot">' +
         (shared ? '<span>' + number(total) + ' 款 · 点游戏查看详情</span>' :
           '<button data-action="pick">' + icon("plus") + '添加游戏</button>' +
@@ -298,7 +310,7 @@ export function mountLibrary(app) {
     const y = reset ? 0 : panel.querySelector(".shelf-body")?.scrollTop || 0;
     const requested = [];
     const nav = shared ?
-      '<span class="read-only">分享的' + names[tab] + '</span><button data-action="copy" class="save-copy">存为副本</button>' :
+      '<span class="read-only" tabindex="-1">分享的' + names[tab] + '</span><button data-action="copy" class="save-copy">存为副本</button>' :
       Object.entries(tabs).map(([id,name]) => '<button data-tab="' + id + '" aria-pressed="' + (tab===id) + '">' + name +
         '</button>').join("") + '<button data-action="backup">导入导出</button>';
     const content = tab === "tags" ? labelList() : boardHTML(board,requested);
@@ -329,7 +341,7 @@ export function mountLibrary(app) {
     const next = move(board,id,group,beforeID);
     if (next === board) return;
     await db.save(changeBoard(before,next),before);
-    const label = board.type === "tier" ? tiers[group ?? tiers.length - 1] : board.title;
+    const label = board.type === "tier" ? tierLabels(board)[group ?? board.groups.length - 1] : board.title;
     flash((present === -1 ? "已加入" : "已移到") + "「" + label + "」",before);
   }
   async function quick(id,title,focusTags) {
@@ -372,6 +384,7 @@ export function mountLibrary(app) {
     if (action === "new") return edit.nameForm(tab);
     if (action === "switch") return edit.choose(board);
     if (action === "more") return edit.more(board);
+    if (action === "labels") return edit.editLabels(board,+button.dataset.index);
     if (action === "pick") {
       if (!board) return edit.nameForm(tab, null, null, pick);
       return pick(board);
