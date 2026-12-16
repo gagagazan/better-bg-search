@@ -117,7 +117,7 @@ npx wrangler pages deploy .benchmark/pages-demo --project-name bbgs --branch dem
 npx wrangler pages deploy dist --project-name bbgs --branch main
 ~~~
 
-构建脚本会把[缓存规则](../web/_headers)复制到站点根目录。按照默认规则，HTML 每次重新验证，带内容哈希的资源和索引可以缓存一年。如果修改了规则，按 [Pages 响应头](https://developers.cloudflare.com/pages/configuration/headers/) 核对线上返回值。
+构建时会把当前脚本目录写入[缓存规则](../web/_headers)。HTML 每次重新验证，带内容哈希的资源和索引可以缓存一年。部署时保留根目录的 `404.html`，避免节点切换版本时把首页当作脚本返回。BBGS 的检索和分享链接使用网址里的 `#`，不依赖路径回退。详见 [Pages 路由](https://developers.cloudflare.com/pages/configuration/serving-pages/)和[响应头](https://developers.cloudflare.com/pages/configuration/headers/)。
 
 ## 绑定域名与迁移资料
 

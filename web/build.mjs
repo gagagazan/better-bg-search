@@ -218,7 +218,10 @@ try {
   for (const name of ["B", "C", "D", "E", "gallery"])
     sheets[name] = await source("themes/" + name + ".css");
   assets["appearance.js"] = Buffer.from("const sheets = " + JSON.stringify(sheets) + ";\n" + await source("appearance.js"));
-  const prefix = hash(Buffer.concat(Object.values(assets))) + "/";
+  // A header change must also reach clients that cached an earlier response
+  // as immutable. Limit that policy to this deployment's asset directory.
+  const headers = await source("_headers");
+  const prefix = hash(Buffer.concat([Buffer.from(headers), ...Object.values(assets)])) + "/";
   await mkdir(join(site, "assets", prefix));
   for (const [file, bytes] of Object.entries(assets)) {
     await writeFile(join(site, "assets", prefix, file), bytes);
@@ -241,8 +244,13 @@ try {
     return blocks[key];
   });
   await writeFile(join(site, "index.html"), html);
+  // All client routes use fragments. Without a root 404, Pages can return
+  // the previous index.html with status 200 for a not-yet-available script.
+  await writeFile(join(site, "404.html"), '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1"><title>页面不存在 · BBGS</title>' +
+    '<p>页面不存在。<a href="/">返回更好的桌游检索</a></p></html>\n');
   await writeFile(join(site, "llms.txt"), await source("llms.txt"));
-  await writeFile(join(site, "_headers"), await source("_headers"));
+  await writeFile(join(site, "_headers"), headers.replace("{{prefix}}",prefix));
   await replace(site, output);
   await writeFile(join(".benchmark", "web-" + (args.sample ? "sample" : args.preview ? "preview" : "dist") + ".json"),
     JSON.stringify({meta, sizes, urls}, null, 2));
