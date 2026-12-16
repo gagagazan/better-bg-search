@@ -217,11 +217,12 @@ export function mountLibrary(app) {
     }));
     return out;
   }
-  // Never leave tiles waiting indefinitely for a missing preview file.
+  // Allow for a slow mobile round trip before competing with a much larger
+  // catalog download. A missing file or a rejected fetch falls back at once.
   async function briefly(request) {
     let timer;
     try {
-      return await Promise.race([request,new Promise(resolve => { timer = setTimeout(resolve,1800); })]);
+      return await Promise.race([request,new Promise(resolve => { timer = setTimeout(resolve,3000); })]);
     } finally { clearTimeout(timer); }
   }
   let selection = 0;

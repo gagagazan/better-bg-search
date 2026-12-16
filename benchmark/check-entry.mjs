@@ -107,6 +107,38 @@ async function shared(type) {
     await full(page);
   });
   if (type !== "list") return;
+  // A slow but healthy small file must not start a competing catalog download.
+  const one = await makeShareURL({type,title:"一款",groups:[[ids[2]]]},base);
+  for (const kind of ["cards","shelf"]) {
+    const held = new RegExp("/"+kind+"-");
+    let started;
+    await visit(one,held,async (page,release,requests) => {
+      if (kind === "shelf") await page.tap('#library [data-game]:not([data-resolving])');
+      await started;
+      await page.clock.fastForward(2200);
+      release();
+      if (kind === "shelf") {
+        await page.waitForSelector("#detail[open]");
+        assert.equal(await page.textContent("#detail-title"),titles[2]);
+      } else {
+        await page.waitForSelector('#library [data-game]:not([data-resolving])');
+      }
+      assert.ok(!requests.some(path => /\/(top|rest|boxes)\./.test(path)),"小文件还在正常传输");
+    },async page => {
+      await page.clock.install();
+      started = page.waitForRequest(held);
+    });
+  }
+  // When the card fails, the front of the catalog suffices for a top game.
+  await visit(one,/^never$/,async (page,release,requests) => {
+    await page.waitForSelector('#library [data-game]:not([data-resolving])');
+    assert.equal(await page.getAttribute("#library [data-game]","title"),titles[2]);
+    assert.ok(requests.some(path => path.includes("/top.")));
+    assert.ok(!requests.some(path => /\/(rest|boxes)\./.test(path)));
+    await page.tap('#library [data-action="close"]');
+    await full(page);
+    if (urls.boxes) await page.waitForSelector("html[data-boxes=ready]");
+  },page => page.route("**/data/cards-*.json",route => route.abort()));
   // When a visitor opens details immediately the tail of the catalog may
   // still be seconds away. Check a game outside the initial ranking.
   await visit(url,/\/(?:top|rest)\./,async (page,release,requests) => {
@@ -143,9 +175,11 @@ async function shared(type) {
   const many = top.id.slice(0,60);
   const big = await makeShareURL({type,title:"多款",groups:[many]},base);
   await visit(big,/^never$/,async (page,release,requests) => {
-    await full(page);
     await page.waitForFunction(n => document.querySelectorAll("#library [data-game]:not([data-resolving])").length === n,many.length);
     assert.ok(requests.filter(path=>path.includes("/cards-")).length<=24);
+    assert.ok(!requests.some(path => /\/(rest|boxes)\./.test(path)));
+    await page.tap('#library [data-action="close"]');
+    await full(page);
   });
 }
 
