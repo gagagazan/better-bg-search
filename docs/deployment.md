@@ -1,12 +1,12 @@
 # 自己搭建 BBGS（可选）
 
-这份指南写给想在本机试改界面，或用自己的数据搭站的读者。日常找游戏，见[网站入口](../README.md)和[玩家指南](usage.md)。
+日常找游戏，直接[打开 BBGS](https://bbgs.a-zan.xyz/) 就行。想试改界面，可以用下方的演示数据，或[直接使用正式站的索引](#用正式站的索引)。只有自己向 BGG 请求新数据时才需要申请令牌。
 
 BBGS 在构建机上生成 HTML、前端脚本和分段索引，线上只需要静态文件托管。检索、排序和分页都由浏览器里的 Web Worker 完成，不需要 Pages Functions、云端 Worker 或数据库。
 
 ## 在本机试试
 
-演示用的是 34 款虚构桌游，无需 BGG 账号或 API 密钥。先装好 Node.js 24、带 SQLite 的 Python 3.11+ 和 Brotli 命令行工具。
+下面的命令适用于 macOS 和 Linux。准备好 Git、Node.js 24、带 SQLite 的 Python 3.11+ 和 Brotli 命令行工具。演示用的是 34 款虚构桌游。
 
 ```sh
 git clone https://github.com/gagagazan/better-bg-search.git
@@ -18,7 +18,25 @@ npm run demo
 
 演示在临时目录里运行，按 `Ctrl+C` 停止。只想核对生成结果时，用 `npm run demo -- --check`。
 
-## 换成真实目录
+## 用正式站的索引
+
+[公开仓库的 `pages` 分支](https://github.com/gagagazan/better-bg-search/tree/pages/site)保存了正式站的页面和索引。用这份索引搭配 `main` 的源码，就能在完整目录上试改界面。
+
+在刚克隆的 `better-bg-search` 目录里运行以下命令。
+
+~~~sh
+git fetch origin pages
+mkdir -p .benchmark/published
+git archive origin/pages site | tar -xf - -C .benchmark/published
+npm run build -- --from-site .benchmark/published/site
+npm run preview
+~~~
+
+打开[本地预览](http://127.0.0.1:4173/)。构建脚本会校验索引并生成 `dist/`。改完界面后只需重新构建并重启预览。要换到新发布的索引，再从第一条命令开始执行。
+
+这里用的是网页已经打包好的数据，不含原始响应和 SQLite 快照。需要与 SQLite 对照测试，或想自行更新数据，继续看下一节。
+
+## 自己更新 BGG 数据
 
 先按 [BGG 数据指南](bgg.md)申请令牌，下载排名，生成本地快照。具体的数据处理步骤见[构建脚本](../pipeline/README.md)。准备好数据后，可以[核对查询结果，测首屏和连续输入速度](../benchmark/README.md)。
 
@@ -54,22 +72,18 @@ npm run preview
 
 ## 从 GitHub 发布到 Cloudflare Pages
 
-本站用两个分支区分源码和网站文件。改界面时只推送 `main`。更新桌游资料时，先在本机构建并检查完整的 `dist/`，再把其中的内容同步到 `pages` 分支的 `site/`。
+正式站由 Cloudflare Pages 同时托管页面和索引，使用下列两个公开分支。只改界面时推送到 `main` 即可。更新桌游资料时，先在本机构建并检查完整的 `dist/`，再把其中的内容同步到 `pages` 分支的 `site/`。
 
 | 位置 | 内容 |
 | --- | --- |
-| `main` | 前端、BGG 数据处理脚本、测试和文档 |
-| `pages` | 只有 `site/`，其中包含页面、静态资源和浏览器索引 |
+| [`main`](https://github.com/gagagazan/better-bg-search/tree/main) | 前端、BGG 数据处理脚本、测试和文档 |
+| [`pages`](https://github.com/gagagazan/better-bg-search/tree/pages/site) | 只有 `site/`，其中包含页面、静态资源和浏览器索引 |
 
 自己搭建时，先在仓库里准备好独立的 `pages` 分支和首份正式站点。创建 Pages 项目时选择 [Git 集成](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/)，生产分支选 `pages`，构建命令留空，输出目录填 `site`，关闭其他分支的预览部署。要用自己的域名，按 [Pages 自定义域名指南](https://developers.cloudflare.com/pages/configuration/custom-domains/) 绑定。
 
 推送到 `main` 后，[GitHub Actions](../.github/workflows/pages.yml) 先跑测试，再从当前线上版本读取已发布的索引，核对分段、文件哈希和条目数，然后构建新页面。只有产物变化时才会提交到 `pages`。测试或校验失败会保留当前站点。工作流不采集数据，也不需要 BGG 或 Cloudflare 令牌。
 
-在本机复现这一步时，将下面的路径换成已发布的 `site/` 目录。这个命令只适用于索引与页面同站托管的正式版。
-
-~~~sh
-node web/build.mjs --from-site /path/to/site
-~~~
+本机复现见[用正式站的索引](#用正式站的索引)。`--from-site` 只适用于页面与索引同站托管的正式版。
 
 ### 访客什么时候能看到新数据？
 

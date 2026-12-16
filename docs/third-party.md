@@ -17,9 +17,13 @@ BBGS 自有代码和文档采用 [MIT 许可证](../LICENSE)。复制、修改�
 
 [项目首页](../README.md)的截图展示 BBGS 的实际检索结果，图中的桌游封面来自 [BoardGameGeek](https://boardgamegeek.com/)。仓库里的离线演示使用虚构样本，不附带真实目录或封面图库。
 
-正式站点使用的浏览器索引和封面链接位于 `pages` 分支。使用这些数据时，请遵循各来源的许可。
+[正式站](https://bbgs.a-zan.xyz/)使用的浏览器索引和封面链接位于公开仓库的 [`pages` 分支](https://github.com/gagagazan/better-bg-search/tree/pages/site)。使用这些数据时，请遵循各来源的许可。
 
 来自 BGG 公开来源的排名与玩法数据、封面素材，以及预先取得且有权使用的中文名和普通外链映射，使用和分发范围均由各自来源的授权决定，不会转为 MIT 许可。准备公开部署真实目录前，先核对 [BGG 使用范围与署名说明](bgg.md)。
+
+## 正式站的托管
+
+正式站由 Cloudflare Pages 托管。Cloudflare 的[性能统计](https://developers.cloudflare.com/web-analytics/get-started/rum-beacon/)用于了解页面的加载速度。检索在浏览器里完成，清单、夯拉榜和个人评价由当前浏览器保存。详见[备份和迁移](usage.md#换手机前怎么备份)。
 
 ## 本地回归与性能测试依赖
 

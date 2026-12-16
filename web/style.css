@@ -218,7 +218,6 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .totals dd {font-size:clamp(19px,5vw,23px);font-weight:550}
 .totals div:first-child dd {color:var(--accent)}
 .dates time {font-size:16px;font-weight:550}
-.dates .note {font-size:13px;font-weight:400}
 .inventory div {display:grid;grid-template-columns:1fr auto;gap:1px 8px;padding-top:12px;align-items:baseline}
 .inventory dt {font-size:15px;color:var(--text);margin:0}
 .inventory dd:not(.note) {font-size:18px;font-weight:600;color:var(--accent)}

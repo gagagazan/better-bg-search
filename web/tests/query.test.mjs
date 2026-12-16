@@ -391,10 +391,15 @@ test("coverage splits matches and unknowns between the top segment and remaining
   assert.doesNotMatch(coverage(data,{pending:true},true),/本次检索/);
   assert.doesNotMatch(overview,/排名归档|索引更新|排名快照/);
   const dates = {...data,indexDate:"2026-12-15",archiveDate:"2026-12-06"};
-  assert.match(coverage(dates,null,false),/索引更新<\/dt><dd><time>2026-12-15[\s\S]*排名归档<\/dt><dd><time>2026-12-06/);
+  const archived = coverage(dates,null,false);
+  assert.match(archived,/索引更新<\/dt><dd><time>2026-12-15[\s\S]*排名归档<\/dt><dd><time>2026-12-06/);
   const known = coverage({...dates,rankDate:"2026-12-04"},null,false);
   assert.match(known,/排名快照<\/dt><dd><time>2026-12-04/);
   assert.doesNotMatch(known,/排名归档/);
+  for (const panel of [archived,known]) {
+    const datesHtml = panel.match(/<dl class="dates">([\s\S]*?)<\/dl>/)[1];
+    assert.equal(datesHtml.match(/<dd\b/g).length, 2);
+  }
   const one = coverage({...data,top:data.total},{count:2,unknown:0},true,true);
   assert.match(one,/虚构的演示数据/);
   assert.doesNotMatch(one,/按排名分段|NaN|资料不足的游戏|综合榜/);
