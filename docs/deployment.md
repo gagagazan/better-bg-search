@@ -71,6 +71,12 @@ npm run preview
 node web/build.mjs --from-site /path/to/site
 ~~~
 
+### 访客什么时候能看到新数据？
+
+新索引部署完成后，访客下次打开或刷新页面就能用到。已打开的页面会继续使用当前版本，检索过程中不会自动切换数据。
+
+[首页的缓存规则](../web/_headers)要求浏览器每次加载时检查更新。每份索引的文件名都带有内容哈希。只更新包装尺寸时，浏览器会下载新版 `boxes`，其余三份索引只要还在缓存里就能继续用。无需清理缓存。
+
 ## 直接上传到 Cloudflare Pages（可选）
 
 下面采用 [Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) 方式发布。这样做的好处是能在本地提前构建，采集密钥和真实数据都不必放进代码仓库。Cloudflare 目前不支持把 Direct Upload 项目切换为 Git 集成，如果打算让 Pages 从 Git 自动构建，建项目时就要选对方式。
@@ -99,7 +105,7 @@ npx wrangler pages deploy dist --project-name bbgs --branch main
 
 ## 绑定域名与迁移资料
 
-1. 进入 Cloudflare 的 Workers & Pages，打开对应项目，在 **Custom domains** 里添加目标域名，例如计划中的示例域名 `bbgs.a-zan.xyz`。
+1. 进入 Cloudflare 的 Workers & Pages，打开对应项目，在 **Custom domains** 里添加自己的域名。本站使用 `bbgs.a-zan.xyz`。
 2. 如果主域名已经托管在同一个 Cloudflare 账户下，确认系统生成的 DNS 记录即可。使用外部 DNS 时，按控制台提示给子域名添加 CNAME，指向项目分配的 `*.pages.dev` 地址。先在 Pages 完成绑定，再配置 DNS，具体步骤见[自定义域名](https://developers.cloudflare.com/pages/configuration/custom-domains/)。
 3. 域名和证书生效后，访问 HTTPS 主页，核对资源路径以及分享图片里二维码指向的域名，再用手机打开一条带检索条件的链接试一下。
 
