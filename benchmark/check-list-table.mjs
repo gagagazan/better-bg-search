@@ -26,8 +26,14 @@ async function session(mobile) {
   page.on("console",m => { if (m.type() === "error") errors.push(m.text()); });
   await page.route("**/*",route => {
     const r = route.request(), url = new URL(r.url());
-    if (url.origin !== new URL(base).origin) return route.abort();
     if (r.method() !== "GET") errors.push("Unexpected " + r.method());
+    // Keep the table test offline even for builds that include BGG cover URLs.
+    if (url.origin === "https://cf.geekdo-images.com" && r.resourceType() === "image")
+      return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'});
+    if (url.origin !== new URL(base).origin) {
+      errors.push("Unexpected external request to " + url.origin);
+      return route.abort();
+    }
     requests.push(url.pathname);
     return route.continue();
   });
