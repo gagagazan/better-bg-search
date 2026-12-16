@@ -1,0 +1,1160 @@
+import {boxInfo, cards, coverage, details, escape, number} from "./render.js";
+import {insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleToken} from "./filters.js";
+import {normalizeSyntax} from "./query.js";
+import {appearance, bookDetail} from "./appearance.js";
+// Only this bridge runs on a fresh search page. The editor, database, image
+// renderer and QR encoder load independently on their first use.
+import {personalField} from "./query.js";
+
+export function usesPersonal(q) {
+  if (!/[@:=]/.test(q)) return false;
+  // A quoted title or e-mail address isn't a private filter.
+  const outside = q.replace(/"[^"]*(?:"|$)/g, '"');
+  if (/(?:^|[\s(!|])@/.test(outside)) return true;
+  // Use the parser's own field lookup, including traditional and mixed forms.
+  for (const match of outside.matchAll(/(?:^|[\s(!|])([\p{Letter}]+)\s*(?:!=|[:=])/gu))
+    if (personalField(match[1])) return true;
+  return false;
+}
+
+export function attachLibrary(app) {
+  const root = document.documentElement;
+  const get = id => document.getElementById(id);
+  const mine = get("mine"), jobs = new Map();
+  let labels = [], saved, memberships, vault, editor, instance, ticket = 0, pairs;
+
+  // Cached cards can come back after a membership or palette edit.
+  const drawn = new WeakMap();
+  function paint(target, lists, compact) {
+    const previous = drawn.get(target);
+    if (previous?.lists === lists) return;
+    const shown = compact ? lists?.filter(list => list.color) : lists;
+    if (!shown?.length) {
+      if (compact) previous?.bar.remove();
+      else target.replaceChildren();
+      drawn.delete(target);
+      return;
+    }
+    let bar = target;
+    if (compact) {
+      bar = previous?.bar ?? document.createElement("div");
+      if (!previous) {
+        bar.className = "personal-summary";
+        target.closest(".record").querySelector(".titles").append(bar);
+      }
+    }
+    drawn.set(target,{lists,bar});
+    bar.replaceChildren();
+    const limit = compact ? 2 : shown.length;
+    for (const {title,color} of shown.slice(0,limit)) {
+      const button = document.createElement("button");
+      button.dataset.personalFilter = title;
+      button.dataset.tone = color ?? "auto";
+      button.title = "检索清单「" + title + "」";
+      button.textContent = (compact ? "" : "@") + title;
+      bar.append(button);
+    }
+    if (shown.length > limit) {
+      const more = document.createElement("button");
+      more.dataset.open = "";
+      more.textContent = "+" + (shown.length - limit);
+      more.setAttribute("aria-label","查看所属的全部 " + lists.length + " 份清单");
+      more.title = shown.slice(limit).map(list => list.title).join("、");
+      bar.append(more);
+    }
+  }
+
+  function decorate(scope) {
+    if (!saved) return;
+    for (const button of scope.querySelectorAll(".quick")) {
+      const id = +button.dataset.keep;
+      paint(button,memberships.get(id),true);
+      if (instance?.cardControls(button,id)) continue;
+      const active = saved.has(id) || memberships.has(id);
+      if (button.classList.contains("saved") === active) continue;
+      button.classList.toggle("saved", active);
+      button.querySelector("use").setAttribute("href", active ? "#i-bookmark" : "#i-plus");
+    }
+    for (const bar of scope.querySelectorAll("[data-personal]"))
+      paint(bar,memberships.get(+bar.dataset.personal),false);
+  }
+
+  function refresh(index, changed, boards, rename) {
+    const initial = !memberships;
+    labels = index.labels;
+    memberships = index.memberships;
+    saved = new Set();
+    for (const board of boards) if (board.type === "tier")
+      for (const group of board.groups) for (const id of group) saved.add(id);
+    if (changed) {
+      // One name and ID array per list. No card colors or other board metadata.
+      app.worker.postMessage({type:"personal", pairs, index:labels.map(item => [item.words[0],item.ids])});
+      pairs = undefined;
+      if (!initial && usesPersonal(app.query)) app.refresh(rename?.(app.query));
+      app.labelsReady();
+    }
+    decorate(document);
+  }
+
+  function storage() {
+    return vault ??= import("./vault.js").then(module => {
+      if (module.personalCSS) {
+        const style = document.createElement("style");
+        style.textContent = module.personalCSS;
+        document.head.append(style);
+      }
+      pairs = module.labelPairs;
+      return module.openVault(refresh);
+    })
+      .catch(error => { vault = null; throw error; });
+  }
+
+  // Only personal filters wait for the local index. This also covers origins
+  // where IndexedDB works but the localStorage presence hint was cleared.
+  function prepareQuery(q) {
+    if (!memberships && usesPersonal(q)) return storage();
+  }
+
+  function dispatch(id, job) {
+    const part = root.dataset.index;
+    if (!part || part === job.sent) return;
+    job.sent = part;
+    app.worker.postMessage({type:"resolve", request:id, ids:job.ids, details:job.details});
+  }
+  function resolve(ids, details = false) {
+    if (!ids.length || app.failed) return Promise.resolve([]);
+    return new Promise(done => {
+      jobs.set(++ticket, {ids, details, done});
+      dispatch(ticket,jobs.get(ticket));
+    });
+  }
+  function ready() {
+    for (const [id,job] of jobs) dispatch(id,job);
+  }
+  function resolved({request, rows, partial}) {
+    const job = jobs.get(request);
+    if (!job) return;
+    if (partial && rows.length < job.ids.length && !app.failed && app.tail) {
+      if (root.dataset.index !== "full") app.more();
+      return;
+    }
+    jobs.delete(request);
+    job.done(rows);
+  }
+  function failed() {
+    for (const job of jobs.values()) job.done([]);
+    jobs.clear();
+  }
+
+  function release() {
+    if (location.hash.startsWith("#s=")) {
+      history.replaceState(null,"",location.pathname + location.search);
+      app.syncURL();
+    }
+  }
+  async function run(action) {
+    try {
+      editor ??= Promise.all([storage(), import("./library.js")]).then(([db, module]) =>
+        instance = module.mountLibrary({...app, resolve, release, decorate, db}));
+      await action(await editor);
+    } catch (error) {
+      if (!instance) editor = null;
+      app.error(instance ? error.message : "我的桌游加载失败，请重新加载页面。");
+    }
+  }
+
+  function route() {
+    if (!location.hash.startsWith("#s=")) {
+      instance?.leaveShare();
+      return false;
+    }
+    const url = location.href;
+    run(lib => { if (url === location.href) return lib.readShare(url); });
+    return true;
+  }
+  mine.onclick = () => run(lib => lib.toggle());
+  document.addEventListener("click", event => {
+    const button = event.target.closest("[data-keep],[data-personal-filter]");
+    if (!button) return;
+    const {keep,personalFilter} = button.dataset;
+    if (personalFilter) return run(lib => lib.filter(personalFilter));
+    const id = +keep;
+    const title = button.closest(".record,.leaf")?.querySelector("h2")?.textContent || get("detail-title")?.textContent;
+    run(lib => lib.quick(id, title));
+  });
+  document.addEventListener("contextmenu", event => {
+    const button = event.target.closest("[data-personal-filter]");
+    if (!button) return;
+    event.preventDefault();
+    run(lib => lib.filter(button.dataset.personalFilter,true));
+  });
+  document.addEventListener("dragstart", event => {
+    const card = event.target.closest(".record");
+    if (!card || event.target.closest("a")) return;
+    event.dataTransfer.clearData();
+    event.dataTransfer.effectAllowed = "copy";
+    event.dataTransfer.setData("application/x-bbgs-game", card.dataset.id);
+  });
+  mine.ondragover = event => {
+    if (!event.dataTransfer.types.includes("application/x-bbgs-game")) return;
+    event.preventDefault();
+    mine.classList.add("over");
+  };
+  mine.ondragleave = () => mine.classList.remove("over");
+  mine.ondrop = event => {
+    const id = +event.dataTransfer.getData("application/x-bbgs-game");
+    mine.classList.remove("over");
+    if (!id) return;
+    event.preventDefault();
+    run(lib => lib.quick(id));
+  };
+
+  // The revision is only a presence hint and a cross-tab notification.
+  // An unavailable localStorage must not disable an available IndexedDB.
+  function restore() {
+    storage().catch(() => {});
+  }
+  const hasCards = value => value && !value.startsWith("q:");
+  try { if (hasCards(localStorage.getItem("bbgs-revision"))) restore(); }
+  catch { restore(); }
+  window.addEventListener("storage", e => {
+    if (e.key === "bbgs-revision" && !vault && hasCards(e.newValue)) restore();
+  });
+  return {storage, decorate, ready, failed, resolve, resolved, route, prepareQuery,
+    backup:() => run(lib => lib.backup()),
+    leaveShare:() => instance?.leaveShare(), get labels() { return labels; }};
+}
+
+
+const $ = selector => document.querySelector(selector);
+const html = document.documentElement;
+const config = $("#config");
+const {meta, urls, coverBase, linkedCovers, previewHost} = config.data ?? JSON.parse(config.textContent);
+const worker = new Worker(new URL("./worker.js", import.meta.url), {type:"module"});
+const input = $("#query"), results = $("#results"), popup = $("#popup"), suggest = $("#suggestions");
+const randomButton = $("#random");
+let terms = {}, sequence = 0, current, composing = false, waitingForId, waitingForBoxes;
+let state = readState();
+let selected = -1, options = [], firstShown = 0, shown = 0, anchor;
+let inFlight = 0, latest;
+const loading = new Set(), failures = new Set();
+// Begin linked covers
+const packs = new Map();
+// End linked covers
+const localPreviewHost = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
+  || /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(location.hostname);
+const preview = !!urls["thumb-0"] && localPreviewHost;
+const hasCovers = preview || linkedCovers || !!coverBase;
+const defaultOrder = "rank";
+const library = attachLibrary({
+  worker, syncURL, toggleFilter, showDetail, showModal, coverURL, showCover,
+  shareHost:preview && previewHost,
+  get query() { return state.q; },
+  get failed() { return failures.has("top") || failures.has("worker"); },
+  get tail() { return !!urls.rest && !failures.has("rest"); },
+  more:() => load("rest"), refresh:q => q && q !== state.q && !composing ? update(q) : submit(),
+  labelsReady:() => { if (document.activeElement === input) completeText(!suggest.hidden); },
+  error:message => status(message),
+});
+const layout = appearance({
+  get sort() { return state.sort; },
+  get result() { return current; },
+  get terms() { return terms; },
+  showCover, decorate, large:hasCovers && !!urls["large-0"],
+});
+
+function readState() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const sort = params.get("sort");
+  const page = Number(params.get("page"));
+  return {q: normalizeSyntax(params.get("q") || ""), sort: orders.has(sort) ? sort : "rank",
+    page: Number.isSafeInteger(page) && page > 0 ? page : 1};
+}
+
+function syncURL() {
+  if (location.hash.startsWith("#s=")) return;
+  const params = new URLSearchParams();
+  if (state.q) params.set("q", state.q);
+  if (state.sort !== defaultOrder) params.set("sort", state.sort);
+  if (state.page > 1) params.set("page", state.page);
+  const hash = params.size ? "#" + params : "";
+  if (hash !== location.hash) {
+    try { history.replaceState(null, "", location.pathname + location.search + hash); }
+    catch { /* A browser's history rate limit must never interrupt typing. */ }
+  }
+}
+
+function status(message = "", action = "") {
+  const notice = $("#notice");
+  notice.hidden = !message;
+  notice.textContent = message;
+  if (action) {
+    const button = document.createElement("button");
+    button.textContent = action === "retry" ? "重新加载" : "清空条件";
+    button.onclick = action === "retry" ? retry : () => update("");
+    notice.append(button);
+  }
+}
+function failure(part) {
+  if (part === "boxes") {
+    loading.delete(part);
+    failures.add(part);
+    html.dataset.boxes = "failed";
+    document.querySelectorAll("[data-box-for]").forEach(hydrateBox);
+    if (waitingForBoxes) {
+      html.removeAttribute("data-wait");
+      results.setAttribute("aria-busy", "false");
+      $("#count").textContent = "尺寸暂不可用";
+      status("包装尺寸加载失败，仍可使用其他条件检索。", "retry");
+    }
+    return;
+  }
+  library.failed();
+  loading.delete(part);
+  failures.add(part);
+  html.removeAttribute("data-wait");
+  randomButton.disabled = !current?.randomCount;
+  $("#progress").hidden = true;
+  if (!current && (state.q || state.page !== 1 || state.sort !== defaultOrder)) results.replaceChildren();
+  status(part === "rest" ? "其余目录加载失败，当前只能检索已载入的条目。" :
+    "索引加载失败，请检查网络或静态文件配置。", "retry");
+}
+
+async function fetchData(url, priority = "auto") {
+  // Consume once, including on failure, so a user retry starts a fresh request.
+  const early = config.requests?.get(url);
+  if (early) config.requests.delete(url);
+  const response = await (early ?? fetch(url, {priority}));
+  if (!response.ok) throw new Error(String(response.status));
+  return response;
+}
+
+async function load(part, priority = part === "rest" ? "low" : "high") {
+  if (!urls[part] || loading.has(part)) return;
+  loading.add(part);
+  try {
+    const [bytes, labels] = await Promise.all([
+      fetchData(urls[part], priority)
+        .then(response => part === "top" ? response.arrayBuffer() : response.blob()),
+      part === "top" ? fetchData(urls.terms).then(response => response.json()) : null,
+    ]);
+    if (labels) {
+      terms = labels;
+      // A shared link may contain an English tag before its dictionary loads.
+      if (state.q) controls();
+      refreshTagOptions();
+      if (document.activeElement === input && (input.value || !suggest.hidden)) completeText(true);
+    }
+    // Let the worker materialize the much larger tail buffer off the UI thread.
+    worker.postMessage({type:part, bytes, meta, terms:labels}, part === "top" ? [bytes] : []);
+    if (!navigator.connection?.saveData) {
+      if (part === "top" && urls.rest) load("rest");
+      else if (part !== "boxes") load("boxes", "low");
+    }
+  } catch {
+    failure(part);
+  }
+}
+function retry() {
+  if (failures.has("worker")) return location.reload();
+  status("正在重新加载…");
+  for (const part of failures) load(part);
+  failures.clear();
+  submit();
+}
+
+// A user may open a game or start a size filter while the catalog is still
+// loading. Request dimensions immediately, then update only the open detail.
+async function hydrateBox(slot) {
+  const value = slot.querySelector("dd");
+  if (failures.has("boxes")) {
+    slot.hidden = false;
+    value.innerHTML = '<button type="button">加载失败，点此重试</button>';
+    value.firstChild.onclick = () => {
+      if (waitingForBoxes) return retry();
+      // An open detail only needs the sidecar. Resubmitting the query would
+      // move the wide reader back to the first search result.
+      failures.delete("boxes");
+      document.querySelectorAll("[data-box-for]").forEach(hydrateBox);
+    };
+  } else if (html.dataset.boxes === "ready") {
+    const [row] = await library.resolve([+slot.dataset.boxFor],true);
+    if (slot.isConnected) slot.outerHTML = boxInfo(row);
+  } else {
+    slot.hidden = false;
+    value.textContent = "读取中…";
+    load("boxes");
+  }
+}
+function decorate(scope) {
+  library.decorate(scope);
+  const slot = scope.querySelector("[data-box-for]");
+  if (slot) hydrateBox(slot);
+}
+
+// Keep images outside the search path. Only ask for URLs when a cover is near the viewport.
+const observer = new IntersectionObserver(entries => {
+  for (const entry of entries) if (entry.isIntersecting) {
+    observer.unobserve(entry.target);
+    showCover(entry.target);
+  }
+}, {rootMargin: "100px 0px"});
+
+async function coverURL(id, pack, url, kind = "thumb") {
+  if (coverBase) return coverBase + id + ".webp";
+  // Begin linked covers
+  if (!hasCovers) return;
+  if (!url) {
+    const key = kind + "-" + (pack ?? "rest");
+    if (!urls[key]) return;
+    if (!packs.has(key)) packs.set(key, fetchData(urls[key], "low").then(res => res.json()).catch(() => {
+      packs.delete(key);
+      return {};
+    }));
+    url = (await packs.get(key))[id];
+  }
+  const prefix = kind === "print" ? meta.printBase : "https://cf.geekdo-images.com/";
+  if (prefix && url?.startsWith(prefix)) return url;
+  // End linked covers
+}
+async function showCover(button) {
+  if (!button.isConnected) return;
+  const id = button.closest("[data-id]").dataset.id;
+  let image = button.querySelector("img");
+  if (image?.hasAttribute("src")) return;
+  const url = await coverURL(id, button.dataset.pack, image?.dataset.src);
+  if (!button.isConnected || !url) return;
+  if (!image) {
+    image = new Image();
+    image.alt = "";
+    image.referrerPolicy = "no-referrer";
+    image.fetchPriority = "low";
+    image.decoding = "async";
+    button.append(image);
+  }
+  image.onload = () => button.classList.add("loaded");
+  image.onerror = () => image.remove();
+  image.src = url;
+}
+
+function observeCovers() {
+  observer.disconnect();
+  if (hasCovers) for (const button of results.querySelectorAll("[data-pack]:not(.loaded)")) observer.observe(button);
+}
+
+function controls() {
+  if (input.value !== state.q && !composing) input.value = state.q;
+  $("#clear").hidden = !state.q;
+  $("#search kbd").hidden = !!state.q;
+  $("#exclude").checked = selectedFilters(state.q, terms).has("!扩展");
+  const label = $("#order span");
+  if (label.textContent !== orders.get(state.sort)) label.textContent = orders.get(state.sort);
+}
+function send(query) {
+  const pending = library.prepareQuery(query.q);
+  if (pending) {
+    pending.then(() => {
+      if (sequence === query.sequence) send(query);
+    }, () => {
+      if (sequence === query.sequence) invalid("本地清单加载失败，请稍后重试。");
+    });
+    return;
+  }
+  inFlight = query.sequence;
+  worker.postMessage(query);
+}
+function submit(random = false, previousId) {
+  hideDrawHint();
+  // Keep just the newest input if the worker has not returned the previous result.
+  const request = {...state, random, previousId, sequence:++sequence};
+  waitingForBoxes = false;
+  if (inFlight && html.dataset.index) latest = request;
+  else send(request);
+  const initial = !state.q && state.page === 1 && state.sort === defaultOrder;
+  if (!random) {
+    controls();
+    syncURL();
+    if (!current && !initial) html.dataset.wait = "";
+    if (!current && initial) html.removeAttribute("data-wait");
+  }
+  randomButton.disabled = true;
+  results.setAttribute("aria-busy", "true");
+}
+function update(q, typing = false) {
+  if (html.dataset.library === "shared") library.leaveShare();
+  const scroll = window.scrollY;
+  state.q = q;
+  state.page = 1;
+  waitingForId = null;
+  hideMenu();
+  if (!typing) hideOptions();
+  submit();
+  if (scroll > 0) window.scrollTo(0, 0);
+}
+
+function invalid(message) {
+  html.removeAttribute("data-wait");
+  results.setAttribute("aria-busy", "false");
+  current = null;
+  layout.sync();
+  if ($("#coverage").open) renderCounts();
+  // While a list or tag is incomplete, let the previous cards remain behind the
+  // picker. They must not be interactive or counted as matches for this query.
+  results.inert = !!(options[0]?.scope || options[0]?.entry) && !!results.firstElementChild;
+  if (!results.inert) results.replaceChildren();
+  $(".pager").hidden = true;
+  $("#count").textContent = "条件待补全";
+  randomButton.disabled = true;
+  status(message, "clear");
+  if (results.inert) $("#notice").hidden = true;
+}
+
+// Keep at most a few pages of rendered cards. Backspacing or toggling a filter
+// can then reuse the original nodes, including any already decoded cover.
+const rendered = new Map();
+let layoutFrame;
+function draw(rows, active, seeded) {
+  // Start with the actual result, regardless of how long the worker took.
+  // Paint visible rows first, then settle offscreen heights before a jump
+  // to the footer. A newer draw owns the next frame.
+  cancelAnimationFrame(layoutFrame);
+  results.toggleAttribute("data-first-frame",true);
+  layoutFrame = requestAnimationFrame(() => {
+    layoutFrame = requestAnimationFrame(() => results.removeAttribute("data-first-frame"));
+  });
+  const key = active.join(",") + "/";
+  if (seeded) {
+    for (const card of results.children) rendered.set(key + card.dataset.id, card);
+  }
+  const missing = rows.filter(row => !rendered.has(key + row.id));
+  if (missing.length) {
+    const batch = document.createElement("div");
+    batch.innerHTML = cards(missing, terms, active);
+    for (const card of batch.children) rendered.set(key + card.dataset.id, card);
+  }
+  const ordered = rows.map(row => {
+    const token = key + row.id, card = rendered.get(token);
+    rendered.delete(token);
+    rendered.set(token, card);
+    return card;
+  });
+  if (seeded) results.append(...ordered.slice(results.childElementCount));
+  else if (ordered.some(card => card.parentNode === results)) {
+    // Consecutive filters often keep half a page in the same order. Preserve
+    // those nodes, their focus, decoded covers and content-visibility state.
+    const keep = new Set(ordered);
+    for (const node of [...results.children]) if (!keep.has(node)) node.remove();
+    let next = results.firstElementChild;
+    for (const node of ordered) {
+      if (node === next) next = next.nextElementSibling;
+      else results.insertBefore(node,next);
+    }
+  } else results.replaceChildren(...ordered);
+  while (rendered.size > 72) rendered.delete(rendered.keys().next().value);
+  library.decorate(results);
+  observeCovers();
+}
+
+let picker, hintTimer, hintSeen;
+function hideDrawHint() {
+  if (!hintTimer) return;
+  clearTimeout(hintTimer);
+  hintTimer = 0;
+  randomButton.removeAttribute("data-draw-hint");
+}
+function rememberDraw() {
+  hintSeen = true;
+  try { localStorage.setItem("bg-draw-hint", "1"); } catch {}
+}
+function drawHint({randomCount:n, count, pending}) {
+  randomButton.setAttribute("aria-description", !n ? "当前结果没有带玩法详情的游戏" :
+    !state.q.trim() ? "可以先筛选，再从结果里抽一盒" :
+    n === count ? "从这 " + number(n) + " 款里抽一盒" : "从有详情的 " + number(n) + " 款里抽一盒");
+  if (pending || n < 2 || hintSeen || !state.q.trim()) return;
+  if (hintSeen === undefined) {
+    try { hintSeen = !!localStorage.getItem("bg-draw-hint"); } catch { hintSeen = false; }
+    if (hintSeen) return;
+  }
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => {
+    if (composing || document.hidden || !popup.hidden || !suggest.hidden || $("dialog[open], #variants:not([hidden])")) return;
+    randomButton.setAttribute("data-draw-hint", "");
+    rememberDraw();
+    hintTimer = setTimeout(hideDrawHint, 3800);
+  }, 1000);
+}
+
+async function openDraw({rows, randomCount, sequence:ticket, previousId}) {
+  // A closed dialog must stay closed if a reroll or module arrives late.
+  const live = () => ticket === sequence && (previousId
+    ? picker?.isWaiting(previousId) || $("#detail[open] #reroll")?.dataset.previous === String(previousId)
+    : !$("dialog[open]"));
+  if (!live()) return;
+  try {
+    const {createPicker} = await import("./draw.js");
+    if (!live()) return;
+    picker ??= createPicker({
+      coverURL, showModal, showDetail,
+      resolve:ids => library.resolve(ids, true),
+      again:id => submit(true, id),
+    });
+    $("#detail").close();
+    picker.play(rows, randomCount);
+    if (rows.some(row => row.waitingForBoxes)) {
+      if (html.dataset.boxes === "ready") picker.refreshBoxes();
+      else if (!failures.has("boxes")) load("boxes", "low");
+    }
+  } catch (error) {
+    console.warn("书架暂不可用，已改为显示详情", error);
+    if (ticket !== sequence || $("dialog[open]:not(#draw,#detail)")) return;
+    picker?.close();
+    showDetail(rows[0], randomCount > 1);
+  }
+}
+
+function paint(data) {
+  const {count, page, pages, rows, active, unknown, pending} = data;
+  waitingForBoxes = data.waitingForBoxes;
+  if (waitingForBoxes) {
+    current = null;
+    layout.sync();
+    if ($("#coverage").open) renderCounts();
+    results.replaceChildren();
+    $(".pager").hidden = true;
+    $("#count").textContent = "正在读取尺寸…";
+    html.dataset.wait = "";
+    $("#progress").textContent = "正在读取包装尺寸…";
+    if (failures.has("boxes")) return failure("boxes");
+    status();
+    load("boxes");
+    return;
+  }
+  if (pending && !failures.has("rest")) load("rest");
+  if (data.random) {
+    if (!pending && rows.length) openDraw(data);
+    randomButton.disabled = pending || !rows.length;
+    results.setAttribute("aria-busy", String(pending));
+    return;
+  }
+  results.inert = false;
+  const seeded = !results.dataset.sequence && !state.q && state.page === 1 && state.sort === defaultOrder &&
+    results.firstElementChild?.dataset.id === String(rows[0]?.id);
+  const same = current && current.rows.length === rows.length &&
+    rows.every((row, i) => row.id === current.rows[i].id) && current.active.join() === active.join();
+  if (!same) draw(rows, active, seeded);
+  current = data;
+  layout.sync();
+  if ($("#coverage").open) renderCounts();
+  html.removeAttribute("data-wait");
+  randomButton.disabled = !data.randomCount || pending;
+  drawHint(data);
+  $("#count").innerHTML = (pending ? "已找到 " : "共 ") + "<b>" + number(count) + "</b> 款" +
+    (unknown ? '<span class="missing"> · ' + number(unknown) + ' 款资料不足</span>' : "");
+  $("#count").title = "查看数据范围" + (unknown ? " · " + number(unknown) + " 款资料不足" : "");
+  if (!pending && state.page !== page) {
+    state.page = page;
+    syncURL();
+  }
+  const jump = $("#jump input");
+  jump.value = page;
+  jump.max = Math.max(1, pages);
+  $("#pages").textContent = number(pages);
+  $("#prev").disabled = page <= 1;
+  $("#next").disabled = page >= pages;
+  $(".pager").hidden = pages <= 1 || pending;
+  if (failures.has("rest")) failure("rest");
+  else if (pending) status("正在检索其余目录…");
+  else if (!count) status("没有找到符合条件的桌游，试试减少一个条件。", "clear");
+  else status();
+  if (waitingForId != null) {
+    const row = rows.find(row => row.id === waitingForId);
+    if (row && !layout.select(results.querySelector('[data-id="' + row.id + '"]'))) showDetail(row);
+    waitingForId = null;
+  }
+  results.setAttribute("aria-busy", String(pending));
+  results.dataset.sequence = data.sequence;
+}
+
+worker.onmessage = ({data}) => {
+  if (data.type === "resolved") return library.resolved(data);
+  if (data.type === "ready") {
+    if (data.part === "boxes") {
+      html.dataset.boxes = "ready";
+      picker?.refreshBoxes();
+      document.querySelectorAll("[data-box-for]").forEach(hydrateBox);
+      return;
+    }
+    html.dataset.index = data.part === "rest" || !urls.rest ? "full" : "top";
+    library.ready();
+    layout.covers();
+    return;
+  }
+  if (data.type === "failed") return failure(data.part);
+  if (data.sequence === inFlight) {
+    inFlight = 0;
+    if (latest) {
+      send(latest);
+      latest = null;
+    }
+  }
+  if (data.sequence !== sequence) return;
+  if (data.type === "invalid") return invalid(data.error);
+  paint(data);
+};
+worker.onerror = () => failure("worker");
+
+function showModal(dialog) {
+  hideDrawHint();
+  // Capture the actual scrollbar before locking. Overlay scrollbars take no
+  // space, and opening another dialog over this one must keep the first gap.
+  if (!$("dialog[open]")) {
+    const gap = Math.max(0,innerWidth - html.clientWidth);
+    document.body.style.setProperty("--modal-gutter",gap + "px");
+  }
+  dialog.showModal();
+}
+
+function showDetail(row, reroll = false) {
+  const dialog = $("#detail");
+  const book = html.dataset.variant === "A";
+  const picture = hasCovers && row.pack != null;
+  dialog.innerHTML = details(row, terms, current?.active || [], book, {picture, reroll});
+  decorate(dialog);
+  if (book) bookDetail(dialog);
+  if (!dialog.open) showModal(dialog);
+  else dialog.querySelector("#reroll, .close").focus({preventScroll:true});
+  dialog.scrollTop = 0;
+  if (picture) showCover(dialog.querySelector(".detail-cover"));
+}
+
+let copyTimer;
+async function copyName(button) {
+  const selection = window.getSelection();
+  if (!selection.isCollapsed && selection.containsNode(button,true)) return;
+  const container = button.closest("dialog,.leaf");
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(button.textContent);
+    copied = true;
+  } catch {
+    // A plain HTTP LAN preview may only support copying a live selection.
+    if (!button.isConnected || container.matches("dialog:not([open])")) return;
+    selection.selectAllChildren(button);
+    try { copied = document.execCommand("copy"); } catch {}
+    if (copied) selection.removeAllRanges();
+  }
+  if (!button.isConnected || container.matches("dialog:not([open])")) return;
+  clearTimeout(copyTimer);
+  $(".copy-note")?.remove();
+  const note = document.createElement("span");
+  note.className = "copy-note";
+  note.setAttribute("role","status");
+  note.textContent = copied ? "已复制" : "已选中名称，请手动复制";
+  container.append(note);
+  copyTimer = setTimeout(() => note.remove(),copied ? 1200 : 3000);
+}
+
+function renderCounts() {
+  const counts = $("#counts");
+  const open = $("#coverage").open && counts.querySelector("details")?.open;
+  const focused = counts.querySelector("summary:focus");
+  counts.innerHTML = coverage(meta, current, !!state.q.trim(), !!$("[data-bbgs-demo]"));
+  const more = counts.querySelector("details");
+  if (open && more) more.open = true;
+  if (focused) (counts.querySelector("summary") || counts).focus({preventScroll:true});
+}
+
+function showCoverage(event) {
+  renderCounts();
+  const tab = event.currentTarget.id === "scope" ? $("#privacy-tab") : $("#counts-tab");
+  selectTab(tab);
+  showModal($("#coverage"));
+  tab.focus({preventScroll:true});
+}
+
+const moreCodes = $("#codes details");
+moreCodes.ontoggle = () => {
+  if (moreCodes.open) moreCodes.scrollIntoView({block:"start"});
+};
+function selectTab(selected) {
+  const dialog = selected.closest("dialog");
+  for (const tab of selected.parentElement.querySelectorAll('[role="tab"]')) {
+    const active = tab === selected;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
+  }
+  if (dialog.id === "coverage") dialog.setAttribute("aria-labelledby", selected.id);
+  dialog.querySelector(".sheet-body:not([hidden])").scrollTop = 0;
+}
+for (const list of document.querySelectorAll('dialog [role="tablist"]')) {
+  const tabs = [...list.querySelectorAll('[role="tab"]')];
+  for (const [i, tab] of tabs.entries()) {
+    tab.onclick = () => selectTab(tab);
+    tab.onkeydown = event => {
+      const next = {ArrowRight:i + 1, ArrowLeft:i - 1, Home:0, End:tabs.length - 1}[event.key];
+      if (next == null) return;
+      event.preventDefault();
+      const target = tabs[(next + tabs.length) % tabs.length];
+      selectTab(target);
+      target.focus({preventScroll:true});
+    };
+  }
+}
+
+function hideMenu() {
+  popup.hidden = true;
+  anchor?.setAttribute("aria-expanded", "false");
+  anchor = null;
+}
+function refreshTagOptions() {
+  const found = $("#tag-options");
+  if (found) found.innerHTML = tagList(popup.dataset.kind, terms, current?.active || [], $("#find-tag").value);
+}
+function showMenu(button) {
+  if (anchor === button) return hideMenu();
+  hideOptions();
+  const kind = button.dataset.filter;
+  if (!popup.contains(button)) {
+    hideMenu();
+    anchor = button;
+    anchor.setAttribute("aria-expanded", "true");
+  }
+  popup.dataset.kind = kind;
+  popup.innerHTML = menu(kind, state, terms, current?.active || []);
+  popup.hidden = false;
+  const box = anchor.getBoundingClientRect();
+  const left = Math.max(10, Math.min(box.left, innerWidth - popup.offsetWidth - 10));
+  popup.style.left = left + "px";
+  popup.style.top = box.bottom + 6 + "px";
+  popup.style.maxHeight = "calc(100dvh - " + (box.bottom + 20) + "px)";
+  layout.position(popup, anchor);
+  if ($("#find-tag")) {
+    $("#find-tag").oninput = refreshTagOptions;
+    $("#find-tag").focus({preventScroll:true});
+  } else popup.querySelector("button")?.focus({preventScroll:true});
+}
+function hideOptions() {
+  selected = -1;
+  firstShown = shown = 0;
+  options = [];
+  suggest.hidden = true;
+  suggest.replaceChildren();
+  if (results.inert) {
+    results.inert = false;
+    results.replaceChildren();
+    $("#notice").hidden = false;
+  }
+  input.removeAttribute("aria-activedescendant");
+  input.setAttribute("aria-expanded", "false");
+}
+function highlighted(text, needle) {
+  const start = needle ? text.toLowerCase().indexOf(needle) : -1;
+  if (start < 0) return escape(text);
+  const end = start + needle.length;
+  return escape(text.slice(0, start)) + "<mark>" + escape(text.slice(start, end)) + "</mark>" + escape(text.slice(end));
+}
+
+function optionRows(start, end, grouped = false) {
+  let html = "";
+  for (let i = start; i < end; i++) {
+    if (grouped && i % 12 === 0) html += '<div role="presentation" class="term-group">';
+    const {value, hint, tag, needle, browse, scope} = options[i];
+    let body;
+    if (tag) {
+      const kind = tag.kind === "mechanic" ? "机制" : "类别";
+      body = '<span class="term-label"><b>' + highlighted(tag.title, needle) + '</b>' +
+        '<span lang="en">' + highlighted(tag.english, needle) + '</span></span>' +
+        (scope === tag.kind ? "" : '<span class="term-kind">' + kind + '</span>') +
+        '<small class="term-count">' + number(tag.count) + ' 款</small>';
+    } else {
+      body = '<b>' + escape(value) + '</b><small>' + escape(hint) + (browse ? " ›" : "") + '</small>';
+    }
+    html += '<button type="button" tabindex="-1" id="hint-' + i + '" role="option" aria-selected="false"' +
+      ' aria-posinset="' + (i + 1) + '" aria-setsize="' + options.length + '" data-hint="' + i + '">' +
+      body + '</button>';
+    if (grouped && (i % 12 === 11 || i === end-1)) html += '</div>';
+  }
+  return html;
+}
+
+// Personal libraries can contain thousands of names. Only those lists need paging.
+function extendOptions(backwards = false) {
+  const start = backwards ? Math.max(0,firstShown - 12) : shown;
+  const end = backwards ? firstShown : Math.min(shown + 12,options.length);
+  const html = optionRows(start,end);
+  if (backwards) {
+    const remaining = suggest.scrollHeight - suggest.scrollTop;
+    suggest.querySelector("button").insertAdjacentHTML("beforebegin",html);
+    firstShown = start;
+    suggest.scrollTop = suggest.scrollHeight - remaining;
+  } else {
+    suggest.insertAdjacentHTML("beforeend",html);
+    shown = end;
+  }
+}
+suggest.onscroll = () => {
+  if (firstShown && suggest.scrollTop < 100) extendOptions(true);
+  else if (shown < options.length && suggest.scrollTop + suggest.clientHeight >= suggest.scrollHeight - 100) extendOptions();
+};
+function fitSuggestions() {
+  if (!suggest.hidden) suggest.style.setProperty("--available", Math.max(112, (window.visualViewport?.height ?? innerHeight) - 126) + "px");
+}
+window.visualViewport?.addEventListener("resize", fitSuggestions);
+const tagMenus = new Map();
+function showOptions(start) {
+  firstShown = shown = start;
+  const tags = options.filter(option => option.tag).length;
+  const {scope,needle} = options[0];
+  const label = {mechanic:"机制",category:"类别"}[scope] || "标签";
+  // Cache only the two unfiltered, immutable dictionaries. Matching words
+  // and replacement offsets still come from the current query.
+  const cacheable = !needle && tags === options.length && (scope === "mechanic" || scope === "category");
+  suggest.innerHTML = tags ? '<div class="suggest-head" aria-hidden="true"><span>' + tags + ' 个' + label +
+    '</span><span class="desktop-tip">↑ ↓ 选择　回车填入</span><span>收录款数</span></div>' : "";
+  if (!tags || options.some(x => x.entry)) return extendOptions();
+  let list = cacheable && tagMenus.get(scope);
+  if (list) list.querySelector('[aria-selected=true]')?.setAttribute("aria-selected","false");
+  else {
+    list = document.createElement("div");
+    list.setAttribute("role","presentation");
+    list.innerHTML = optionRows(0,options.length,options.length > 24);
+    if (cacheable) tagMenus.set(scope,list);
+  }
+  suggest.append(list);
+  firstShown = 0;
+  shown = options.length;
+}
+function completeText(browse = false) {
+  if (composing || input.selectionStart !== input.selectionEnd || document.activeElement !== input) return hideOptions();
+  options = suggestions(input.value, terms, input.selectionStart, browse, library.labels);
+  if (!options.length) return hideOptions();
+  selected = -1;
+  input.removeAttribute("aria-activedescendant");
+  showOptions(0);
+  suggest.hidden = false;
+  fitSuggestions();
+  suggest.scrollTop = 0;
+  input.setAttribute("aria-expanded", "true");
+}
+function choose(index) {
+  const option = options[index];
+  if (!option) return;
+  const {text, caret} = insertSuggestion(input.value, option);
+  update(text);
+  input.focus({preventScroll:true});
+  input.setSelectionRange(caret, caret);
+  if (option.browse) completeText();
+}
+function chooseTag(button, negative) {
+  const id = button.dataset.tag;
+  $("#detail").close();
+  update(terms[id] ? toggleTag(state.q, id, terms, negative)
+    : toggleToken(state.q, (negative ? "!" : "") + button.textContent.trim()));
+}
+function toggleFilter(word, group, force) {
+  update(toggleToken(state.q, word, group, force, terms));
+}
+function changePage(value) {
+  if (!current || value < 1 || value > current.pages || !Number.isInteger(value)) return;
+  state.page = value;
+  submit();
+  window.scrollTo(0, 0);
+}
+
+// Only rewrite committed input. A single full-width symbol may become two
+// characters, so map both ends of the selection before replacing the value.
+function correctInput() {
+  const raw = input.value;
+  const normalized = normalizeSyntax(raw);
+  if (raw !== normalized) {
+    const {selectionStart:start, selectionEnd:end, selectionDirection:direction} = input;
+    const position = i => i === raw.length ? normalized.length : normalizeSyntax(raw.slice(0, i)).length;
+    input.value = normalized;
+    input.setSelectionRange(position(start), position(end), direction);
+  }
+  return normalized;
+}
+function inputChanged() {
+  // A lone question mark opens help without changing the search or its URL.
+  if (/^\s*[?？]\s*$/.test(input.value)) {
+    input.value = state.q;
+    input.select();
+    showGuide();
+    return;
+  }
+  const value = correctInput();
+  if (state.q === value) return;
+  update(value, true);
+  completeText();
+}
+input.addEventListener("compositionstart", () => { composing = true; hideDrawHint(); hideOptions(); });
+input.addEventListener("compositionend", () => {
+  composing = false;
+  inputChanged();
+});
+input.oninput = event => {
+  if (!event.isComposing && !composing) inputChanged();
+};
+input.onclick = () => completeText(true);
+input.onkeyup = event => {
+  if (["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) completeText();
+};
+input.onkeydown = event => {
+  if (event.isComposing || composing || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (!options.length && event.key === "ArrowDown") completeText(true);
+  if (!options.length) return;
+  if (["ArrowDown","ArrowUp"].includes(event.key)) {
+    event.preventDefault();
+    if (selected >= 0) $("#hint-" + selected).setAttribute("aria-selected", "false");
+    selected = (selected + (event.key === "ArrowDown" ? 1 : selected < 0 ? 0 : -1) + options.length) % options.length;
+    if (selected > shown || selected < firstShown - 1) showOptions(Math.max(0, selected - 11));
+    else if (selected === shown || selected < firstShown) extendOptions(selected < firstShown);
+    const row = $("#hint-" + selected);
+    row.setAttribute("aria-selected", "true");
+    row.scrollIntoView({block:"nearest"});
+    input.setAttribute("aria-activedescendant", "hint-" + selected);
+  }
+  if ((event.key === "Tab" && !event.shiftKey && (selected >= 0 || options[0].from !== options[0].to)) ||
+      (event.key === "Enter" && selected >= 0)) {
+    event.preventDefault();
+    choose(Math.max(selected, 0));
+  }
+};
+$("#search").onsubmit = event => {
+  event.preventDefault();
+  hideOptions();
+  if (!composing) {
+    input.blur();
+    if (current && !randomButton.disabled) drawHint(current);
+  }
+};
+$("#search").addEventListener("focusout", event => {
+  if (!$("#search").contains(event.relatedTarget)) hideOptions();
+});
+suggest.onpointerdown = event => event.preventDefault();
+document.addEventListener("keydown", event => {
+  hideDrawHint();
+  if (event.isComposing || composing || $("dialog[open]") || event.target.closest("#library")) return;
+  if (event.key === "Escape") {
+    if (anchor) anchor.focus();
+    else if (suggest.hidden) input.blur();
+    hideMenu();
+    hideOptions();
+  }
+  if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && event.target.tagName !== "INPUT") {
+    event.preventDefault();
+    hideMenu();
+    input.focus();
+  }
+});
+document.addEventListener("pointerdown", event => {
+  hideDrawHint();
+  if (!popup.contains(event.target) && !event.target.closest("[data-filter]")) hideMenu();
+  if (!$("#search").contains(event.target)) hideOptions();
+});
+document.addEventListener("contextmenu", event => {
+  const tag = event.target.closest("[data-tag]");
+  if (tag) { event.preventDefault(); chooseTag(tag, true); }
+});
+document.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  const item = event.target.closest("[data-id]");
+  if (item && !event.target.closest("a,[data-tag]") && (button?.hasAttribute("data-open") ||
+      (!button && item.matches(".record") && !window.getSelection()?.toString()))) {
+    if (results.inert || item.matches(".record") && layout.select(item)) return;
+    const id = +item.dataset.id;
+    const row = current?.rows.find(row => row.id === id);
+    if (row) showDetail(row);
+    else { waitingForId = id; status("正在读取游戏详情…"); }
+    return;
+  }
+  if (!button) return;
+  if (button.matches(".copy-name")) return copyName(button);
+  if (button.id === "reroll") {
+    button.disabled = true;
+    return submit(true, +button.dataset.previous);
+  }
+  const data = button.dataset;
+  if (data.filter) return showMenu(button);
+  if (data.tag) return chooseTag(button, false);
+  if (data.word) return toggleFilter(data.word, data.group);
+  if (data.sort) { state.sort = data.sort; return update(state.q); }
+  if (data.hint != null) return choose(+data.hint);
+  if (data.example != null) {
+    $("#guide").close();
+    return update(button.querySelector("code").textContent);
+  }
+  if (button.matches(".close")) button.closest("dialog").close();
+});
+for (const dialog of document.querySelectorAll("dialog")) {
+  dialog.addEventListener("click", event => {
+    if (event.target !== dialog) return;
+    const bounds = dialog.getBoundingClientRect();
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
+  });
+}
+$("#clear").onclick = () => { update(""); input.focus(); };
+$("#saved").onclick = async () => {
+  hideOptions();
+  hideMenu();
+  const dialog = $("#saved-dialog"), body = dialog.querySelector(".sheet-body");
+  body.textContent = "正在读取常用检索…";
+  showModal(dialog);
+  const opening = ++savedOpening;
+  try {
+    const [module, db] = await Promise.all([import("./saved-searches.js"), library.storage()]);
+    if (!dialog.open || opening !== savedOpening) return;
+    module.openSearches(dialog, db, {
+      q:state.q.trim(), sort:state.sort, terms,
+      apply(search) {
+        state.sort = search.sort;
+        update(search.q);
+      },
+      focus:() => input.focus({preventScroll:true}),
+    });
+  } catch {
+    if (opening === savedOpening) body.textContent = "未能读取常用检索，请关闭后重试。";
+  }
+};
+let savedOpening = 0;
+$("#home").onclick = event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  state.sort = defaultOrder;
+  update("");
+};
+$("#exclude").onchange = event => toggleFilter("!扩展", "", event.target.checked);
+randomButton.onclick = () => {
+  if (!hintSeen) rememberDraw();
+  submit(true);
+};
+function showGuide() {
+  hideOptions();
+  hideMenu();
+  moreCodes.open = false;
+  selectTab($('#guide [role="tab"]'));
+  showModal($("#guide"));
+}
+$("#help").onclick = showGuide;
+$("#count").onclick = $("#scope").onclick = showCoverage;
+$("#privacy-backup").onclick = () => {
+  $("#coverage").close();
+  library.backup();
+};
+$("#next").onclick = () => changePage(state.page + 1);
+$("#prev").onclick = () => changePage(state.page - 1);
+$("#jump").onsubmit = event => { event.preventDefault(); changePage(+$("#jump input").value); };
+window.addEventListener("hashchange", () => {
+  if (!library.route()) { state = readState(); submit(); }
+});
+window.addEventListener("resize", () => {
+  if (!popup.contains(document.activeElement)) hideMenu();
+});
+
+if (input.value && document.activeElement === input) state.q = correctInput();
+submit();
+load("top");
+library.route();
+if (!html.hasAttribute("data-wait")) observeCovers();
