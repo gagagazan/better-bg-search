@@ -8,7 +8,10 @@ function unpack(bytes, count) {
   return data;
 }
 
-self.onmessage = async ({data}) => {
+// The same messages can arrive through a local MessagePort when an embedded
+// browser forbids Worker creation. Never register a window message handler.
+if (typeof document === "undefined") self.onmessage = receive;
+export async function receive({data,target}) {
   try {
     if (data.type === "personal") {
       if (data.pairs) addPairs(data.pairs);
@@ -18,22 +21,22 @@ self.onmessage = async ({data}) => {
     }
     if (data.type === "resolve") {
       const rows = engine?.resolve(data.ids, data.details) ?? [];
-      self.postMessage({type:"resolved", request:data.request, rows, partial:!engine?.rest});
+      target.postMessage({type:"resolved", request:data.request, rows, partial:!engine?.rest});
       return;
     }
     if (data.type === "top") {
       engine = new Search(unpack(data.bytes, data.meta.top), data.meta, data.terms);
       if (personal) engine.setPersonalIndex(personal);
-      self.postMessage({type: "ready", part: "top"});
+      target.postMessage({type: "ready", part: "top"});
     } else if (data.type === "rest") {
       engine.complete(unpack(await data.bytes.arrayBuffer(), engine.meta.total - engine.meta.top));
-      self.postMessage({type: "ready", part: "rest"});
+      target.postMessage({type: "ready", part: "rest"});
     } else if (data.type === "boxes") {
       engine.setBoxes(JSON.parse(new TextDecoder().decode(await data.bytes.arrayBuffer())));
-      self.postMessage({type: "ready", part: "boxes"});
+      target.postMessage({type: "ready", part: "boxes"});
     } else queued = data;
   } catch (error) {
-    self.postMessage({type: "failed", part: data.type, error: error.message});
+    target.postMessage({type: "failed", part: data.type, error: error.message});
     return;
   }
   if (!engine || !queued) return;
@@ -41,9 +44,9 @@ self.onmessage = async ({data}) => {
   try {
     const result = engine.page(queued);
     if (!result.pending) queued = null;
-    self.postMessage({type: "result", sequence, random, previousId, ...result});
+    target.postMessage({type: "result", sequence, random, previousId, ...result});
   } catch (error) {
     queued = null;
-    self.postMessage({type: "invalid", sequence, error: error.message});
+    target.postMessage({type: "invalid", sequence, error: error.message});
   }
-};
+}

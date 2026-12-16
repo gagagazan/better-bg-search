@@ -1,0 +1,267 @@
+// Cold visitors must be able to read shares and get feedback from the picker
+// even while the larger catalog is in flight. Hold requests instead of timing
+// an arbitrary sleep or depending on a particular machine's download speed.
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {join} from "node:path";
+import {serve} from "../web/serve.mjs";
+import {makeShareURL} from "../web/share.js";
+import {uiBrowser} from "./ui-browser.mjs";
+
+const root = process.argv[2] || "dist";
+const html = await readFile(join(root,"index.html"),"utf8");
+const {urls,meta,cardFiles,shelfFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
+const read = async name => JSON.parse(await readFile(join(root,urls[name])));
+const top = await read("top"), rest = await read("rest");
+const rows = [[top,Math.min(72,top.id.length-1)], [rest,rest.extra?.rows[0] ?? 0], [top,0]];
+const ids = rows.map(([data,i]) => data.id[i]);
+const titles = rows.map(([data,i]) => data.display?.[i] || data.name[i]);
+
+// The default picker rolls a number in [0, details). Verify each possible
+// result exactly once, including the last (possibly shorter) set of files.
+async function checkFiles() {
+  const missing = new Set(meta.missingDetails);
+  const pool = top.id.filter((_,i) => !missing.has(i)).concat((rest.extra?.rows || []).map(i=>rest.id[i]));
+  assert.equal(pool.length,meta.details);
+  assert.equal(new Set(pool).size,meta.details);
+  const records = new Map();
+  const shelves = new Map(pool.map((id,i) => [id,i % shelfFiles.count]));
+  for (const data of [top,rest]) data.id.forEach((id,i) => records.set(id,data.display?.[i] || data.name[i]));
+  for (let i = 0; i < cardFiles.count; i++) {
+    const cards = JSON.parse(await readFile(join(root,cardFiles.prefix + i + ".json")));
+    for (const [key,[name,display,,,shelf]] of Object.entries(cards)) {
+      const id = Number(key);
+      assert.equal(id % cardFiles.count,i);
+      assert.equal(display || name,records.get(id));
+      assert.equal(shelf,shelves.get(id));
+      records.delete(id);
+    }
+  }
+  assert.equal(records.size,0);
+  for (let i = 0; i < shelfFiles.count; i++) {
+    const games = JSON.parse(await readFile(join(root,shelfFiles.prefix + i + ".json")));
+    assert.equal(games.length,Math.ceil((pool.length-i) / shelfFiles.count));
+    games.forEach((game,j) => assert.equal(game.id,pool[j*shelfFiles.count+i]));
+  }
+  console.log("分享标题与目录逐条一致，" + pool.length + " 款带详情的桌游各占一个抽取位置。");
+}
+await checkFiles();
+
+const server = await serve(root);
+const base = "http://127.0.0.1:" + server.address().port + "/";
+const browser = await uiBrowser();
+const errors = [];
+
+async function visit(url, held, action, setup, waitUntil = "domcontentloaded") {
+  const page = await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"zh-CN"});
+  page.setDefaultTimeout(4000);
+  const requests = [];
+  const {promise,resolve} = Promise.withResolvers();
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/*", async route => {
+    const request = route.request(), href = request.url();
+    // WebKit also routes local blobs when the worker reads the catalog.
+    if (href.startsWith("blob:" + base)) return route.continue();
+    if (!href.startsWith(base)) return route.abort();
+    assert.equal(request.method(),"GET");
+    const file = href.slice(base.length);
+    requests.push(file);
+    if (held.test(file)) await promise;
+    return route.continue();
+  });
+  try {
+    if (setup) await setup(page);
+    await page.goto(url,{waitUntil});
+    await action(page,resolve,requests);
+  } finally {
+    resolve();
+    await page.close();
+  }
+}
+const full = page => page.waitForSelector("html[data-index=full] #results[aria-busy=false]",{state:"attached"});
+async function shared(type) {
+  const board = type === "list" ? {type,title:"周末备选",description:"带上这几盒",groups:[ids],
+    reviews:{[ids[0]]:{rating:8.5,comment:"私有短评"}}} :
+    {type,title:"我的榜",groups:[[ids[0]],[ids[1]],[],[],[],[ids[2]],[]]};
+  const url = await makeShareURL({...board,cloudIds:[ids[1]]},base);
+  await visit(url,/\/(?:top\.|terms\.|rest\.|boxes\.|vault\.js)/,async (page,release,requests) => {
+    await page.waitForSelector('#library [data-game]:not([data-resolving])',{timeout:2000});
+    await page.waitForFunction(() => !document.querySelector("#library [data-resolving]"));
+    assert.deepEqual(await page.locator("#library [data-game]").evaluateAll(nodes=>nodes.map(n=>n.title)),titles);
+    assert.equal(await page.textContent("#library .library-title"),board.title);
+    assert.doesNotMatch(await page.innerText("#library"),/私有短评/);
+    assert.equal(await page.locator("#library .cloud-badge").count(),1);
+    if (type === "list") assert.match(await page.innerText("#library .book-review"),/8\.5/);
+    assert.equal(requests.some(path=>path.includes("#") || path.includes("?")),false);
+    assert.ok(!requests.some(path=>path.endsWith("/vault.js")),"只读分享无须打开本地库");
+    assert.ok(!requests.some(path=>/\/(top|terms|rest|boxes)\./.test(path)),"手机只读分享无须下载检索目录");
+    release();
+    await page.tap("#library [data-game]");
+    await page.waitForSelector("#detail[open]");
+    assert.equal(await page.textContent("#detail-title"),titles[0]);
+    await page.tap("#detail .close");
+    await page.tap('#library [data-action="copy"]');
+    await page.waitForSelector("html[data-library=local] .switch-board");
+    assert.deepEqual(await page.locator("#library [data-game]").evaluateAll(nodes=>nodes.map(n=>n.title)),titles);
+    assert.equal(new URL(page.url()).hash,"");
+    await full(page);
+  });
+  if (type !== "list") return;
+  // When a visitor opens details immediately the tail of the catalog may
+  // still be seconds away. Check a game outside the initial ranking.
+  await visit(url,/\/(?:top|rest)\./,async (page,release,requests) => {
+    const id = ids[1];
+    const tile = '#library [data-game="' + id + '"]:not([data-resolving])';
+    await page.waitForSelector(tile);
+    if (rest.extra?.rows.length) {
+      await page.tap(tile);
+      await page.waitForSelector("#detail[open]");
+      assert.equal(await page.textContent("#detail-title"),titles[1]);
+      await page.tap("#detail .close");
+      assert.ok(!requests.some(path=>/\/(top|rest|boxes)\./.test(path)));
+    }
+    release();
+    await page.tap('#library [data-action="close"]');
+    await full(page);
+  });
+  await visit(url,/\/cards-/,async (page,release) => {
+    await full(page);
+    await page.waitForFunction(() => !document.querySelector("#library [data-resolving]"));
+    assert.deepEqual(await page.locator("#library [data-game]").evaluateAll(nodes=>nodes.map(n=>n.title)),titles);
+    release();
+  });
+  await visit(url,/^never$/,async page => {
+    await page.waitForSelector('#library [data-game]:not([data-resolving])');
+    await page.setViewportSize({width:1280,height:800});
+    await full(page);
+    await page.waitForSelector("#query");
+    assert.equal(await page.textContent("#library .library-title"),board.title);
+    await page.tap('#library [data-action="close"]');
+    await page.waitForSelector("#results .record");
+  });
+  // A large board should not fan out into hundreds of requests.
+  const many = top.id.slice(0,60);
+  const big = await makeShareURL({type,title:"多款",groups:[many]},base);
+  await visit(big,/^never$/,async (page,release,requests) => {
+    await full(page);
+    await page.waitForFunction(n => document.querySelectorAll("#library [data-game]:not([data-resolving])").length === n,many.length);
+    assert.ok(requests.filter(path=>path.includes("/cards-")).length<=24);
+  });
+}
+
+async function tapDraw() {
+  // The pre-rendered homepage can receive a real tap before app.js arrives.
+  await visit(base,/\/app\.js$/,async (page,release) => {
+    await page.tap("#random",{timeout:1500});
+    await page.tap("#draw-wait button");
+    assert.equal(await page.getAttribute("#random","aria-busy"),null);
+    await page.tap("#random");
+    await page.waitForSelector("#draw-wait:not([hidden])");
+    release();
+    await page.waitForSelector("#draw[open]");
+    await page.tap("#draw .draw-close");
+    await full(page);
+  },null,"commit");
+  await visit(base,/\/(?:top|rest)\./,async (page,release) => {
+    await page.tap("#random");
+    await page.waitForSelector("#draw[open]",{timeout:2000});
+    const first = await page.textContent("#draw-title");
+    assert.ok(first && !first.startsWith("BGG #"));
+    assert.notEqual(await page.getAttribute("html","data-index"),"full");
+    await page.tap(".draw-skip");
+    await page.tap(".draw-another");
+    await page.waitForSelector('#draw[data-phase="playing"]');
+    await page.tap(".draw-skip");
+    await page.tap(".draw-details");
+    await page.waitForSelector("#detail[open]");
+    release();
+    await full(page);
+  });
+  await visit(base,/(?:\/top\.|\/rest\.|\/draw\.js)/,async (page,release,requests) => {
+    await page.waitForSelector("#random:enabled");
+    assert.ok(!requests.some(s=>s.endsWith("/draw.js") || s.endsWith("/share.js") || s.includes("cards-")));
+    await page.tap("#random");
+    await page.waitForSelector('#random[aria-busy="true"]',{timeout:750});
+    await page.waitForSelector("#draw-wait:not([hidden])",{timeout:750});
+    assert.ok(requests.some(s=>s.endsWith("/draw.js")),"数据等待期间并行加载书架");
+    release();
+    await page.waitForSelector("#draw[open]");
+    assert.equal(await page.locator("#random[aria-busy=true]").count(),0);
+    await page.tap("#draw .draw-close");
+    await full(page);
+  });
+  await visit(base,/\/draw\.js/,async (page,release) => {
+    await full(page);
+    await page.tap("#random");
+    await page.tap("#draw-wait button");
+    release();
+    await full(page);
+    await page.waitForSelector("#random:enabled");
+    await page.tap("#help");
+    await page.tap("#guide .close");
+    assert.equal(await page.locator("dialog[open]").count(),0);
+    await page.tap("#random");
+    await page.waitForSelector("#draw[open]");
+  });
+  await visit(base,/\/shelf-/,async (page,release) => {
+    await page.tap("#random");
+    await full(page);
+    await page.waitForSelector("#draw[open]",{timeout:1500});
+    release();
+  });
+  // A draw module can hang without raising an import error.
+  await visit(base,/\/draw\.js$/,async (page,release) => {
+    await full(page);
+    await page.tap("#random");
+    await page.waitForSelector("#detail[open] #detail-title");
+    assert.equal(await page.locator("#draw[open]").count(),0);
+    release();
+    await page.tap("#detail .close");
+    await page.tap("#random");
+    await page.waitForSelector("#draw[open]");
+  });
+  // Simulate missing capabilities, not just a user-agent string.
+  for (const limitation of ["modal","canvas","worker"]) {
+    await visit(base,/^never$/,async page => {
+      await full(page);
+      await page.tap("#random");
+      if (limitation !== "canvas") {
+        await page.waitForSelector("#draw[open] canvas");
+        await page.tap("#draw .draw-skip");
+        await page.tap("#draw .draw-details");
+      }
+      await page.waitForSelector("#detail[open] #detail-title");
+      await page.tap("#detail .close");
+      assert.equal(await page.locator("dialog[open]").count(),0);
+    },page => page.addInitScript(mode => {
+      if (mode === "modal") {
+        delete HTMLDialogElement.prototype.showModal;
+        delete HTMLDialogElement.prototype.close;
+        delete Array.prototype.at;
+      } else if (mode === "worker") {
+        window.Worker = class { constructor() { throw new DOMException("Blocked","SecurityError"); } };
+      } else {
+        delete window.ResizeObserver;
+        HTMLCanvasElement.prototype.getContext = () => null;
+      }
+    },limitation));
+  }
+}
+
+try {
+  const select = process.argv[3];
+  if (select !== "draw") {
+    await shared("list");
+    await shared("tier");
+    console.log("清单、夯拉榜在检索索引和本地库未就绪时可读，详情和存副本通过。");
+  }
+  if (select !== "share") {
+    await tapDraw();
+    console.log("手机点随机后立即反馈，目录和书架可并行加载。");
+  }
+  assert.deepEqual(errors,[]);
+} finally {
+  await browser.close();
+  server.closeAllConnections();
+  server.close();
+}

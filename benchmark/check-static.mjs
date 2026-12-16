@@ -67,7 +67,18 @@ try {
   assert.deepEqual((await readdir(root)).sort(),["_headers","assets","index.html","llms.txt"]);
   const parts = ["top","rest","terms",...(meta.boxes ? ["boxes"] : [])].sort();
   assert.deepEqual(Object.keys(urls).sort(),parts);
-  assert.equal((await readdir(bucket)).length, parts.length);
+  const {cardFiles,shelfFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
+  assert.equal((await readdir(bucket)).length, parts.length + cardFiles.count + shelfFiles.count);
+  for (const [name,{count,prefix}] of [["cards",cardFiles],["shelf",shelfFiles]]) {
+    const raw = [];
+    for (let i = 0; i < count; i++) {
+      const url = prefix + i + ".json";
+      const body = await readFile(join(bucket,basename(url)));
+      raw.push(brotliDecompressSync(body));
+      files.set(url,body);
+    }
+    assert.equal(prefix,base + name + "-" + hash(Buffer.concat(raw)) + "-");
+  }
   for (const [name,url] of Object.entries(urls)) {
     const body = await readFile(join(bucket,basename(url)));
     const raw = brotliDecompressSync(body);
@@ -170,6 +181,11 @@ try {
   assert.equal(await page.locator("#picture img").count(),1);
   assert.equal(await page.inputValue("#share-link"),link);
   assert.deepEqual(prints,[file,file]);
+  const guest = await ctx.newPage();
+  await guest.goto(link,{waitUntil:"domcontentloaded"});
+  await guest.waitForSelector('#library [data-game]:not([data-resolving]) .book-pic.loaded img');
+  assert.ok(calls.some(url=>url.startsWith(cardFiles.prefix)));
+  await guest.close();
   assert.deepEqual(errors,[]);
   console.log("同一份清单跨域封面首次失败可保存，重试补齐，分享链接不变。");
 } finally {

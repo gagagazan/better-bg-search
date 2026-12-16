@@ -3,6 +3,7 @@ import {existsSync} from "node:fs";
 import {mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {parseArgs} from "node:util";
+import {brotliCompressSync, constants} from "node:zlib";
 import {hash} from "./serve.mjs";
 import {Search} from "./engine.js";
 import {pairs, simplified, simplifiedTitle} from "./han.js";
@@ -36,6 +37,56 @@ const exported = join(tmp, "export");
 const site = join(tmp, "site");
 const source = file => readFile(new URL(file, import.meta.url), "utf8");
 const read = async key => JSON.parse(await readFile(join(exported, key + ".json")));
+
+// Share URLs only contain IDs. Resolve the visible tiles directly, without
+// downloading the search columns, and without one request per identifiable ID.
+// Regenerate from the verified site inputs even on a UI-only rebuild.
+async function entryFiles(dir, index, urls) {
+  const {meta,top,rest} = index;
+  const buckets = Array.from({length:Math.ceil(meta.total / 360)},() => ({}));
+  const shelves = Array.from({length:Math.max(1,Math.floor(meta.details/80))},() => []);
+  const eligible = [];
+  function add(data, i) {
+    const id = data.id[i];
+    const pack = index.pack(data,i);
+    const card = [data.name[i]];
+    if (data.display[i] || pack != null) card.push(data.display[i] || null);
+    if (pack != null) card.push(pack);
+    buckets[id % buckets.length][id] = card;
+    if (data === top ? !index.missing.has(i) : data.slot?.[i]) {
+      card[4] = eligible.length % shelves.length;
+      eligible.push(id);
+    }
+  }
+  top.id.forEach((_,i) => add(top,i));
+  rest?.id.forEach((_,i) => add(rest,i));
+  if (eligible.length !== meta.details) throw new Error("抽取范围与玩法详情数不符");
+  for (const key of Object.keys(urls)) if (key.startsWith("thumb-")) {
+    for (const [id,url] of Object.entries(await read(key))) {
+      const card = buckets[id % buckets.length][id];
+      if (card && card[2] === +key.slice(6)) card[3] = url;
+    }
+  }
+  const cardFiles = await writeParts(dir,"cards",buckets);
+  if (!eligible.length) return {cardFiles};
+  // Stripe the entire eligible population across shelves. Pick a global
+  // ordinal first, so a short last shelf cannot bias the winning odds.
+  index.resolve(eligible,true).forEach((row,i) => {
+    row.thumb = buckets[row.id % buckets.length][row.id][3];
+    shelves[i % shelves.length].push(row);
+  });
+  return {cardFiles,shelfFiles:await writeParts(dir,"shelf",shelves)};
+}
+
+async function writeParts(dir, name, parts) {
+  const files = parts.map(part => Buffer.from(JSON.stringify(part)));
+  const prefix = name + "-" + hash(Buffer.concat(files)) + "-";
+  for (const [i,bytes] of files.entries()) {
+    const data = external ? brotliCompressSync(bytes,{params:{[constants.BROTLI_PARAM_QUALITY]:5}}) : bytes;
+    await writeFile(join(dir,prefix + i + ".json"),data);
+  }
+  return {prefix:(external || "./data/") + prefix, count:files.length};
+}
 async function replace(dir, path) {
   const backup = join(tmp, "old-site");
   if (existsSync(path)) {
@@ -67,6 +118,7 @@ try {
   const dataDir = external ? ".data/web-r2" : join(site, "data");
   await mkdir(dataDir, {recursive:true});
   const urls = {}, sizes = {};
+  let tail;
   for (const file of (await readdir(exported)).sort()) {
     if (file === "meta.json") continue;
     const key = file.slice(0, -5);
@@ -77,6 +129,7 @@ try {
       for (const char of text.match(/\p{Script=Han}/gu) ?? []) used.add(char);
       if (key !== "terms") {
         const part = key === "top" ? top : JSON.parse(text);
+        if (key === "rest") tail = part;
         let changed = false;
         for (const [i, title] of Object.entries(part.display)) {
           const display = simplifiedTitle(title);
@@ -107,7 +160,11 @@ try {
   }
   const linkedCovers = (!args.preview && !!urls["thumb-0"]) || undefined;
   if (args["linked-covers"] && !linkedCovers) throw new Error("未找到封面索引");
-  const initial = new Search(top, meta, terms).page({});
+  const index = new Search(top, meta, terms);
+  const initial = index.page({});
+  if (tail) index.complete(tail);
+  if (urls.boxes) index.setBoxes(await read("boxes"));
+  const {cardFiles,shelfFiles} = await entryFiles(dataDir,index,urls);
   // Keep the variants of any character the user can find, in either direction.
   const query = await source("query.js");
   for (const c of query.match(/\p{Script=Han}/gu)) used.add(c);
@@ -172,7 +229,7 @@ try {
   const previewHost = args["preview-host"];
   if (previewHost && (!args.preview || !/^192\.168\.\d+\.\d+$/.test(previewHost)))
     throw new Error("仅本地预览可指定局域网分享地址");
-  const config = JSON.stringify({meta, urls, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
+  const config = JSON.stringify({meta, urls, cardFiles, shelfFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
   const blocks = {
     repository: "https://github.com/gagagazan/better-bg-search",
     style: await source("style.css") + await source("themes/A.css"),

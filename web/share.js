@@ -341,6 +341,35 @@ export async function readShareURL(url = location.href) {
   return hash.startsWith("#s=") ? decode(hash.slice(3)) : null;
 }
 
+// Cap requests on large boards. Each group can paint its tiles immediately.
+const previewLimit = 24;
+export function previewCards(ids, files, show) {
+  const batches = new Map();
+  for (const id of ids) {
+    const group = id % files.count;
+    if (!batches.has(group)) {
+      if (batches.size >= previewLimit) continue;
+      batches.set(group,[]);
+    }
+    batches.get(group).push(id);
+  }
+  const more = ids.length > previewLimit;
+  const requests = Array.from(batches,async ([group,requested]) => {
+    const data = await fetch(files.prefix + group + ".json",{priority:"high"})
+      .then(res => res.ok ? res.json() : null).catch(() => null);
+    if (!data) return;
+    const cards = [];
+    for (const id of requested) {
+      if (!Array.isArray(data[id])) continue;
+      const [name,display,pack,thumb,shelf] = data[id];
+      if (typeof name !== "string" || display && typeof display !== "string") continue;
+      cards.push({id,name,display,pack,thumb,shelf});
+    }
+    if (cards.length) show(cards);
+  });
+  return more ? null : Promise.all(requests);
+}
+
 // The generated URL is ASCII. A single version 40-L code holds at most
 // 2,953 bytes in byte mode. Check before resolving thousands of game names.
 export const fitsQR = url => String(url).length <= 2953;

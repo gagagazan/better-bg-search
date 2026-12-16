@@ -145,7 +145,7 @@ function tokenize(query, terms) {
   let token = "", quoted = false;
   const flush = () => {
     // Only !x is reserved. Keep bare "x" available as a name search.
-    if (token) tokens.push(tokens.at(-1) === "!" && /^(x|exp)$/i.test(token) ? "扩展" : token);
+    if (token) tokens.push(tokens[tokens.length-1] === "!" && /^(x|exp)$/i.test(token) ? "扩展" : token);
     token = "";
   };
   for (const c of input) {

@@ -32,7 +32,9 @@ async function open(url = base, small = false, options = {}) {
     }});
   });
   await page.goto(url);
-  await ready(page);
+  if (small && new URL(url).hash.startsWith("#s="))
+    await page.waitForSelector("#library [data-game]:not([data-resolving])");
+  else await ready(page);
   return page;
 }
 const ready = page => page.waitForSelector('html[data-index=full] #results[aria-busy=false]',{state:"attached"});
@@ -143,12 +145,13 @@ try {
   assert.ok(!trace.some(url=>/\/(library|collection|vault|transfer|share)[^/]*\.js/.test(url)));
   const games = await ids(page,".record");
   const [a,b,c] = games;
-  await query(page,"排名>10000");
+  // The supplemental catalog can include games below rank 10,000.
+  await query(page,"!有详情");
   assert.ok(await page.isDisabled("#random"));
   await query(page,"排名:6168");
   const meta = await page.evaluate(()=>JSON.parse(document.querySelector("#config").textContent).meta);
   if (meta.missingDetails.includes(6167)) assert.ok(await page.isDisabled("#random"));
-  await query(page,"排名:1|排名>10000");
+  await query(page,"排名:1|!有详情");
   await click(page,"#order");
   await click(page,'[data-sort="-average"]');
   await ready(page);

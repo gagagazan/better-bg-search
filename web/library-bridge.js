@@ -117,10 +117,11 @@ export function attachLibrary(app) {
     job.sent = part;
     app.worker.postMessage({type:"resolve", request:id, ids:job.ids, details:job.details});
   }
-  function resolve(ids, details = false) {
+  function resolve(ids, details = false, onPartial) {
     if (!ids.length || app.failed) return Promise.resolve([]);
+    if (!root.dataset.index) app.resumeSearch();
     return new Promise(done => {
-      jobs.set(++ticket, {ids, details, done});
+      jobs.set(++ticket, {ids, details, done, onPartial});
       dispatch(ticket,jobs.get(ticket));
     });
   }
@@ -131,6 +132,7 @@ export function attachLibrary(app) {
     const job = jobs.get(request);
     if (!job) return;
     if (partial && rows.length < job.ids.length && !app.failed && app.tail) {
+      if (rows.length) job.onPartial?.(rows);
       if (root.dataset.index !== "full") app.more();
       return;
     }
@@ -147,12 +149,15 @@ export function attachLibrary(app) {
       history.replaceState(null,"",location.pathname + location.search);
       app.syncURL();
     }
+    app.resumeSearch();
   }
-  async function run(action) {
+  async function run(action, readOnly = false) {
     try {
-      editor ??= Promise.all([storage(), import("./library.js")]).then(([db, module]) =>
-        instance = module.mountLibrary({...app, resolve, release, decorate, db}));
-      await action(await editor);
+      editor ??= import("./library.js").then(module =>
+        instance = module.mountLibrary({...app, resolve, release, decorate, storage}));
+      const [lib,db] = await Promise.all([editor, readOnly ? null : storage()]);
+      if (db) lib.connect(db);
+      await action(lib);
     } catch (error) {
       if (!instance) editor = null;
       app.error(instance ? error.message : "我的桌游加载失败，请重新加载页面。");
@@ -165,8 +170,7 @@ export function attachLibrary(app) {
       return false;
     }
     const url = location.href;
-    run(lib => { if (url === location.href) return lib.readShare(url); });
-    return true;
+    return run(lib => { if (url === location.href) return lib.readShare(url); },true);
   }
   mine.onclick = () => run(lib => lib.toggle());
   document.addEventListener("click", event => {

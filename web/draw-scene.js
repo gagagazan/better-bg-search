@@ -145,7 +145,7 @@ export function shelfView(slots,w,h) {
   const spines=slots.map(({i,x,span,scale,box})=>({
     i,x:x+w/2-span/2,y:.65*h-box.h*scale,width:span,height:box.h*scale
   })).sort((a,b)=>a.x-b.x);
-  const first=spines[0],last=spines.at(-1),pad=Math.min(32,w*.065);
+  const first=spines[0],last=spines[spines.length-1],pad=Math.min(32,w*.065);
   return {spines,w,min:Math.min(0,w-pad-last.x-last.width),max:Math.max(0,pad-first.x)};
 }
 

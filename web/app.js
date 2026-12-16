@@ -7,8 +7,19 @@ import {attachLibrary} from "./library-bridge.js";
 const $ = selector => document.querySelector(selector);
 const html = document.documentElement;
 const config = $("#config");
-const {meta, urls, coverBase, linkedCovers, previewHost} = config.data ?? JSON.parse(config.textContent);
-const worker = new Worker(new URL("./worker.js", import.meta.url), {type:"module"});
+const {meta, urls, cardFiles, shelfFiles, coverBase, linkedCovers, previewHost} = config.data ?? JSON.parse(config.textContent);
+function searchWorker() {
+  try {
+    return new Worker(new URL("./worker.js", import.meta.url), {type:"module"});
+  } catch {
+    // Some embedded browsers refuse to create a Worker. Keep the same
+    // asynchronous protocol locally so this cannot disable the entire page.
+    const {port1,port2} = new MessageChannel();
+    import("./worker.js").then(({receive}) => { port2.onmessage = receive; }, () => failure("worker"));
+    return port1;
+  }
+}
+const worker = searchWorker();
 const input = $("#query"), results = $("#results"), popup = $("#popup"), suggest = $("#suggestions");
 const randomButton = $("#random");
 let terms = {}, sequence = 0, current, composing = false, waitingForId, waitingForBoxes;
@@ -28,7 +39,7 @@ const preview = !!urls["thumb-0"] && localPreviewHost;
 const hasCovers = preview || linkedCovers || !!coverBase;
 const defaultOrder = "rank";
 const library = attachLibrary({
-  worker, syncURL, toggleFilter, showDetail, showModal, coverURL, showCover,
+  worker, syncURL, toggleFilter, showDetail, showModal, coverURL, showCover, cardFiles, shelfRows, resumeSearch,
   shareHost:preview && previewHost,
   get query() { return state.q; },
   get failed() { return failures.has("top") || failures.has("worker"); },
@@ -90,11 +101,12 @@ function failure(part) {
     }
     return;
   }
+  if (!drawIntent?.early) endDraw();
   library.failed();
   loading.delete(part);
   failures.add(part);
   html.removeAttribute("data-wait");
-  randomButton.disabled = !current?.randomCount;
+  randomButton.disabled = !!drawIntent || (!current?.randomCount && !canDrawEarly());
   $("#progress").hidden = true;
   if (!current && (state.q || state.page !== 1 || state.sort !== defaultOrder)) results.replaceChildren();
   status(part === "rest" ? "其余目录加载失败，当前只能检索已载入的条目。" :
@@ -110,6 +122,22 @@ async function fetchData(url, priority = "auto") {
   return response;
 }
 
+let dictionary;
+function loadTerms() {
+  return dictionary ??= fetchData(urls.terms).then(res => res.json()).then(data => terms = data)
+    .catch(error => { dictionary = null; throw error; });
+}
+
+// A mobile visitor may just read or forward a shared board. Only start the
+// search downloads when the catalog is visible or needed for a lookup.
+function resumeSearch() {
+  if (!current && !location.hash && html.hasAttribute("data-wait")) {
+    html.removeAttribute("data-wait");
+    observeCovers();
+  }
+  if (!html.dataset.index && !failures.has("top")) load("top","low");
+}
+
 async function load(part, priority = part === "rest" ? "low" : "high") {
   if (!urls[part] || loading.has(part)) return;
   loading.add(part);
@@ -117,10 +145,9 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
     const [bytes, labels] = await Promise.all([
       fetchData(urls[part], priority)
         .then(response => part === "top" ? response.arrayBuffer() : response.blob()),
-      part === "top" ? fetchData(urls.terms).then(response => response.json()) : null,
+      part === "top" ? loadTerms() : null,
     ]);
     if (labels) {
-      terms = labels;
       // A shared link may contain an English tag before its dictionary loads.
       if (state.q) controls();
       refreshTagOptions();
@@ -203,7 +230,7 @@ async function showCover(button) {
   const id = button.closest("[data-id]").dataset.id;
   let image = button.querySelector("img");
   if (image?.hasAttribute("src")) return;
-  const url = await coverURL(id, button.dataset.pack, image?.dataset.src);
+  const url = await coverURL(id, button.dataset.pack, image?.dataset.src || button.dataset.thumb);
   if (!button.isConnected || !url) return;
   if (!image) {
     image = new Image();
@@ -246,6 +273,7 @@ function send(query) {
 }
 function submit(random = false, previousId) {
   hideDrawHint();
+  if (!random) endDraw();
   // Keep just the newest input if the worker has not returned the previous result.
   const request = {...state, random, previousId, sequence:++sequence};
   waitingForBoxes = false;
@@ -256,9 +284,11 @@ function submit(random = false, previousId) {
     controls();
     syncURL();
     if (!current && !initial) html.dataset.wait = "";
-    if (!current && initial) html.removeAttribute("data-wait");
+    if (!current && initial && !location.hash.startsWith("#s=")) html.removeAttribute("data-wait");
   }
-  randomButton.disabled = true;
+  // A cold homepage already shows real games. Accept a tap while the first
+  // search is still in flight, without replacing that search in the worker.
+  randomButton.disabled = random || !!current || !initial || !meta.details;
   results.setAttribute("aria-busy", "true");
 }
 function update(q, typing = false) {
@@ -274,6 +304,7 @@ function update(q, typing = false) {
 }
 
 function invalid(message) {
+  endDraw();
   html.removeAttribute("data-wait");
   results.setAttribute("aria-busy", "false");
   current = null;
@@ -336,7 +367,84 @@ function draw(rows, active, seeded) {
   observeCovers();
 }
 
-let picker, hintTimer, hintSeen;
+let picker, hintTimer, hintSeen, drawIntent, lastShelf;
+const drawWait = $("#draw-wait");
+const queuedTap = !drawWait.hidden;
+if (queuedTap) drawWait.querySelector("button").click();
+function canDrawEarly() {
+  return shelfFiles && !state.q.trim() && html.dataset.index !== "full";
+}
+function endDraw() {
+  if (!drawIntent) return;
+  drawIntent.controller?.abort();
+  clearTimeout(drawIntent.timer);
+  drawIntent = null;
+  drawWait.hidden = true;
+  randomButton.removeAttribute("aria-busy");
+  randomButton.disabled = current ? !current.randomCount || current.pending : !canDrawEarly();
+}
+// Before the catalog is complete, one small static file contains the chosen
+// game and its neighbours. Pick across all eligible games, not across files.
+async function firstShelf(intent, previousId) {
+  const omit = previousId && meta.details > 1 ? lastShelf?.get(previousId) : undefined;
+  let slot = Math.floor(Math.random() * (meta.details - (omit == null ? 0 : 1)));
+  if (omit != null && slot >= omit) slot++;
+  const group = slot % shelfFiles.count, index = Math.floor(slot / shelfFiles.count);
+  intent.controller = new AbortController();
+  const timeout = setTimeout(() => intent.controller.abort(),2500);
+  try {
+    const rows = await shelfRows(group,intent.controller.signal);
+    if (!Array.isArray(rows) || !rows[index]?.id || rows[index].id === previousId) return;
+    if (drawIntent !== intent) return;
+    lastShelf = new Map(rows.map((row,i) => [row.id,group + i*shelfFiles.count]));
+    rows.unshift(...rows.splice(index,1));
+    return rows.slice(0,56);
+  } finally {
+    clearTimeout(timeout);
+    intent.controller = null;
+  }
+}
+async function shelfRows(group,signal) {
+  if (!Number.isInteger(group) || group < 0 || group >= shelfFiles.count) return;
+  const [rows] = await Promise.all([
+    fetch(shelfFiles.prefix + group + ".json",{signal,priority:"high"})
+      .then(res => res.ok ? res.json() : null),
+    loadTerms(),
+  ]);
+  return rows;
+}
+async function startDraw(previousId) {
+  if (drawIntent) return;
+  if (!hintSeen) rememberDraw();
+  hideDrawHint();
+  randomButton.disabled = true;
+  randomButton.setAttribute("aria-busy","true");
+  const intent = drawIntent = {
+    early:canDrawEarly(),
+    // Start the whole module graph on the tap, not in three network rounds.
+    module:Promise.all([import("./draw.js"),import("./draw-scene.js"),import("./draw-controls.js"),
+      import("./draw-box.js"),import("./draw-geometry.js"),import("./draw-surface.js")])
+      .then(([module]) => module, () => null),
+    timer:previousId ? null : setTimeout(() => { drawWait.hidden = false; },160),
+  };
+  if (intent.early) {
+    const rows = await firstShelf(intent,previousId).catch(() => null);
+    if (drawIntent !== intent) return;
+    if (rows) return openDraw({rows,randomCount:meta.details,sequence,previousId});
+    intent.early = false;
+  }
+  if (failures.delete("rest")) load("rest","high");
+  if (current) submit(true,previousId);
+  else if (failures.size) endDraw();
+  else {
+    intent.waitForTop = true;
+    intent.previousId = previousId;
+  }
+}
+drawWait.querySelector("button").onclick = () => {
+  submit();
+  randomButton.focus({preventScroll:true});
+};
 function hideDrawHint() {
   if (!hintTimer) return;
   clearTimeout(hintTimer);
@@ -369,15 +477,19 @@ async function openDraw({rows, randomCount, sequence:ticket, previousId}) {
   // A closed dialog must stay closed if a reroll or module arrives late.
   const live = () => ticket === sequence && (previousId
     ? picker?.isWaiting(previousId) || $("#detail[open] #reroll")?.dataset.previous === String(previousId)
-    : !$("dialog[open]"));
-  if (!live()) return;
+    : drawIntent && !$("dialog[open]"));
+  if (!live()) return endDraw();
+  let timeout;
   try {
-    const {createPicker} = await import("./draw.js");
+    const module = await Promise.race([drawIntent.module,
+      new Promise(resolve => { timeout = setTimeout(() => resolve(null),2500); })]);
     if (!live()) return;
+    if (!module) throw new Error("书架资源暂不可用");
+    const {createPicker} = module;
     picker ??= createPicker({
       coverURL, showModal, showDetail,
       resolve:ids => library.resolve(ids, true),
-      again:id => submit(true, id),
+      again:startDraw,
     });
     $("#detail").close();
     picker.play(rows, randomCount);
@@ -390,6 +502,9 @@ async function openDraw({rows, randomCount, sequence:ticket, previousId}) {
     if (ticket !== sequence || $("dialog[open]:not(#draw,#detail)")) return;
     picker?.close();
     showDetail(rows[0], randomCount > 1);
+  } finally {
+    clearTimeout(timeout);
+    if (ticket === sequence) endDraw();
   }
 }
 
@@ -413,7 +528,9 @@ function paint(data) {
   if (pending && !failures.has("rest")) load("rest");
   if (data.random) {
     if (!pending && rows.length) openDraw(data);
-    randomButton.disabled = pending || !rows.length;
+    else if (failures.has("rest")) return failure("rest");
+    else if (!pending) endDraw();
+    if (!drawIntent) randomButton.disabled = pending || !rows.length;
     results.setAttribute("aria-busy", String(pending));
     return;
   }
@@ -427,7 +544,7 @@ function paint(data) {
   layout.sync();
   if ($("#coverage").open) renderCounts();
   html.removeAttribute("data-wait");
-  randomButton.disabled = !data.randomCount || pending;
+  randomButton.disabled = !!drawIntent || !data.randomCount || pending;
   drawHint(data);
   // Begin local preview
   if (previewDraw && !randomButton.disabled) {
@@ -460,6 +577,10 @@ function paint(data) {
   }
   results.setAttribute("aria-busy", String(pending));
   results.dataset.sequence = data.sequence;
+  if (drawIntent?.waitForTop && !pending) {
+    if (data.randomCount) submit(true,drawIntent.previousId);
+    else endDraw();
+  }
 }
 
 worker.onmessage = ({data}) => {
@@ -472,6 +593,8 @@ worker.onmessage = ({data}) => {
       return;
     }
     html.dataset.index = data.part === "rest" || !urls.rest ? "full" : "top";
+    // A warm worker can beat a cold shelf request. Reuse the full local pool.
+    if (html.dataset.index === "full") drawIntent?.controller?.abort();
     library.ready();
     layout.covers();
     return;
@@ -492,13 +615,45 @@ worker.onerror = () => failure("worker");
 
 function showModal(dialog) {
   hideDrawHint();
+  if (drawIntent && dialog.id !== "draw" && dialog.id !== "detail") endDraw();
   // Capture the actual scrollbar before locking. Overlay scrollbars take no
   // space, and opening another dialog over this one must keep the first gap.
   if (!$("dialog[open]")) {
     const gap = Math.max(0,innerWidth - html.clientWidth);
     document.body.style.setProperty("--modal-gutter",gap + "px");
   }
-  dialog.showModal();
+  if (typeof dialog.showModal === "function") {
+    try {
+      dialog.showModal();
+      if (dialog.open) return;
+    } catch { /* Some embedded views expose the API but reject the call. */ }
+  }
+  // Keep the picker and its detail fallback usable without native dialogs.
+  const layer = document.createElement("div"), previous = document.activeElement;
+  layer.className = "dialog-layer";
+  dialog.before(layer);
+  layer.append(dialog);
+  dialog.setAttribute("role","dialog");
+  dialog.setAttribute("aria-modal","true");
+  dialog.tabIndex = -1;
+  dialog.setAttribute("open","");
+  dialog.open = true;
+  dialog.close = () => {
+    if (!dialog.open) return;
+    dialog.open = false;
+    dialog.removeAttribute("open");
+    layer.replaceWith(dialog);
+    delete dialog.close;
+    if (!dialog.close) dialog.close = () => {};
+    previous?.focus({preventScroll:true});
+    dialog.dispatchEvent(new Event("close"));
+  };
+  const cancel = () => {
+    if (dialog.dispatchEvent(new Event("cancel",{cancelable:true}))) dialog.close();
+  };
+  layer.onclick = e => { if (e.target === layer) cancel(); };
+  layer.onkeydown = e => { if (e.key === "Escape") cancel(); };
+  dialog.focus({preventScroll:true});
 }
 
 function showDetail(row, reroll = false) {
@@ -511,7 +666,11 @@ function showDetail(row, reroll = false) {
   if (!dialog.open) showModal(dialog);
   else dialog.querySelector("#reroll, .close").focus({preventScroll:true});
   dialog.scrollTop = 0;
-  if (picture) showCover(dialog.querySelector(".detail-cover"));
+  if (picture) {
+    const cover = dialog.querySelector(".detail-cover");
+    if (row.thumb) cover.dataset.thumb = row.thumb;
+    showCover(cover);
+  }
 }
 
 let copyTimer;
@@ -860,7 +1019,7 @@ document.addEventListener("click", event => {
   if (button.matches(".copy-name")) return copyName(button);
   if (button.id === "reroll") {
     button.disabled = true;
-    return submit(true, +button.dataset.previous);
+    return startDraw(+button.dataset.previous);
   }
   const data = button.dataset;
   if (data.filter) return showMenu(button);
@@ -875,6 +1034,7 @@ document.addEventListener("click", event => {
   if (button.matches(".close")) button.closest("dialog").close();
 });
 for (const dialog of document.querySelectorAll("dialog")) {
+  if (!dialog.close) dialog.close = () => {};
   dialog.addEventListener("click", event => {
     if (event.target !== dialog) return;
     const bounds = dialog.getBoundingClientRect();
@@ -913,10 +1073,7 @@ $("#home").onclick = event => {
   update("");
 };
 $("#exclude").onchange = event => toggleFilter("!扩展", "", event.target.checked);
-randomButton.onclick = () => {
-  if (!hintSeen) rememberDraw();
-  submit(true);
-};
+randomButton.onclick = () => startDraw();
 function showGuide() {
   hideOptions();
   hideMenu();
@@ -934,6 +1091,7 @@ $("#next").onclick = () => changePage(state.page + 1);
 $("#prev").onclick = () => changePage(state.page - 1);
 $("#jump").onsubmit = event => { event.preventDefault(); changePage(+$("#jump input").value); };
 window.addEventListener("hashchange", () => {
+  endDraw();
   if (!library.route()) { state = readState(); submit(); }
 });
 window.addEventListener("resize", () => {
@@ -942,6 +1100,13 @@ window.addEventListener("resize", () => {
 
 if (input.value && document.activeElement === input) state.q = correctInput();
 submit();
-load("top");
-library.route();
+const openingShare = library.route();
+if (openingShare) {
+  $("#progress").textContent = "正在打开分享…";
+  openingShare.then(() => {
+    $("#progress").textContent = "正在读取检索条件…";
+    if (!cardFiles || html.dataset.library !== "shared" || !$("#site").inert) resumeSearch();
+  });
+} else load("top");
+if (queuedTap && !location.hash && !state.q && !randomButton.disabled) startDraw();
 if (!html.hasAttribute("data-wait")) observeCovers();

@@ -14,8 +14,12 @@ async function session() {
   const ctx = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:"reduce"});
   ctx.setDefaultTimeout(6000);
   await ctx.route("**/*",route => {
-    if (route.request().url().startsWith(url) && route.request().method() === "GET") return route.continue();
-    problems.push("非本机静态读取 " + route.request().url());
+    const req = route.request();
+    if (req.url().startsWith(url) && req.method() === "GET") return route.continue();
+    // Exercise the linked-cover build without making external requests.
+    if (req.method() === "GET" && req.resourceType() === "image" && new URL(req.url()).origin === "https://cf.geekdo-images.com")
+      return route.abort();
+    problems.push("非本机静态读取 " + req.url());
     return route.abort();
   });
   await ctx.addInitScript(() => {

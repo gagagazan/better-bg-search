@@ -142,7 +142,10 @@ dialog,#popup,#suggestions {background:var(--surface);color:var(--text);border:1
 .players-hint {display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:baseline;font-size:14px}
 .players-hint dt {margin:0;color:var(--text);font-size:inherit;font-weight:500}
 .players-hint dd {color:var(--sub);font-weight:400}
-dialog {margin:auto;width:min(540px,100vw - 24px);max-height:88dvh;padding:28px;overflow:auto}
+dialog {margin:auto;width:min(540px,100vw - 24px);max-height:88vh;max-height:88dvh;padding:28px;overflow:auto}
+dialog:not([open]) {display:none}
+.dialog-layer {display:flex;position:fixed;inset:0;z-index:40;background:#161e1980;overscroll-behavior:contain;overflow:auto}
+.dialog-layer>dialog[open] {position:relative;inset:auto;margin:auto}
 dialog::backdrop {background:#161e1980}
 body:has(dialog[open]) {overflow:hidden;margin-inline-end:var(--modal-gutter,0px)}
 dialog h2 {font-size:21px;line-height:1.35;padding-right:36px;overflow-wrap:anywhere}
@@ -150,7 +153,7 @@ dialog .close {position:absolute;right:15px;top:15px;width:36px;height:36px;colo
 dialog p {font-size:14px;color:var(--sub);margin-top:9px;line-height:1.75}
 .original {font-size:14px;line-height:1.4;margin-top:6px;overflow-wrap:anywhere}
 /* Keep the title and navigation visible while the content scrolls. */
-dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 44px)}
+dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(100vw - 24px);max-height:calc(100vh - 44px);max-height:calc(100dvh - 44px)}
 .sheet[open] {display:flex;flex-direction:column}
 .sheet-head {display:flex;align-items:center;justify-content:space-between;
   padding:18px var(--pad) 10px;flex:none}
@@ -358,6 +361,13 @@ body {min-width:300px;background:var(--paper);padding-bottom:env(safe-area-inset
 .utilities .icon {width:21px;height:21px;stroke-width:1.7}
 #random,#help {font:inherit;color:var(--text);border:none;background:transparent;padding:0;border-radius:0}
 #random {position:relative}
+#random[aria-busy=true] {color:var(--accent);opacity:.65}
+#draw-wait {
+  position:fixed;z-index:25;left:50%;transform:translateX(-50%);bottom:max(22px,env(safe-area-inset-bottom));
+  background:var(--text);color:var(--paper);font-size:14px;display:flex;align-items:center;gap:18px;
+  width:max-content;max-width:90vw;border-radius:var(--radius);box-shadow:var(--shade);padding:0 16px;
+}
+#draw-wait button {color:inherit;min-height:44px;text-decoration:underline;text-underline-offset:4px}
 #random::after,#random::before {
   position:absolute;left:50%;top:calc(100% + 3px);z-index:3;pointer-events:none;
   opacity:0;visibility:hidden;transition:opacity .14s,visibility .14s;background:var(--text);

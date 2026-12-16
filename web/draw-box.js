@@ -156,7 +156,7 @@ export function loadCover(it,coverURL) {
       if(it.image || it.request!==token)return;
     }
     if(!it.image) {
-      const thumb=existing?.currentSrc || coverURL(id,pack);
+      const thumb=existing?.currentSrc || coverURL(id,pack,it.row.thumb);
       Promise.resolve(thumb).then(decode).catch(()=>{});
     }
     await decode(await coverURL(id,pack,"","large"));

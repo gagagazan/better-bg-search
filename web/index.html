@@ -50,7 +50,16 @@
       config.data = JSON.parse(config.textContent);
       const {top, terms} = config.data.urls;
       config.requests = new Map();
-      for (const url of [top, terms]) {
+      if (location.hash.startsWith("#s=")) {
+        // One round trip for the read-only view. Let its tiles start before
+        // fetching search data, especially on a cold mobile connection.
+        for (const name of ["share","collection","library","library-controls","library-forms"]) {
+          const link = document.createElement("link");
+          link.rel = "modulepreload";
+          link.href = "./assets/{{prefix}}" + name + ".js";
+          document.head.append(link);
+        }
+      } else for (const url of [top, terms]) {
         const request = fetch(url, {priority:url === top ? "high" : "auto"});
         request.catch(() => {}); // The module handles even failures that arrive before it loads.
         config.requests.set(url, request);
@@ -118,6 +127,30 @@
       </div>
     </div>
   </header>
+  <div id="draw-wait" role="status" hidden>正在准备书架…<button>取消</button></div>
+  <script>
+    // The homepage is usable before the module graph finishes downloading.
+    // Keep a single cancellable tap. Filtered links must first resolve the query.
+    if (!location.hash && document.getElementById("config").data.meta.details) {
+      const button = document.getElementById("random"), wait = document.getElementById("draw-wait");
+      button.disabled = false;
+      button.onclick = () => {
+        button.disabled = true;
+        button.setAttribute("aria-busy","true");
+        wait.hidden = false;
+        const timer = setTimeout(() => {
+          wait.firstChild.nodeValue = "加载较慢，可刷新或在浏览器中打开";
+        },6000);
+        wait.querySelector("button").onclick = () => {
+          clearTimeout(timer);
+          wait.hidden = true;
+          wait.firstChild.nodeValue = "正在准备书架…";
+          button.removeAttribute("aria-busy");
+          button.disabled = false;
+        };
+      };
+    }
+  </script>
   <div id="popup" role="dialog" aria-label="筛选与排序" hidden></div>
   <main class="frame">
     <section id="collection" aria-label="检索结果">

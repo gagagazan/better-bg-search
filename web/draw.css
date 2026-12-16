@@ -15,6 +15,9 @@
 #draw button:focus-visible {outline:2px solid currentColor;outline-offset:-4px}
 #draw button:active {opacity:.73}
 #draw .draw-stage {height:var(--stage-h);color:#fffaf0;position:relative;background:#382316;isolation:isolate;overflow:hidden}
+@supports not (height:1dvh) {
+  #draw .draw-stage {height:min(53vh,100vh - var(--cap-h) - 46px,450px)}
+}
 #draw .draw-header {
   position:absolute;inset:0 0 auto;display:flex;align-items:center;gap:7px;
   padding:9px 15px 44px 23px;pointer-events:none;

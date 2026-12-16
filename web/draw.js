@@ -1,4 +1,4 @@
-// Loaded on demand, after the worker chooses from the full set of eligible games.
+// Loaded on demand, in parallel with choosing an eligible game.
 import {animationTime,createScene,handTiming,timing} from "./draw-scene.js";
 import {prepare,loadCover,releaseCover} from "./draw-box.js";
 import {shelfControls} from "./draw-controls.js";
@@ -161,7 +161,8 @@ export function createPicker({coverURL,showModal,showDetail,again,resolve}) {
     pan=Math.max(view.min,Math.min(view.max,pan));
     redraw();
   }
-  new ResizeObserver(resize).observe(art);
+  if (typeof ResizeObserver === "undefined") window.addEventListener("resize",resize);
+  else new ResizeObserver(resize).observe(art);
   function playPhase(next,length,keyboard=false,explicit=false) {
     cancelAnimationFrame(frame);
     pointer=null;

@@ -50,6 +50,7 @@ npm run benchmark:personal-web -- --smoke
 
 - `npm run check:web` 把浏览器里的检索结果、排序顺序和资料缺失计数与本地 SQLite 逐项比对。
 - `npm run check:library` 验证多选清单、卡片配色、`@` 补全与组合检索，以及清单与夯拉榜的相互转换、备份和分享。
+- 已构建 `dist/` 时，可单独跑 `node benchmark/check-entry.mjs`。它会逐条核对分享标题与抽取范围，检查手机打开小清单时的请求、长清单的加载、首次点击和取消等待，并模拟浏览器无法使用弹窗、画布或 Worker 的情况。
 - `npm run check:tables` 验证评分、短评、分享范围，以及 XLSX 和 CSV 的下载、预览和导回。
 - `npm run check:searches` 验证「常用检索」的跨页通知、文件和文本备份、手机端恢复以及受限存储提示。
 - `npm run check:static` 在本机模拟跨域响应、压缩格式和封面加载失败后的重试。

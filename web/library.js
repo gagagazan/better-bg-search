@@ -19,27 +19,35 @@ export function mountLibrary(app) {
   const get = id => document.getElementById(id);
   const root = document.documentElement, panel = get("library"), dialog = get("manage");
   const mine = get("mine"), picking = get("picking"), mobile = matchMedia("(max-width:960px)");
-  const db = app.db;
+  let db, edit, controls, warning = "", preview;
   const cache = new Map(), visible = new Map();
   const ids = {list:local("list"), tier:local("tier")};
   let tab = local("tab") || "list", shared, target, drawID = 0, toastTimer;
   let opener, previousFocus;
-  if (!Object.hasOwn(tabs,tab)) tab = "list";
+  if (!Object.prototype.hasOwnProperty.call(tabs,tab)) tab = "list";
   const toast = document.createElement("div");
   toast.id = "saved-note";
   toast.setAttribute("role","status");
   toast.hidden = true;
   document.body.append(toast);
-  const warning = db.temporary ? '<p class="warning">浏览器未允许本地保存。资料暂存在本页，请在离开前导出。</p>' : '';
-  const edit = forms({db, sheet, guard, done, select, open, show, backup,
-    rememberChoice(board) { if (panel.hidden && !target) select(board); }});
-  const controls = resultControls({edit, put, guard, decorate:app.decorate});
+  // A shared board is self-contained. Only opening personal tools or saving
+  // a copy needs the local database, which can be slow in embedded browsers.
+  function connect(vault) {
+    if (db) return;
+    db = vault;
+    if (db.temporary) warning = '<p class="warning">浏览器未允许本地保存。资料暂存在本页，请在离开前导出。</p>';
+    edit = forms({db, sheet, guard, done, select, open, show, backup,
+      rememberChoice(board) { if (panel.hidden && !target) select(board); }});
+    controls = resultControls({edit, put, guard, decorate:app.decorate});
+    db.listen(onStorage);
+  }
   function syncControls() {
+    if (!controls) return;
     if (target) controls.set(target.type,target);
     else if (shared || panel.hidden) controls.set(null);
     else controls.set(tab,current());
   }
-  const transfer = {db, sheet, guard, done, games, select, shareHost:app.shareHost,
+  const transfer = {get db() { return db; }, sheet, guard, done, games, select, shareHost:app.shareHost,
     currentList:() => shared ? null : ids.list,
     async catalog(ids) { await resolve(ids); return cache; }};
   async function backup() { (await import("./transfer.js")).backup(transfer); }
@@ -148,7 +156,10 @@ export function mountLibrary(app) {
     mine.setAttribute("aria-expanded",String(!panel.hidden));
     syncControls();
   }
-  mobile.addEventListener("change", place);
+  mobile.addEventListener("change", () => {
+    place();
+    if (shared && !mobile.matches) app.resumeSearch();
+  });
 
   function open(type = tab) {
     if (panel.hidden) {
@@ -173,7 +184,7 @@ export function mountLibrary(app) {
       shared = null;
       app.release();
       tab = local("tab") || "list";
-      if (!Object.hasOwn(tabs,tab)) tab = "list";
+      if (!Object.prototype.hasOwnProperty.call(tabs,tab)) tab = "list";
     }
     watcher.disconnect();
     drawID++;
@@ -186,11 +197,13 @@ export function mountLibrary(app) {
     }
   }
 
-  async function resolve(requested) {
+  function cacheRows(rows) {
+    for (const row of rows) cache.set(row.id,{...row,title:row.display || row.name});
+  }
+  async function resolve(requested, onPartial) {
     const missing = requested.filter(id => !cache.has(id));
     if (!missing.length) return;
-    const rows = await app.resolve(missing);
-    for (const row of rows) cache.set(row.id,{...row, title:row.display || row.name});
+    cacheRows(await app.resolve(missing,false,onPartial));
     for (const id of missing) if (!cache.has(id)) cache.set(id,{id, title:"BGG #" + id, missing:true});
   }
   async function games(board) {
@@ -204,8 +217,29 @@ export function mountLibrary(app) {
     }));
     return out;
   }
+  // Never leave tiles waiting indefinitely for a missing preview file.
+  async function briefly(request) {
+    let timer;
+    try {
+      return await Promise.race([request,new Promise(resolve => { timer = setTimeout(resolve,1800); })]);
+    } finally { clearTimeout(timer); }
+  }
+  let selection = 0;
   async function show(id) {
-    const [row] = await app.resolve([id],true);
+    const ticket = ++selection, board = shared;
+    const shelf = cache.get(id)?.shelf;
+    let row, quick;
+    if (board && shelf != null && root.dataset.index !== "full") {
+      // A visitor may tap a newly visible tile before its search columns
+      // arrive. The picker already has a small file with the same details.
+      quick = app.shelfRows(shelf).then(rows => rows?.find(r => r.id === id)).catch(() => null);
+      if (mobile.matches && !root.dataset.index) row = await briefly(quick);
+    }
+    if (!row && ticket === selection && board === shared) {
+      const lookup = app.resolve([id],true).then(rows => rows[0]);
+      row = quick ? await Promise.race([quick.then(r => r || lookup),lookup]) : await lookup;
+    }
+    if (ticket !== selection || board !== shared) return;
     if (row) return app.showDetail(row);
     sheet("BGG #" + id, '<p>当前目录暂未收录这款游戏。导出和再次分享时仍会保留它。</p>' +
       '<div class="actions"><a href="https://boardgamegeek.com/boardgame/' + id +
@@ -236,8 +270,8 @@ export function mountLibrary(app) {
     // or jump back to the top of a long collection.
     for (const tile of panel.querySelectorAll("[data-resolving]")) {
       const game = cache.get(+tile.dataset.game);
-      delete tile.dataset.resolving;
       if (!game || game.missing) continue;
+      delete tile.dataset.resolving;
       tile.title = game.title;
       tile.setAttribute("aria-label",game.title + tile.dataset.status);
       delete tile.dataset.status;
@@ -245,6 +279,7 @@ export function mountLibrary(app) {
       const pic = tile.querySelector(".book-pic");
       pic.firstChild.textContent = initials(game.title);
       pic.dataset.pack = game.pack ?? "";
+      if (game.thumb) pic.dataset.thumb = game.thumb;
       watcher.observe(pic);
     }
   }
@@ -320,9 +355,24 @@ export function mountLibrary(app) {
     body.scrollTop = y;
     watcher.disconnect();
     for (const pic of panel.querySelectorAll(".book-pic[data-pack]")) watcher.observe(pic);
-    if (requested.some(id => !cache.has(id))) resolve(requested).then(() => {
-      if (epoch === drawID) fillTiles();
-    }).catch(error => flash(error.message));
+    if (!requested.some(id => !cache.has(id))) return;
+    const update = rows => {
+      if (epoch !== drawID) return;
+      cacheRows(rows);
+      fillTiles();
+    };
+    const lookup = () => {
+      if (epoch !== drawID) return;
+      resolve(requested,update).then(() => {
+        if (epoch === drawID) fillTiles();
+      }).catch(error => flash(error.message));
+    };
+    if (shared && preview && app.cardFiles && !root.dataset.index) {
+      const batch = preview(requested.filter(id => !cache.has(id)),app.cardFiles,update);
+      // Wider screens also expose the search bar, so search loads in parallel.
+      if (batch && mobile.matches) return briefly(batch).then(lookup);
+    }
+    lookup();
   }
 
   async function put(board,id,{group,beforeID,title}) {
@@ -371,6 +421,12 @@ export function mountLibrary(app) {
     }
     if (action === "share") return (await import("./transfer.js")).sharing(board,transfer);
     if (action === "copy") {
+      if (!db) {
+        button.disabled = true;
+        try { connect(await app.storage()); }
+        finally { button.disabled = false; }
+        if (shared !== board) return;
+      }
       const data = db.data, copy = localCopy(data.boards,{...board,id:key()});
       await db.save(changeBoard(data,copy),data);
       close(false);
@@ -532,7 +588,7 @@ export function mountLibrary(app) {
     return drop(+tile.dataset.game);
   });
 
-  db.listen(external => {
+  function onStorage(external) {
     if (target) {
       target = db.data.boards.find(board => board.id === target.id);
       pickBar();
@@ -542,19 +598,20 @@ export function mountLibrary(app) {
       if (dialog.open) dialog.close();
       flash("本机资料已在另一个页面更新");
     }
-  });
+  }
 
   return {
     toggle() { if (panel.hidden) open(); else close(); },
-    quick, filter, backup, cardControls:controls.decorate,
+    connect, quick, filter, backup, cardControls:(button,id) => controls?.decorate(button,id),
     async readShare(url) {
       try {
-        const {readShareURL} = await import("./share.js");
+        const {readShareURL,previewCards} = await import("./share.js");
         const board = await readShareURL(url);
         if (!board || url !== location.href) return;
         dialog.close();
         get("detail").close();
         shared = board;
+        preview = previewCards;
         open(board.type);
       } catch (error) {
         if (url !== location.href) return;

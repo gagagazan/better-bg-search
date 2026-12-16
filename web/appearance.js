@@ -128,6 +128,7 @@ export function appearance(app) {
 // even when the title is long enough to occupy most of a small screen.
 let bookObserver;
 export function bookDetail(dialog) {
+  if (typeof ResizeObserver === "undefined") return;
   bookObserver?.disconnect();
   const title = get("detail-title");
   bookObserver = new ResizeObserver(() => {
