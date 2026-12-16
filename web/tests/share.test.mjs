@@ -13,6 +13,28 @@ const fixture = "#s=cgAR5oiR55qE5qGM5ri4IPCfjrIAAgABAAAAAQAAAAEFbWsAgOdOEwAgQhx9
 const emptyQueue = "#s=cgAR5oiR55qE5qGM5ri4IPCfjrIAAgABAAAAAQAAAAAFbWsAgOdOEwAA5p5_sw";
 const bytesOf = url => Buffer.from(url.split("#s=")[1],"base64url");
 
+// Encoded by the published site (71f0048). Do not regenerate with the
+// current encoder: existing links and printed QR codes must stay readable.
+test("published v1 and v2 list and tier links retain their original contents", async () => {
+  const samples = [
+    ["#s=UgAJ5pen5riF5Y2VAAIFbfPcKdITG1o",
+      {type:"list",title:"旧清单",groups:[[224517,342942]]}],
+    ["#s=cgAJ5pen5qac5Y2VAAEAAQAAAAAAAAAAnjstaBsJtMdP",
+      {type:"tier",title:"旧榜单",groups:[[342942],[224517],[],[],[],[],[]]}],
+    ["#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS",
+      {type:"list",title:"周末",groups:[[224517,342942,161936]],description:"两天 🎲",
+        reviews:{224517:{rating:8.5},342942:{rating:0}},cloudIds:[342942]}],
+    ["#s=smASEWKEdpxpAQA4XqlzBgDmU_SLAAEAAAAAAAAAAAABnjstaBsClI7FdQ",
+      {type:"tier",title:"我的榜",groups:[[342942],[],[],[],[],[224517],[]],
+        labels:["常玩","","","","","另说"],cloudIds:[224517]}],
+  ];
+  for (const [hash,expected] of samples) {
+    const board = await readShareURL(base + hash);
+    assert.deepEqual(board,expected);
+    assert.deepEqual(await readShareURL(await makeShareURL(board,base)),expected);
+  }
+});
+
 test("v1 pending games are hidden and never migrate into 论外 or affect new links", async () => {
   const item = {...tier, groups:[...tier.groups.slice(0,-1),[0xffffffff]], cloudIds:[0xffffffff],
     key:"private", created:123, notes:"private", tags:["private"]};

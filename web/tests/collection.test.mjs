@@ -144,6 +144,22 @@ test("cloud marks are per board, follow moves and conversion, and disappear on r
     assert.throws(()=>checkBoard({...list,cloudIds}),/云评/);
 });
 
+// Freeze the public v5 format independently of the current serializer.
+test("a published v5 backup keeps local reviews, pending games and saved searches", () => {
+  const boards = [
+    {id:"a".repeat(32),type:"list",title:"周末",groups:[[224517,342942,161936]],
+      reviews:{224517:{rating:8.5,comment:"仅自己可见\n🎲"},342942:{rating:0}},
+      color:"teal",description:"两天 🎲",cloudIds:[342942]},
+    {id:"b".repeat(32),type:"tier",title:"我的榜",groups:[[342942],[],[],[],[],[224517],[161936]],
+      labels:["常玩","","","","","另说"],cloudIds:[224517,161936]},
+  ];
+  const searches = [{id:"c".repeat(32),title:"周末两人",q:"@周末 rp2 !x",sort:"rank"}];
+  const backup = JSON.stringify({format:"BBGS",version:5,boards,searches});
+  const restored = parseBackup(backup);
+  assert.deepEqual(restored,{boards,searches});
+  assert.deepEqual(parseBackup(serialize(restored)),restored);
+});
+
 test("current snapshots contain only boards and saved searches, including local colors", () => {
   const tier = createBoard("tier","分享",[15,16],{labels:["常开","","","","","已卖"],cloudIds:[15,16]});
   const list = createBoard("list","想试",[1,2],{description:"开一局\n再一局",cloudIds:[2],color:"amber"});
