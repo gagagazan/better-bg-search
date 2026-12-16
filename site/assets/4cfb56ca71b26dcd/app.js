@@ -353,12 +353,20 @@ function loadTerms() {
 
 // A mobile visitor may just read or forward a shared board. Only start the
 // search downloads when the catalog is visible or needed for a lookup.
+let deferredPrefetch;
+function readingShare() {
+  return location.hash.startsWith("#s=") && $("#site").inert;
+}
 function resumeSearch() {
   if (!current && !location.hash && html.hasAttribute("data-wait")) {
     html.removeAttribute("data-wait");
     observeCovers();
   }
   if (!html.dataset.index && !failures.has("top")) load("top","low");
+  if (deferredPrefetch && !readingShare()) {
+    load(deferredPrefetch,"low");
+    deferredPrefetch = undefined;
+  }
 }
 
 async function load(part, priority = part === "rest" ? "low" : "high") {
@@ -378,9 +386,12 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
     }
     // Let the worker materialize the much larger tail buffer off the UI thread.
     worker.postMessage({type:part, bytes, meta, terms:labels}, part === "top" ? [bytes] : []);
-    if (!navigator.connection?.saveData) {
-      if (part === "top" && urls.rest) load("rest");
-      else if (part !== "boxes") load("boxes", "low");
+    if (part !== "boxes" && !navigator.connection?.saveData) {
+      // A failed preview may only need the front of the catalog. Explicit
+      // lookups still request the tail or dimensions when needed.
+      const next = part === "top" && urls.rest ? "rest" : "boxes";
+      if (readingShare()) deferredPrefetch = next;
+      else load(next,"low");
     }
   } catch {
     failure(part);
@@ -1322,7 +1333,7 @@ if (openingShare) {
   $("#progress").textContent = "正在打开分享…";
   openingShare.then(() => {
     $("#progress").textContent = "正在读取检索条件…";
-    if (!cardFiles || html.dataset.library !== "shared" || !$("#site").inert) resumeSearch();
+    if (!cardFiles || html.dataset.library !== "shared" || !readingShare()) resumeSearch();
   });
 } else load("top");
 if (queuedTap && !location.hash && !state.q && !randomButton.disabled) startDraw();
