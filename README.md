@@ -6,7 +6,7 @@
 
 用中文搜 BoardGameGeek（BGG）<br>按人数、时长、重度和机制筛选桌游
 
-**[bbgs.a-zan.xyz](https://bbgs.a-zan.xyz/)**（筹备中） · [玩家指南](docs/usage.md)
+**[打开 BBGS](https://bbgs-98g.pages.dev/)** · [玩家指南](docs/usage.md)
 
 </div>
 
