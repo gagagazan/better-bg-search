@@ -75,6 +75,9 @@
   [data-variant=B] .byline {font-size:12px}
   [data-variant=B] .titles h2 {font-size:15px}
   [data-variant=B] #columns {font-size:13px;height:41px}
+  [data-variant=B] #columns [data-col=time] {font-size:0}
+  [data-variant=B] #columns [data-col=time]::before {content:"分钟";font-size:13px}
+  [data-variant=B] #columns [data-col=time] span {font-size:13px}
   [data-variant=B] .ordinal {font-size:13px}
 }
 @media (max-width:720px) {
@@ -93,6 +96,8 @@
   [data-variant=B] .titles {padding-right:8px}
   [data-variant=B] .ordinal {font-size:12px;overflow:hidden}
   [data-variant=B] #columns button span {font-size:11px}
+  [data-variant=B] #columns [data-col=time]::before,
+  [data-variant=B] #columns [data-col=time] span {font-size:12px}
   [data-variant=B] .symbol {font-size:26px}
   [data-variant=B] .byline .pub {display:inline}
   [data-variant=B] .byline {display:flex;flex-direction:row-reverse;justify-content:start;gap:6px;max-width:100%}
@@ -102,7 +107,4 @@
 }
 @media (max-width:380px) {
   [data-variant=B] :is(.record,#columns) {grid-template-columns:13.5% 0 minmax(0,1fr) 0 12% 21% 0 13% 0;font-size:12px}
-  [data-variant=B] #columns [data-col=time] {font-size:0;gap:1px}
-  [data-variant=B] #columns [data-col=time]::before {content:"分钟";font-size:12px}
-  [data-variant=B] #columns [data-col=time] span {font-size:12px}
 }

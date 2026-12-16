@@ -106,6 +106,7 @@ dialog,#popup,#suggestions {background:var(--surface);color:var(--text);border:1
 #suggestions button,.option {display:flex;justify-content:space-between;width:100%;padding:9px 12px;border-radius:6px;font-size:14px}
 #suggestions button {min-height:44px;gap:12px;text-align:left;font-size:15px}
 #suggestions b {font-weight:550;overflow-wrap:anywhere}
+#suggestions button>b {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;min-width:0;white-space:normal;overflow:hidden}
 #suggestions button>small {flex:none}
 #suggestions small,.term-label [lang] {font-size:13px;color:var(--sub)}
 .suggest-head {position:sticky;top:-6px;z-index:1;display:flex;align-items:center;justify-content:space-between;
@@ -193,10 +194,10 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .rule-tags span {color:var(--text);font-weight:550}
 .rule-tags+.note {margin-top:7px}
 /* Keep the tabs and close control in place as shorter content fits below. */
-#coverage {--extent:476px;--inset:22px;font-variant-numeric:tabular-nums;
+#coverage {--extent:504px;--inset:22px;font-variant-numeric:tabular-nums;
   margin-block-start:max(var(--inset),50dvh - var(--extent)/2);
   max-height:min(var(--extent),100dvh - 2*var(--inset))}
-#coverage:has(.query-summary) {--extent:656px}
+#coverage:has(.query-summary) {--extent:684px}
 #coverage .sheet-head {padding-block:6px 0;border-bottom:1px solid var(--line)}
 #coverage .guide-nav {gap:clamp(18px,6vw,30px);border:0;padding:0}
 #coverage .guide-nav button {font-size:16px;padding:13px 0;min-height:48px}
@@ -306,9 +307,9 @@ dialog .links .icon {width:15px;height:15px}
   .rules-list button,.rule-tags button {grid-template-columns:43px 1fr auto}
   .examples button[data-example] {gap:4px 7px;padding:13px 0}
   .desktop-tip {display:none}
-  #coverage {--extent:506px;--inset:14px}
+  #coverage {--extent:534px;--inset:14px}
   #counts:not(:has(.query-summary)) .inventory div {padding-top:13px}
-  #coverage:has(.query-summary) {--extent:680px}
+  #coverage:has(.query-summary) {--extent:708px}
   .inventory div {padding-top:9px}
   .syntax-note {padding:10px 12px}
   .inventory dd:not(.note) {font-size:17px}
@@ -357,6 +358,33 @@ body {min-width:300px;background:var(--paper);padding-bottom:env(safe-area-inset
 .utilities button span {display:block}
 .utilities .icon {width:21px;height:21px;stroke-width:1.7}
 #random,#help {font:inherit;color:var(--text);border:none;background:transparent;padding:0;border-radius:0}
+#random {position:relative}
+#random::after,#random::before {
+  position:absolute;left:50%;top:calc(100% + 3px);z-index:3;pointer-events:none;
+  opacity:0;visibility:hidden;transition:opacity .14s,visibility .14s;background:var(--text);
+}
+#random::before {content:"";width:8px;height:8px;transform:translate(-50%,-50%) rotate(45deg)}
+#random::after {
+  content:attr(aria-description);transform:translateX(-50%);width:max-content;
+  border-radius:3px;color:var(--surface);padding:6px 10px;font:400 13px/1.4 var(--ui);
+}
+#random:is([data-draw-hint],:focus-visible):enabled::before,
+#random:is([data-draw-hint],:focus-visible):enabled::after {visibility:visible;opacity:1}
+@media(hover:hover) {
+  #random:enabled:hover::before,#random:enabled:hover::after {visibility:visible;opacity:1;transition-delay:.35s}
+}
+@media(min-width:980px) {
+  [data-variant=A] #random::before {display:none}
+  [data-variant=A] #random::after {
+    content:attr(aria-description) "  →";left:auto;right:calc(100% + 12px);top:50%;transform:translateY(-50%);
+    color:var(--accent);background:transparent;padding:0;
+  }
+}
+@media(max-width:900px) {
+  #random::before,#random::after {top:calc(100% - 5px)}
+  #random::after {font-size:12px;padding:4px 9px}
+  #random::before {width:6px;height:6px}
+}
 #random svg,#help svg,#mine svg,#picker .icon:not(.arrow) {display:none}
 #mine[aria-expanded=true],#mine.over {color:var(--accent)}
 #theme {width:26px}

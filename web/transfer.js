@@ -1,5 +1,5 @@
-import {countGames, maxTags, mergeBackup, names, parseBackup, serialize} from "./collection.js";
-import {escape, number} from "./render.js";
+import {countGames, mergeBackup, names, parseBackup, serialize} from "./collection.js";
+import {escape, icon, number} from "./render.js";
 
 function download(blob, filename) {
   const url = URL.createObjectURL(blob);
@@ -28,24 +28,34 @@ async function copy(field, status) {
   status.textContent = success ? "已复制到剪贴板" : "浏览器未允许自动复制，已选中文本，请手动复制。";
 }
 
-function summary({boards,tags,searches}) {
+function summary({boards,searches}) {
   const n = boards.filter(b => b.type === "tier").length;
-  return number(n) + " 份夯拉榜 · " + number(boards.length - n) + " 份清单 · " + number(tags.size) + " 款有个人标签" +
-    (searches ? " · " + number(searches.length) + " 条常用检索" : "");
+  return number(n) + " 份夯拉榜 · " + number(boards.length - n) + " 份清单 · " + number(searches.length) + " 条常用检索";
 }
 
-export function backup({db, sheet, guard, done}) {
+export function backup(services) {
+  const {db, sheet, guard, done, currentList} = services;
+  const lists = db.data.boards.filter(b => b.type === "list"), selected = currentList?.();
+  const options = lists.map(b => '<option value="' + b.id + '"' + (b.id === selected ? " selected" : "") +
+    '>' + escape(b.title) + '</option>').join("");
   const box = sheet("导入导出",
-    '<h3>导出本机资料</h3><p class="note" id="backup-summary">' + summary(db.data) + '</p>' +
-    '<div class="actions"><button id="export-file" class="primary">导出到文件</button>' +
+    '<section><h3>' + (lists.length ? '清单表格' : '清单模板') + '</h3>' +
+    (lists.length ? '<div class="table-picker"><select id="export-list" aria-label="选择导出清单">' + options +
+      (lists.length > 1 ? '<option value="all">全部清单（' + number(lists.length) + '）</option>' : '') +
+      '</select>' + icon("down") + '</div>' : '') +
+    '<div class="actions"><button id="export-xlsx" class="primary">导出 XLSX</button>' +
+    '<button id="export-csv">导出 CSV</button></div>' +
+    '<p class="note">' + (lists.length ? '包含个人评分和短评，可编辑后再导入。' : '按 BGG ID 填好表格，再从文件导入。') + '</p></section>' +
+    '<section><h3>完整备份 · JSON</h3><p class="note" id="backup-summary">' + summary(db.data) + '</p>' +
+    '<div class="actions"><button id="export-file">导出到文件</button>' +
     '<button id="export-copy">复制到剪贴板</button></div>' +
     '<textarea aria-label="备份文本" id="export-text" rows="3" readonly hidden></textarea>' +
-    '<p role="status" class="feedback"></p>' +
-    '<h3>导入备份</h3><div class="actions"><button id="import-file">从文件导入</button>' +
-    '<input hidden type="file" accept=".json,.txt,application/json,text/plain" aria-label="选择备份文件"></div>' +
-    '<textarea id="import-text" rows="4" aria-label="粘贴备份文本" spellcheck="false" placeholder="或在这里粘贴备份文本"></textarea>' +
-    '<div class="actions"><button id="import-paste">从文本导入</button></div>' +
-    '<p class="note">只保存在此浏览器的当前站点。换设备或清理网站数据前，请先导出备份。导入前可以预览。</p>');
+    '<p role="status" class="feedback"></p></section>' +
+    '<section><h3>导入</h3><div class="actions"><button id="import-file">从文件导入</button>' +
+    '<span class="note">XLSX、CSV 或 JSON</span>' +
+    '<input hidden type="file" accept=".xlsx,.csv,.json,.txt,application/json,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="选择清单或备份文件"></div>' +
+    '<textarea id="import-text" rows="2" aria-label="粘贴备份文本或 CSV" spellcheck="false" placeholder="或在这里粘贴备份文本或 CSV"></textarea>' +
+    '<div class="actions"><button id="import-paste">从文本导入</button></div></section>');
   const text = box.querySelector("#export-text"), file = box.querySelector("input[type=file]");
   let exported;
   function snapshot() {
@@ -69,41 +79,66 @@ export function backup({db, sheet, guard, done}) {
     content();
     return copy(text, box.querySelector(".feedback"));
   });
+  const active = () => box.isConnected && box.closest("dialog").open;
+  let busy = false;
+  const process = action => guard(async () => {
+    if (busy) return;
+    busy = true;
+    box.setAttribute("aria-busy","true");
+    try { await action(); }
+    finally {
+      busy = false;
+      box.removeAttribute("aria-busy");
+    }
+  });
+  for (const format of ["xlsx","csv"]) {
+    box.querySelector("#export-" + format).onclick = process(async () => {
+      const chosen = box.querySelector("#export-list")?.value;
+      const data = snapshot();
+      const boards = chosen ? data.boards.filter(b => b.type === "list" && (chosen === "all" || b.id === chosen)) : [];
+      if (chosen && !boards.length) throw new Error("清单已变动，请重新选择。");
+      const {exportTable} = await import("./sheet-actions.js");
+      const {blob,name} = await exportTable(boards,format,services.catalog);
+      if (active()) download(blob,name);
+    });
+  }
+  async function importTable(source) {
+    const {readTable,previewTable} = await import("./sheet-actions.js");
+    const parsed = await readTable(source);
+    if (active()) previewTable(parsed,snapshot(),services);
+  }
   box.querySelector("#import-file").onclick = () => file.click();
-  file.onchange = guard(async () => {
+  file.onchange = process(async () => {
     const selected = file.files?.[0];
     file.value = "";
     if (!selected) return;
+    if (/\.(csv|xlsx)$/i.test(selected.name)) return importTable(selected);
+    if (/\.xls$/i.test(selected.name)) throw new Error("请将 XLS 另存为 XLSX 或 CSV 后再导入。");
     if (selected.size > 128 * 1024 * 1024) throw new Error("文件过大，请选择 BBGS 备份文件。");
     const value = await selected.text();
-    if (box.isConnected && box.closest("dialog").open) preview(value);
+    if (active()) preview(value);
   });
-  box.querySelector("#import-paste").onclick = guard(() => preview(box.querySelector("#import-text").value));
+  box.querySelector("#import-paste").onclick = guard(() => {
+    const value = box.querySelector("#import-text").value;
+    if (value.trim() && !/^\s*[\[{]/.test(value)) return importTable(value);
+    preview(value);
+  });
 
   function preview(value) {
     const imported = parseBackup(value);
     const current = snapshot();
-    const {data, skipped, added, copies, newBoards, newSearches, searchCopies, skippedSearches} =
+    const {data, copies, newBoards, newSearches, searchCopies, skippedSearches} =
       mergeBackup(current, imported);
-    const legacy = imported.searches === undefined;
-    const replaceData = legacy ? {...imported, searches:current.searches} : imported;
     const view = sheet("确认导入",
       '<h3>备份内容</h3><p class="note">' + summary(imported) + '</p>' +
-      '<h3>合并到本机</h3><p>新增 ' + number(newBoards) + ' 份榜单或清单，添加 ' + number(added) + ' 个个人标签' +
-      (legacy ? '' : '，新增 ' + number(newSearches) + ' 条常用检索') + '。</p>' +
-      (imported.tagColors && current.tagColors && [...imported.tagColors].some(([name,color]) =>
-        current.tagColors.has(name) && current.tagColors.get(name) !== color) ?
-        '<p class="note">同名标签颜色不同时，保留本机选的颜色。</p>' : '') +
-      (copies ? '<p class="note">其中 ' + number(copies) + ' 份与本地版本不同，会另存副本。</p>' : '') +
-      (skipped ? '<p class="warning">有 ' + number(skipped) + ' 个标签会超过每款 ' + maxTags + ' 个的上限，合并时跳过，保留本机标签。</p>' : '') +
+      '<h3>合并到本机</h3><p>新增 ' + number(newBoards) + ' 份榜单或清单，新增 ' + number(newSearches) + ' 条常用检索。</p>' +
+      (copies ? '<p class="note">其中 ' + number(copies) + ' 份会另存副本，同名清单自动加序号。</p>' : '') +
       (searchCopies ? '<p class="note">' + number(searchCopies) + ' 条检索与本机版本不同，会另存副本。</p>' : '') +
       (skippedSearches ? '<p class="note">' + number(skippedSearches) + ' 条检索的条件和排序相同，保留本机名称。</p>' : '') +
       '<div class="actions"><button id="merge" class="primary">合并导入</button><button class="cancel">取消</button></div>' +
       '<details><summary>完整恢复备份</summary><p>将替换本机的 ' +
-      summary(legacy ? {...current, searches:undefined} : current) + '。</p>' +
-      (legacy ? '<p class="note">旧版备份不含常用检索，恢复时将保留本机常用检索。</p>' : '') +
-      '<label><input type="checkbox"> 我确认替换本机全部榜单、清单' +
-      (legacy ? '和标签' : '、标签和常用检索') + '</label>' +
+      summary(current) + '。</p>' +
+      '<label><input type="checkbox"> 我确认替换本机全部榜单、清单和常用检索</label>' +
       '<div class="actions"><button id="replace" class="danger" disabled>替换本机资料</button></div></details>');
     view.querySelector(".cancel").onclick = () => view.closest("dialog").close();
     const save = next => guard(async () => {
@@ -113,7 +148,7 @@ export function backup({db, sheet, guard, done}) {
     view.querySelector("#merge").onclick = save(data);
     const replace = view.querySelector("#replace");
     view.querySelector("input").onchange = event => { replace.disabled = !event.target.checked; };
-    replace.onclick = save(replaceData);
+    replace.onclick = save(imported);
   }
 }
 
@@ -127,13 +162,14 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
   // This keeps pending games out of the image request path as well.
   const snapshot = await readShareURL(url);
   const canGenerate = fitsQR(url);
+  const scope = snapshot.type === "tier" ? "不含待排游戏" :
+    snapshot.reviews ? "含个人评分，不含短评" : "不含短评";
   const local = loopback(base.hostname);
   const lan = local || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(base.hostname);
   const box = sheet("分享" + names[board.type],
     '<h3>' + escape(snapshot.title) + '</h3>' +
     (snapshot.description ? '<p class="board-description">' + escape(snapshot.description) + '</p>' : "") +
-    '<p class="note">' + number(countGames(snapshot)) + ' 款 · 只读副本，不含' +
-    (board.type === "tier" ? "待排游戏和" : "") + '个人标签。</p>' +
+    '<p class="note">' + number(countGames(snapshot)) + ' 款 · 只读副本 · ' + scope + '</p>' +
     (lan ? '<p class="warning">' + (local ? "这是本机地址。要让手机扫码，请从局域网地址打开再分享。" :
       "这是局域网地址。接收者需要能访问同一网络。") + '</p>' : '') +
     '<input id="share-link" readonly aria-label="分享链接" spellcheck="false">' +

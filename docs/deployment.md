@@ -28,7 +28,7 @@ npm run demo
 
 ## 准备构建产物并本机预览
 
-下文以 `bbgs` 和计划使用的 `bbgs.a-zan.xyz` 为例。部署时请换成自己的项目名和域名。
+下文以 `bbgs` 和 `bbgs.a-zan.xyz` 为例。部署时请换成自己的项目名和域名。
 
 | 发布用途 | 在项目根目录执行 | 生成的上传目录 |
 | --- | --- | --- |
@@ -52,7 +52,26 @@ npm run preview
 
 打开页面后，确认首页加载、分享链接以及 `rp2 60m !x` 的结果是否正常。测试依赖就绪后，再运行 `npm run check:static` 在本机模拟跨域、压缩和封面失败重试。
 
-## 上传到 Cloudflare Pages
+## 从 GitHub 发布到 Cloudflare Pages
+
+本站用两个分支区分源码和网站文件。改界面时只推送 `main`。更新桌游资料时，先在本机构建并检查完整的 `dist/`，再把其中的内容同步到 `pages` 分支的 `site/`。
+
+| 位置 | 内容 |
+| --- | --- |
+| `main` | 前端、BGG 数据处理脚本、测试和文档 |
+| `pages` | 只有 `site/`，其中包含页面、静态资源和浏览器索引 |
+
+自己搭建时，先在仓库里准备好独立的 `pages` 分支和首份正式站点。创建 Pages 项目时选择 [Git 集成](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/)，生产分支选 `pages`，构建命令留空，输出目录填 `site`，关闭其他分支的预览部署。要用自己的域名，按 [Pages 自定义域名指南](https://developers.cloudflare.com/pages/configuration/custom-domains/) 绑定。
+
+推送到 `main` 后，[GitHub Actions](../.github/workflows/pages.yml) 先跑测试，再从当前线上版本读取已发布的索引，核对分段、文件哈希和条目数，然后构建新页面。只有产物变化时才会提交到 `pages`。测试或校验失败会保留当前站点。工作流不采集数据，也不需要 BGG 或 Cloudflare 令牌。
+
+在本机复现这一步时，将下面的路径换成已发布的 `site/` 目录。这个命令只适用于索引与页面同站托管的正式版。
+
+~~~sh
+node web/build.mjs --from-site /path/to/site
+~~~
+
+## 直接上传到 Cloudflare Pages（可选）
 
 下面采用 [Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) 方式发布。这样做的好处是能在本地提前构建，采集密钥和真实数据都不必放进代码仓库。Cloudflare 目前不支持把 Direct Upload 项目切换为 Git 集成，如果打算让 Pages 从 Git 自动构建，建项目时就要选对方式。
 
@@ -84,7 +103,7 @@ npx wrangler pages deploy dist --project-name bbgs --branch main
 2. 如果主域名已经托管在同一个 Cloudflare 账户下，确认系统生成的 DNS 记录即可。使用外部 DNS 时，按控制台提示给子域名添加 CNAME，指向项目分配的 `*.pages.dev` 地址。先在 Pages 完成绑定，再配置 DNS，具体步骤见[自定义域名](https://developers.cloudflare.com/pages/configuration/custom-domains/)。
 3. 域名和证书生效后，访问 HTTPS 主页，核对资源路径以及分享图片里二维码指向的域名，再用手机打开一条带检索条件的链接试一下。
 
-清单、「夯拉榜」、个人标签和「常用检索」都保存在当前站点的浏览器本地存储里。只要更换了域名、协议或端口，本地数据就会互相独立。迁移前先在旧站点的「我的桌游」里找到「导入导出」，下载 JSON 或复制文本，再到新站点导入恢复。
+清单、夯拉榜和常用检索都保存在当前站点的浏览器本地存储里。只要更换了域名、协议或端口，本地数据就会互相独立。迁移前先在旧站点的「我的桌游」里找到「导入导出」，下载 JSON 或复制文本，再到新站点导入恢复。
 
 ## 把索引单独放到 R2（可选）
 

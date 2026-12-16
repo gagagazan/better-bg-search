@@ -149,7 +149,7 @@ function mountIndex({app}) {
         <span>桌游</span>
         <button data-col="year" data-sort="-year">年份<span></span></button>
         <span class="player-heading">人数</span>
-        <button data-col="time" data-sort="time" title="按最长时长排序">时长（分）<span></span></button>
+        <button data-col="time" data-sort="time" title="按最长时长排序">时长（分钟）<span></span></button>
         <button data-col="weight" data-sort="weight">重度<span></span></button>
         <button data-col="average" data-sort="-average">评分<span></span></button>
         <span class="topic-heading">机制 / 类别</span>

@@ -71,12 +71,12 @@ function entry(row, terms, active, url) {
       <div class="byline">${original ? '<span lang="en">' + original + '</span>' : ""}<span class="pub">${year}</span></div>
     </div>
     <strong class="grade" title="BGG 平均分 · ${number(row.votes || 0)} 人评分">${decimal(row.average)}</strong>
-    <button class="quick" data-keep="${row.id}" title="管理清单、夯拉榜和个人标签" aria-haspopup="dialog" aria-label="管理《${title}》的清单、夯拉榜和个人标签">${icon("plus")}</button>
+    <button class="quick" data-keep="${row.id}" title="管理清单和夯拉榜" aria-haspopup="dialog" aria-label="管理《${title}》的清单和夯拉榜">${icon("plus")}</button>
     <div class="numbers">
       <span class="place">${row.rank ? "#" + number(row.rank) : "未排名"}</span>
       <span class="year">${year}</span>
       <span title="支持人数" class="people${players ? "" : " absent"}">${players || "—"}<i> 人</i></span>
-      <span title="游戏时长（分钟）" class="minutes${minutes ? "" : " absent"}">${minutes || "—"}<i> 分</i></span>
+      <span title="游戏时长" class="minutes${minutes ? "" : " absent"}">${minutes || "—"}<i> 分钟</i></span>
       <span title="BGG 平均重度（满分 5）" class="difficulty${row.weight ? "" : " absent"}"><i>重度 </i>${decimal(row.weight)}</span>
       ${row.expansion ? '<span class="expansion">扩展</span>' : ""}
     </div>
@@ -122,16 +122,14 @@ export function coverage(meta, result, filtered, demo = false) {
   const dates = date("索引更新", meta.indexDate, "检索文件生成日期") +
     (meta.rankDate ? date("排名快照", meta.rankDate, "榜单对应日期") :
       date("排名归档", meta.archiveDate, "仅表示文件保存日期"));
-  const scope = meta.expansionDetails
-    ? "本体按综合排名收录 " + number(meta.details - meta.expansionDetails) + " 款，扩展按玩家均分收录 " + number(meta.expansionDetails) + " 款。"
-    : (meta.top < meta.total ? "前 " + number(meta.top) + " 名的" : "") + "人数、时长、重度和标签。";
   return summary + `<section>
     <h3>目录收录</h3>
     <dl class="inventory">
       ${item("全部桌游", meta.total, "含扩展，可查名称、年份、排名和评分。")}
-      ${item("玩法详情", meta.details, scope)}
-      ${item("包装尺寸", meta.boxes, "至少一个版本有完整的长、宽、高（厘米）。")}
+      ${item("玩法详情", meta.details, "人数、时长、重度、机制和类别等。")}
+      ${item("包装尺寸", meta.boxes, "至少一个版本有完整的长、宽、高。")}
     </dl>
+    <p class="note">部分游戏的资料可能不完整。</p>
     </section>
     <section>
       <h3>更新与来源</h3>
@@ -182,8 +180,7 @@ export function boxInfo(row) {
 const copyName = name => '<button type="button" class="copy-name" title="单击复制" aria-description="单击复制">' + escape(name) + '</button>';
 const imprint = row => (row.year || "年份未知") + (row.expansion ? " · 扩展" : " · 本体") + " · BGG #" + row.id;
 function personalActions(row) {
-  return `<div class="personal-actions"><button data-keep="${row.id}">${icon("plus")}加入清单或夯拉榜</button>
-    <button data-keep="${row.id}" data-labels>${icon("tag")}个人标签</button><span data-personal="${row.id}"></span></div>`;
+  return `<div class="personal-actions"><button data-keep="${row.id}" aria-haspopup="dialog">${icon("plus")}管理清单与夯拉榜</button><span data-personal="${row.id}"></span></div>`;
 }
 
 export function reader(row, terms, active) {

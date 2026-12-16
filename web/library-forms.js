@@ -1,4 +1,5 @@
-import {changeBoard, changeTagColor, changeTags, countGames, createBoard, groupOf, hasTag, maxTags, move, names, tagColor, tagName, tagPalette, tiers, tierLabels} from "./collection.js";
+import {changeBoard, commentLimit, countGames, createBoard, descriptionLimit, groupOf, listPalette, move, names,
+  ratingSteps, textLength, tiers, tierLabels, withReview} from "./collection.js";
 import {escape, icon, number} from "./render.js";
 import {fold} from "./query.js";
 
@@ -7,19 +8,113 @@ const plus = icon("plus");
 const actions = body => '<div class="actions">' + body + '</div>';
 const submit = name => actions('<button type="submit" class="primary">' + name + '</button><button type="button" data-cancel>取消</button>');
 const row = (attr,title,info) => '<button class="choose" ' + attr + '><span>' + escape(title) + '</span><small>' + info + '</small></button>';
+
+// The two buttons over a split star are also two discrete keyboard stops.
+function reviewFields() {
+  const choice = value => '<button type="button" role="radio" data-rating="' + value +
+    '" aria-label="' + value + ' 分" title="' + value + ' 分">' + (value === 0 ? "0 分" : "") + '</button>';
+  const stars = Array.from({length:10},(_,i) => '<span class="review-star">' +
+    icon("star") + icon("star") + (ratingSteps.includes(i + .5) ? choice(i + .5) : "") + choice(i+1) + '</span>');
+  return '<form class="review-form">' +
+    '<div class="review-head"><span id="rating-label">我的评分</span><output id="my-rating"></output>' +
+    '<button type="button" data-clear-rating>清除评分</button></div>' +
+    '<div class="rating-scale" role="radiogroup" aria-labelledby="rating-label" aria-describedby="review-privacy">' +
+    choice(0) + stars.join("") + '</div>' +
+    '<label for="review-text">短评<span id="review-length"></span></label>' +
+    '<textarea id="review-text" rows="3" placeholder="写下你的感受" aria-describedby="review-length review-privacy"></textarea>' +
+    '<div class="review-submit"><button class="primary" type="submit" data-save-review>保存</button>' +
+    '<button type="button" data-cancel>取消</button>' +
+    '<small id="review-privacy">评分会分享，短评不会</small></div></form>';
+}
+
+function setupReview(box, review = {}) {
+  const scale = box.querySelector(".rating-scale"), stars = scale.querySelectorAll(".review-star");
+  const choices = [...scale.querySelectorAll("[data-rating]")];
+  const clear = box.querySelector("[data-clear-rating]"), output = box.querySelector("#my-rating");
+  const text = box.querySelector("#review-text"), count = box.querySelector("#review-length");
+  let rating, drag, painted = null;
+  function paint(value) {
+    if (painted === value) return;
+    painted = value;
+    output.textContent = value === undefined ? "未评分" : value + " 分";
+    stars.forEach((star,i) => {
+      star.dataset.fill = value >= i+1 ? "full" : value === i+.5 ? "half" : "empty";
+    });
+  }
+  function set(value) {
+    rating = value;
+    clear.disabled = value === undefined;
+    for (const button of choices) {
+      const n = +button.dataset.rating;
+      button.setAttribute("aria-checked",String(n === value));
+      button.tabIndex = n === (value ?? 0) ? 0 : -1;
+    }
+    paint(value);
+  }
+  for (const button of choices) button.onclick = () => set(+button.dataset.rating);
+  // A half-star can be very narrow on a phone. Let a finger slide along
+  // the whole row and commit only on release. A vertical scroll cancels.
+  function at(x) {
+    const i = drag.edges.findIndex(edge => x < edge);
+    return ratingSteps[i === -1 ? ratingSteps.length-1 : i];
+  }
+  scale.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    drag = {id:event.pointerId, edges:choices.map(b => b.getBoundingClientRect().right)};
+    scale.setPointerCapture(drag.id);
+    paint(at(event.clientX));
+  };
+  scale.onpointerup = event => {
+    if (event.pointerId !== drag?.id) return;
+    set(at(event.clientX));
+    drag = null;
+  };
+  scale.onpointercancel = scale.onlostpointercapture = event => {
+    if (event.pointerId !== drag?.id) return;
+    drag = null;
+    paint(rating);
+  };
+  // Opening a dialog under a stationary pointer also fires pointerenter.
+  // Keep the saved score visible until the user actually moves the mouse.
+  scale.onpointermove = event => {
+    if (drag) {
+      if (drag.id === event.pointerId) paint(at(event.clientX));
+      return;
+    }
+    if (event.pointerType !== "mouse" || !(event.movementX || event.movementY)) return;
+    const button = event.target.closest("[data-rating]");
+    paint(button ? +button.dataset.rating : rating);
+  };
+  scale.onpointerleave = () => { if (!drag) paint(rating); };
+  scale.onkeydown = event => {
+    const i = choices.indexOf(event.target);
+    const to = {ArrowLeft:i-1,ArrowDown:i-1,ArrowRight:i+1,ArrowUp:i+1,Home:0,End:choices.length-1}[event.key];
+    if (typeof to !== "number") return;
+    event.preventDefault();
+    const button = choices[Math.max(0,Math.min(to,choices.length-1))];
+    set(+button.dataset.rating);
+    button.focus();
+  };
+  clear.onclick = () => { set(undefined); choices[0].focus(); };
+  set(review.rating);
+  text.value = review.comment ?? "";
+  wordLimit(text,commentLimit,count,textLength);
+  return () => ({rating,comment:text.value});
+}
 const labelFields = () => '<div class="tier-fields">' + tiers.slice(0,-1).map((name,i) =>
   '<label data-rank-label="' + i + '"><span>' + name + '</span><input autocomplete="off" ' +
   'aria-label="' + name + '的档名" placeholder="默认" data-tier-name="' + i + '"></label>').join("") + '</div>';
 
 // Native maxlength counts UTF-16 units. Match the backup and share limits
 // without interrupting a Chinese input method or splitting an emoji.
-function wordLimit(input, limit, counter) {
+function wordLimit(input, limit, counter, length = value => [...value.trim()].length) {
   const update = () => {
-    const n = [...input.value.trim()].length;
+    const n = length(input.value);
     input.setAttribute("aria-invalid",String(n > limit));
     if (counter) counter.textContent = n + " / " + limit;
   };
-  input.addEventListener("input",update);
+  input.addEventListener("input",event => { if (!event.isComposing) update(); });
+  input.addEventListener("compositionend",update);
   update();
 }
 function setupLabels(box, board) {
@@ -31,38 +126,88 @@ function setupLabels(box, board) {
   return () => fields.map(input => input.value);
 }
 
-function swatches(target, current, choose) {
-  target.innerHTML = Object.entries(tagPalette).map(([key,name]) =>
+function swatches(target, current) {
+  const options = {none:"不显示",...listPalette};
+  const status = target.previousElementSibling.querySelector("output");
+  target.innerHTML = Object.entries(options).map(([key,name]) =>
     '<button type="button" data-tone="' + key + '" data-color="' + key + '" title="' + name +
-    '" aria-label="' + name + '" aria-pressed="' + (key === current) + '">' +
-    (key === current ? icon("check") : "") + '</button>').join("");
-  for (const button of target.querySelectorAll("[data-color]"))
-    button.onclick = () => choose(button.dataset.color);
+    '" aria-label="' + name + '">' + icon("check") + '</button>').join("");
+  function choose(value) {
+    current = value;
+    status.textContent = options[value];
+    for (const button of target.children)
+      button.setAttribute("aria-pressed",String(button.dataset.color === value));
+  }
+  for (const button of target.children) button.onclick = () => choose(button.dataset.color);
+  choose(current ?? "none");
+  return () => current === "none" ? undefined : current;
+}
+
+const dot = b => b.color ? '<i class="list-dot" aria-hidden="true" data-tone="' + b.color + '"></i>' : "";
+
+// Reuse the same small, filterable picker for switching lists and filing a
+// game. Only render the first page when a collection has hundreds of lists.
+function picker(target, boards, render, choose) {
+  const many = boards.length > 8;
+  const byId = new Map(boards.map(b => [b.id,b]));
+  target.innerHTML = (many ? '<input type="search" autocomplete="off" aria-label="查找' + names[boards[0].type] +
+    '" placeholder="查找' + names[boards[0].type] + '">' : "") + '<div class="board-rows"></div>';
+  const rows = target.lastElementChild;
+  let items = boards, limit = 80;
+  function draw() {
+    rows.innerHTML = items.slice(0,limit).map(render).join("") +
+      (items.length > limit ? '<button class="reveal" data-next>再看 ' + Math.min(items.length-limit,80) + ' 份</button>' : "") +
+      (many && !items.length ? '<p class="note">没有匹配的名称</p>' : "");
+  }
+  if (many) {
+    const entries = boards.map(b => [b,fold(b.title)]);
+    const input = target.firstElementChild;
+    input.oninput = () => {
+      const word = fold(input.value.trim());
+      limit = 80;
+      items = word ? entries.filter(([,title]) => title.includes(word)).map(([b]) => b) : boards;
+      draw();
+    };
+  }
+  rows.onclick = event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.hasAttribute("data-next")) {
+      limit += 80;
+      return draw();
+    }
+    const board = byId.get(button.dataset.board ?? button.dataset.select);
+    if (board) choose(board,button);
+  };
+  draw();
 }
 
 // All editors use the same native dialog and commit against the exact revision
 // they showed. An intervening change in another tab must not be overwritten.
-export function forms({db, sheet, guard, done, select, rememberChoice, open, show}) {
+export function forms({db, sheet, guard, done, select, rememberChoice, open, show, backup}) {
   function nameForm(type, board, game, afterCreate) {
     const before = db.data;
     const list = type === "list";
     const box = sheet((board ? list ? "编辑" : "重命名" : "新建") + names[type],
       '<form><label for="board-name">名称</label><input id="board-name" required maxlength="320" autocomplete="off" placeholder="' +
       (list ? "周末想玩的游戏" : "最近玩过的游戏") + '">' +
-      (list ? '<label for="board-description" class="intro-label">简介<span>选填</span><span id="intro-length"></span></label>' +
+      (list ? '<div class="marker-label">卡片上的清单名<output></output></div>' +
+        '<div class="swatches" role="group" aria-label="卡片标记颜色"></div>' +
+        '<label for="board-description" class="intro-label">简介<span>选填</span><span id="intro-length"></span></label>' +
         '<textarea id="board-description" rows="3" aria-describedby="intro-length" placeholder="写几句给看清单的朋友"></textarea>' :
         board ? "" : '<details class="tier-setup"><summary>自定义档名<span>每档最多 10 字</span></summary>' + labelFields() + '</details>') +
       submit(board ? "保存" : game ? "创建并加入" : "创建") + '</form>');
     const input = box.querySelector("#board-name");
     input.value = board?.title || "";
+    const color = list && swatches(box.querySelector(".swatches"),board?.color);
     const intro = box.querySelector("#board-description");
     if (intro) {
       intro.value = board?.description || "";
-      wordLimit(intro,140,box.querySelector("#intro-length"));
+      wordLimit(intro,descriptionLimit,box.querySelector("#intro-length"),value => textLength(value.trim()));
     }
     const labels = setupLabels(box);
     box.querySelector("form").onsubmit = guard(async () => {
-      const meta = list ? {description:intro.value} : board ? {} : {labels:labels()};
+      const meta = list ? {description:intro.value,color:color()} : board ? {} : {labels:labels()};
       const draft = board ? {...board,title:input.value,...meta} : createBoard(type,input.value,game ? [game] : [],meta);
       const next = changeBoard(before,draft);
       const changed = next.boards.find(item => item.id === draft.id);
@@ -100,29 +245,31 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
   function choose(board) {
     const others = db.data.boards.filter(b => b.type === board.type);
     const box = sheet("选择" + names[board.type],
-      others.map(b => row('data-select="' + b.id + '"',b.title,
-        count(b) + (b.id === board.id ? icon("check") : ""))).join("") +
-      actions('<button data-new>' + plus + "新建" + names[board.type] + "</button>"));
+      '<div class="picker"></div>' + actions('<button data-new>' + plus + "新建" + names[board.type] + "</button>"));
     box.querySelector("[data-new]").onclick = () => nameForm(board.type);
-    for (const b of others) box.querySelector('[data-select="' + b.id + '"]').onclick = () => {
-      select(b);
-      done();
-      open(b.type);
-    };
+    picker(box.querySelector(".picker"),others,
+      b => '<button class="choose" data-select="' + b.id + '">' + dot(b) + '<span>' + escape(b.title) +
+        '</span><small>' + count(b) + (b.id === board.id ? icon("check") : "") + '</small></button>', b => {
+        select(b);
+        done();
+        open(b.type);
+      });
   }
 
   function more(board) {
     const before = db.data;
     const box = sheet(board.title,
-      row("data-rename",board.type === "list" ? "编辑名称和简介" : "重命名",icon("right")) +
-      (board.type === "tier" ? row("data-edit-labels","编辑档名",icon("right")) : "") +
+      row("data-rename",board.type === "list" ? "编辑清单" : "重命名",icon("right")) +
+      (board.type === "tier" ? row("data-edit-labels","编辑档名",icon("right")) :
+        row("data-export-list","导出清单","XLSX · CSV")) +
       row('data-delete','删除' + names[board.type],icon("right")));
     box.querySelector("[data-rename]").onclick = () => nameForm(board.type,board);
     if (board.type === "tier") box.querySelector("[data-edit-labels]").onclick = () => editLabels(board);
+    else box.querySelector("[data-export-list]").onclick = guard(backup);
     box.querySelector("[data-delete]").onclick = () => {
       const view = sheet("删除" + names[board.type],
         '<p>确定删除「' + escape(board.title) + '」及其中的 ' + count(board) +
-        '游戏记录？其他清单、夯拉榜和个人标签都会保留。</p>' +
+        '游戏记录？其他清单和夯拉榜都会保留。</p>' +
         actions('<button class="danger" data-confirm>确认删除</button><button data-cancel>取消</button>'));
       view.querySelector("[data-confirm]").onclick = guard(async () => {
         await db.save({...before,boards:before.boards.filter(b => b.id !== board.id)},before);
@@ -141,9 +288,17 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
       '云评<small id="cloud-meaning">只看过规则，没实际玩过</small></button>' +
       (tier ? '<h3>移到</h3><div class="rank-options">' + ranks.map((name,i) =>
         '<button data-rank="' + i + '" aria-pressed="' + (i===group) + '">' + escape(name) +
-        (i===group ? icon("check") : "") + '</button>').join("") + '</div>' : "") +
-      actions('<button data-info>查看详情</button><button data-label>个人标签</button>' +
-        '<button class="danger" data-remove>移出' + names[board.type] + '</button>'));
+        (i===group ? icon("check") : "") + '</button>').join("") + '</div>' : reviewFields()) +
+      '<div class="game-links"><button data-info>查看详情</button><button data-organize>管理清单与榜单</button>' +
+        '<button class="danger" data-remove>移出' + names[board.type] + '</button></div>');
+    if (!tier) {
+      const read = setupReview(box,board.reviews?.[id]);
+      box.querySelector(".review-form").onsubmit = guard(async () => {
+        const next = changeBoard(before,withReview(board,id,read()));
+        await db.save(next,before);
+        done("已保存",before);
+      });
+    }
     const cloud = box.querySelector("[data-cloud]");
     cloud.onclick = guard(async () => {
       const marked = new Set(board.cloudIds);
@@ -163,149 +318,66 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
       button.onclick = guard(() => put(+button.dataset.rank));
     box.querySelector("[data-remove]").onclick = guard(() => put(-1));
     box.querySelector("[data-info]").onclick = guard(() => { done(); return show(id); });
-    box.querySelector("[data-label]").onclick = () => quick(id,title,true);
+    box.querySelector("[data-organize]").onclick = () => quick(id,title);
   }
 
-  function color(name) {
-    const before = db.data;
-    const box = sheet("「" + name + "」的颜色",'<div class="swatches" role="group" aria-label="标签颜色"></div>');
-    swatches(box.querySelector(".swatches"),tagColor(before,name),guard(async value => {
-      await db.save(changeTagColor(before,name,value),before);
-      done();
-    }));
-  }
-
-  function quick(id,title,onlyTags = false) {
+  function quick(id,title) {
     let before = db.data;
-    const lists = onlyTags ? "" : Object.keys(names).map(type => {
-      const boards = before.boards.filter(b => b.type === type);
-      return '<section><div class="subhead"><h3>' + names[type] + '</h3>' +
-        '<button data-create="' + type + '">' + plus + "新建" + (boards.length ? "" : names[type]) + '</button></div>' +
-        boards.map(board => {
-          const i = groupOf(board,id);
-          const label = i < 0 ? type === "tier" ? "加入待排" : "加入清单" :
-            (type === "tier" ? escape(tierLabels(board)[i]) : "已加入") + icon(board.cloudIds?.includes(id) ? "cloud" : "check");
-          return row('data-board="' + board.id + '"',board.title,label);
-        }).join("") + '</section>';
-    }).join("");
-    const form = '<section id="tag-editor"><div class="subhead"><h3>个人标签</h3>' +
-      '<span class="tag-count"></span></div><div class="my-tags"></div>' +
-      '<div id="tag-palette" class="tag-picker" hidden><div class="palette-name"></div>' +
-      '<div class="swatches" role="group" aria-label="标签颜色"></div></div>' +
-      '<form class="label-input"><button type="button" class="color-dot" data-new-color aria-controls="tag-palette" aria-expanded="false"></button>' +
-      '<input id="label-name" aria-label="添加个人标签" autocomplete="off" maxlength="80" placeholder="例如 想玩、已入手">' +
-      '<button type="submit" class="primary">添加</button></form><div class="recent"></div></section>';
-    const box = sheet(title, lists + form);
-    const input = box.querySelector("#label-name"), newColor = box.querySelector("[data-new-color]");
-    const picker = box.querySelector(".tag-picker");
-    let draft, opener;
-    function hidePalette() {
-      picker.hidden = true;
-      opener?.setAttribute("aria-expanded","false");
-      opener = null;
+    // Rapid taps in the same picker commit in order, including when
+    // IndexedDB is slow. Each save still checks the cross-tab revision.
+    let pending = Promise.resolve();
+    function inOrder(action) {
+      const run = guard(action);
+      return item => { pending = pending.then(() => run(item)); };
     }
-    function palette(button, label, current, choose) {
-      const close = button === opener;
-      hidePalette();
-      if (close) return;
-      opener = button;
-      opener.setAttribute("aria-expanded","true");
-      picker.hidden = false;
-      picker.querySelector(".palette-name").textContent = label;
-      swatches(picker.querySelector(".swatches"),current,guard(choose));
-      picker.querySelector("[aria-pressed=true]").focus({preventScroll:true});
-      picker.scrollIntoView({block:"nearest"});
-    }
-    function showDraft() {
-      const value = input.value.trim();
-      const word = fold(value);
-      const existing = !!word && hasTag(before.tags,word);
-      const tone = existing ? tagColor(before,value) : draft ?? "auto";
-      newColor.disabled = existing;
-      newColor.dataset.tone = tone;
-      newColor.title = (existing ? "沿用已有标签颜色 · " : "新标签颜色 · ") + tagPalette[tone];
-      newColor.setAttribute("aria-label",newColor.title);
-    }
-    newColor.onclick = () => palette(newColor,"新标签颜色",newColor.dataset.tone,tone => {
-      draft = tone;
-      hidePalette();
-      showDraft();
-      input.focus({preventScroll:true});
-    });
-    box.addEventListener("keydown",event => {
-      if (event.key === "Escape" && opener && !event.isComposing) {
-        event.preventDefault();
-        opener.focus({preventScroll:true});
-        hidePalette();
-      }
-    });
+    const types = ["list","tier"];
+    const sections = types.map(type =>
+      '<section><div class="subhead"><h3>' + names[type] + '</h3>' +
+      '<button data-create="' + type + '">' + plus + "新建" + names[type] + '</button></div>' +
+      '<div class="picker" data-picker="' + type + '"></div></section>').join("");
+    const box = sheet(title,sections);
     for (const button of box.querySelectorAll("[data-create]"))
-      button.onclick = () => nameForm(button.dataset.create,null,id);
-    for (const button of box.querySelectorAll("[data-board]")) button.onclick = guard(async () => {
-      const board = before.boards.find(b => b.id === button.dataset.board);
+      button.onclick = inOrder(() => nameForm(button.dataset.create,null,id));
+    const lists = before.boards.filter(b => b.type === "list");
+    if (lists.length) {
+      const current = new Map(lists.map(b => [b.id,b]));
+      const state = board => groupOf(board,id) !== -1;
+      picker(box.querySelector("[data-picker=list]"),lists, original => {
+        const board = current.get(original.id);
+        return '<button class="choose membership" data-board="' + board.id + '" role="checkbox" aria-checked="' +
+          state(board) + '">' + dot(board) + '<span>' + escape(board.title) + '</span><small>' +
+          count(board) + '</small><i>' + icon("check") + '</i></button>';
+      },inOrder(async original => {
+        const board = current.get(original.id);
+        // Toggling twice restores the original position and cloud mark.
+        const changed = board === original ? move(board,id,state(board) ? -1 : 0) : original;
+        const next = changeBoard(before,changed);
+        await db.save(next,before);
+        before = next;
+        current.set(board.id,changed);
+        const button = box.querySelector('[data-board="' + board.id + '"]');
+        if (button) {
+          button.setAttribute("aria-checked",String(state(changed)));
+          button.querySelector("small").textContent = count(changed);
+        }
+        if (state(changed)) rememberChoice(changed);
+      }));
+    }
+    const tiers = before.boards.filter(b => b.type === "tier");
+    if (tiers.length) picker(box.querySelector("[data-picker=tier]"),tiers,board => {
+      const i = groupOf(board,id);
+      const label = i < 0 ? "加入待排" : escape(tierLabels(board)[i]) + icon(board.cloudIds?.includes(id) ? "cloud" : "check");
+      return row('data-board="' + board.id + '"',board.title,label);
+    },inOrder(async board => {
       if (groupOf(board,id) !== -1) return game(board,id,title);
       await db.save(changeBoard(before,move(board,id)),before);
       rememberChoice(board);
       done("已加入「" + board.title + "」",before);
-    });
-
-    function choices() {
-      const labels = before.tags.get(id) || [];
-      const keys = labels.map(fold);
-      const full = labels.length >= maxTags;
-      box.querySelector(".tag-count").textContent = labels.length + " / " + maxTags;
-      hidePalette();
-      showDraft();
-      box.querySelector(".my-tags").innerHTML = labels.map((name, i) =>
-        '<span class="my-tag" data-tone="' + tagColor(before,name) + '"><button type="button" data-recolor="' +
-        i + '" aria-controls="tag-palette" aria-expanded="false" title="更改标签颜色" aria-label="更改「' + escape(name) + '」的颜色">' +
-        escape(name) + '</button><button type="button" data-remove-tag="' + i + '" aria-label="移除标签' +
-        escape(name) + '">' + icon("close") + '</button></span>').join("");
-      for (const b of box.querySelectorAll("[data-recolor]")) {
-        const name = labels[+b.dataset.recolor];
-        b.onclick = () => palette(b,"所有「" + name + "」标签的颜色",tagColor(before,name),async tone => {
-          const data = changeTagColor(before,name,tone);
-          await db.save(data,before);
-          before = data;
-          choices();
-          box.querySelector('[data-recolor="' + b.dataset.recolor + '"]').focus({preventScroll:true});
-        });
-      }
-      box.querySelector("form").hidden = full;
-      const update = async next => {
-        let data = changeTags(before,id,next);
-        // Reusing an existing label must not silently recolor other games.
-        if (draft && next.length > labels.length) {
-          const word = fold(next.at(-1));
-          if (!hasTag(before.tags,word)) data = changeTagColor(data,next.at(-1),draft);
-        }
-        await db.save(data,before);
-        before = data;
-        input.value = "";
-        draft = undefined;
-        choices();
-        if (!input.closest("form").hidden) input.focus({preventScroll:true});
-      };
-      for (const b of box.querySelectorAll("[data-remove-tag]"))
-        b.onclick = guard(() => update(labels.filter((_,i) => i !== +b.dataset.removeTag)));
-      function recent() {
-        const needle = fold(input.value.trim());
-        const list = [];
-        if (!full) for (const item of db.labels) {
-          if (!keys.includes(item.words[0]) && item.words[0].includes(needle)) list.push(item.title);
-          if (list.length >= 8) break;
-        }
-        box.querySelector(".recent").innerHTML = list.map((label,i) =>
-          '<button type="button" data-tone="' + tagColor(before,label) + '" data-reuse="' + i + '">@' + escape(label) + '</button>').join("");
-        for (const button of box.querySelectorAll("[data-reuse]"))
-          button.onclick = guard(() => update([...labels,list[+button.dataset.reuse]]));
-      }
-      input.oninput = () => { hidePalette(); showDraft(); recent(); };
-      recent();
-      box.querySelector("form").onsubmit = guard(() => update([...labels,tagName(input.value)]));
+    }));
+    if (lists.length) {
+      box.insertAdjacentHTML("beforeend",actions('<button class="primary" data-finish>完成</button>'));
+      box.querySelector("[data-finish]").onclick = inOrder(() => done());
     }
-    choices();
-    if (onlyTags && !input.closest("form").hidden) input.focus();
   }
-  return {nameForm, editLabels, choose, more, game, quick, color};
+  return {nameForm, editLabels, choose, more, game, quick};
 }

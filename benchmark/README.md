@@ -21,7 +21,7 @@ npm run demo -- --check
 
 ### 单独检查分享图
 
-装好 npm 依赖和 Playwright 的 Chromium 后，运行 `npm run check:share`。测试使用虚构清单和本地生成的封面，检查图片上的简介、档名、云评图标，以及分享链接里有没有混进待排游戏。无需准备真实目录。
+装好 npm 依赖和 Playwright 的 Chromium 后，运行 `npm run check:share`。测试使用虚构清单和本地生成的封面，检查图片上的简介、作者评分、档名和云评图标，并核对分享链接和图片都不含短评或待排游戏。无需准备真实目录。
 
 加上 `-- --scan` 可逐张识别二维码，核对扫码结果与分享链接是否一致。macOS 需要 Swift 和 Vision，Linux 需要 `zbarimg`。
 
@@ -37,8 +37,10 @@ npm run check:searches
 npm run check:themes
 npm run check:layout
 npm run check:library
+npm run check:tables
 npm run check:boxes
 npm run check:details
+npm run check:draw
 npm run check:static
 npm run benchmark:personal
 npm run benchmark:personal-web -- --smoke
@@ -47,9 +49,11 @@ npm run benchmark:personal-web -- --smoke
 浏览器回归使用真实目录，部分用例依赖当前快照里包含特定条目、排名或包装尺寸，运行其余检查前建议先跑一次 `npm run check:web` 确认快照状态。
 
 - `npm run check:web` 把浏览器里的检索结果、排序顺序和资料缺失计数与本地 SQLite 逐项比对。
+- `npm run check:library` 验证多选清单、卡片配色、`@` 补全与组合检索，以及清单与夯拉榜的相互转换、备份和分享。
+- `npm run check:tables` 验证评分、短评、分享范围，以及 XLSX 和 CSV 的下载、预览和导回。
 - `npm run check:searches` 验证「常用检索」的跨页通知、文件和文本备份、手机端恢复以及受限存储提示。
 - `npm run check:static` 在本机模拟跨域响应、压缩格式和封面加载失败后的重试。
-- `npm run check:themes`、`npm run check:layout`、`npm run check:library`、`npm run check:boxes` 和 `npm run check:details` 用于对应界面与详情行为的浏览器回归。
+- `npm run check:themes`、`npm run check:layout`、`npm run check:boxes` 和 `npm run check:details` 用于对应界面与详情行为的浏览器回归。
 - `npm run benchmark:personal` 和 `npm run benchmark:personal-web -- --smoke` 用来对当前个人目录运行本地及前端基准冒烟测试。
 
 ## 与压缩 SQLite 对照

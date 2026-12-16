@@ -135,17 +135,18 @@ try {
   await license.close();
   await page.tap("#coverage .close");
   await page.locator(".quick").first().tap();
-  await page.fill("#label-name","本机私有");
-  await page.press("#label-name","Enter");
-  await page.waitForSelector("[data-remove-tag]");
-  await page.click("#manage .close");
+  await page.tap('[data-create="list"]');
+  await page.fill("#board-name","本机私有");
+  await page.tap('[data-color=green]');
+  await page.tap("#manage [type=submit]");
+  await page.waitForSelector(".personal-summary [data-tone=green]");
   await page.fill("#query","@本机私有");
   await page.press("#query","Enter");
   await page.waitForFunction(()=>document.querySelector("#count b")?.textContent==="1");
   assert.equal(await page.locator(".record").count(),1);
   assert.deepEqual(calls.sort(),Object.values(urls).sort());
   assert.deepEqual(errors,[]);
-  console.log("分离构建通过，" + calls.length + " 个跨域压缩文件各读取一次，个人标签检索没有额外请求。");
+  console.log("分离构建通过，" + calls.length + " 个跨域压缩文件各读取一次，清单检索没有额外请求。");
   // Simulate a licensed cross-origin cover on R2. Failure on the first
   // export must leave a usable PNG, then a retry must replace it in place.
   const file = await page.locator(".record").getAttribute("data-id") + ".webp";

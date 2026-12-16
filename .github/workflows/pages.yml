@@ -1,0 +1,74 @@
+name: BBGS Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bbgs-pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Brotli
+        run: command -v brotli || (sudo apt-get update -qq && sudo apt-get install -y brotli)
+      - run: npm test
+      - run: npm run demo -- --check
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Brotli
+        run: command -v brotli || (sudo apt-get update -qq && sudo apt-get install -y brotli)
+      - name: Check out the published catalog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: pages
+          path: .published
+      - name: Build the app with the existing verified index
+        run: node web/build.mjs --from-site .published/site
+      - name: Publish only the static site
+        run: |
+          set -euo pipefail
+          cd .published
+          mv site "$RUNNER_TEMP/previous-site"
+          mv ../dist site
+          git add -A -- site
+          if git diff --cached --quiet; then
+            echo "The published site is already up to date."
+            exit 0
+          fi
+          if [[ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "main changed during the build. Skipping this revision."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Build BBGS from ${GITHUB_SHA:0:12}"
+          git push origin HEAD:refs/heads/pages

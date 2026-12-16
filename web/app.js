@@ -6,20 +6,26 @@ import {attachLibrary} from "./library-bridge.js";
 
 const $ = selector => document.querySelector(selector);
 const html = document.documentElement;
-const {meta, urls, coverBase, previewHost} = JSON.parse($("#config").textContent);
+const config = $("#config");
+const {meta, urls, coverBase, linkedCovers, previewHost} = config.data ?? JSON.parse(config.textContent);
 const worker = new Worker(new URL("./worker.js", import.meta.url), {type:"module"});
 const input = $("#query"), results = $("#results"), popup = $("#popup"), suggest = $("#suggestions");
+const randomButton = $("#random");
 let terms = {}, sequence = 0, current, composing = false, waitingForId, waitingForBoxes;
 let state = readState();
 let selected = -1, options = [], firstShown = 0, shown = 0, anchor;
 let inFlight = 0, latest;
 const loading = new Set(), failures = new Set();
-// Begin local preview
+// Begin linked covers
 const packs = new Map();
+// End linked covers
+// Begin local preview
+let previewDraw = new URLSearchParams(location.search).get("variant") === "shelf" && !location.hash.startsWith("#s=");
 // End local preview
 const localPreviewHost = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
   || /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(location.hostname);
 const preview = !!urls["thumb-0"] && localPreviewHost;
+const hasCovers = preview || linkedCovers || !!coverBase;
 const defaultOrder = "rank";
 const library = attachLibrary({
   worker, syncURL, toggleFilter, showDetail, showModal, coverURL, showCover,
@@ -27,7 +33,7 @@ const library = attachLibrary({
   get query() { return state.q; },
   get failed() { return failures.has("top") || failures.has("worker"); },
   get tail() { return !!urls.rest && !failures.has("rest"); },
-  more:() => load("rest"), refresh:() => submit(),
+  more:() => load("rest"), refresh:q => q && q !== state.q && !composing ? update(q) : submit(),
   labelsReady:() => { if (document.activeElement === input) completeText(!suggest.hidden); },
   error:message => status(message),
 });
@@ -35,7 +41,7 @@ const layout = appearance({
   get sort() { return state.sort; },
   get result() { return current; },
   get terms() { return terms; },
-  showCover, decorate, large:preview && !!urls["large-0"],
+  showCover, decorate, large:hasCovers && !!urls["large-0"],
 });
 
 function readState() {
@@ -88,7 +94,7 @@ function failure(part) {
   loading.delete(part);
   failures.add(part);
   html.removeAttribute("data-wait");
-  $("#random").disabled = !current?.randomCount;
+  randomButton.disabled = !current?.randomCount;
   $("#progress").hidden = true;
   if (!current && (state.q || state.page !== 1 || state.sort !== defaultOrder)) results.replaceChildren();
   status(part === "rest" ? "其余目录加载失败，当前只能检索已载入的条目。" :
@@ -96,8 +102,10 @@ function failure(part) {
 }
 
 async function fetchData(url, priority = "auto") {
-  // Match <link rel=preload crossorigin>. Cross-origin R2 reads are anonymous.
-  const response = await fetch(url, {priority, credentials:"same-origin"});
+  // Consume once, including on failure, so a user retry starts a fresh request.
+  const early = config.requests?.get(url);
+  if (early) config.requests.delete(url);
+  const response = await (early ?? fetch(url, {priority}));
   if (!response.ok) throw new Error(String(response.status));
   return response;
 }
@@ -175,8 +183,8 @@ const observer = new IntersectionObserver(entries => {
 
 async function coverURL(id, pack, url, kind = "thumb") {
   if (coverBase) return coverBase + id + ".webp";
-  // Begin local preview
-  if (!preview) return;
+  // Begin linked covers
+  if (!hasCovers) return;
   if (!url) {
     const key = kind + "-" + (pack ?? "rest");
     if (!urls[key]) return;
@@ -186,9 +194,9 @@ async function coverURL(id, pack, url, kind = "thumb") {
     }));
     url = (await packs.get(key))[id];
   }
-  const prefix = "https://cf.geekdo-images.com/";
-  if (url?.startsWith(prefix)) return url;
-  // End local preview
+  const prefix = kind === "print" ? meta.printBase : "https://cf.geekdo-images.com/";
+  if (prefix && url?.startsWith(prefix)) return url;
+  // End linked covers
 }
 async function showCover(button) {
   if (!button.isConnected) return;
@@ -212,7 +220,7 @@ async function showCover(button) {
 
 function observeCovers() {
   observer.disconnect();
-  if (preview || coverBase) for (const button of results.querySelectorAll("[data-pack]:not(.loaded)")) observer.observe(button);
+  if (hasCovers) for (const button of results.querySelectorAll("[data-pack]:not(.loaded)")) observer.observe(button);
 }
 
 function controls() {
@@ -229,7 +237,7 @@ function send(query) {
     pending.then(() => {
       if (sequence === query.sequence) send(query);
     }, () => {
-      if (sequence === query.sequence) invalid("本地标签加载失败，请稍后重试。");
+      if (sequence === query.sequence) invalid("本地清单加载失败，请稍后重试。");
     });
     return;
   }
@@ -237,6 +245,7 @@ function send(query) {
   worker.postMessage(query);
 }
 function submit(random = false, previousId) {
+  hideDrawHint();
   // Keep just the newest input if the worker has not returned the previous result.
   const request = {...state, random, previousId, sequence:++sequence};
   waitingForBoxes = false;
@@ -249,7 +258,7 @@ function submit(random = false, previousId) {
     if (!current && !initial) html.dataset.wait = "";
     if (!current && initial) html.removeAttribute("data-wait");
   }
-  $("#random").disabled = true;
+  randomButton.disabled = true;
   results.setAttribute("aria-busy", "true");
 }
 function update(q, typing = false) {
@@ -270,13 +279,13 @@ function invalid(message) {
   current = null;
   layout.sync();
   if ($("#coverage").open) renderCounts();
-  // While a tag is incomplete, let the previous cards remain behind the
+  // While a list or tag is incomplete, let the previous cards remain behind the
   // picker. They must not be interactive or counted as matches for this query.
-  results.inert = !!options[0]?.scope && !!results.firstElementChild;
+  results.inert = !!(options[0]?.scope || options[0]?.entry) && !!results.firstElementChild;
   if (!results.inert) results.replaceChildren();
   $(".pager").hidden = true;
   $("#count").textContent = "条件待补全";
-  $("#random").disabled = true;
+  randomButton.disabled = true;
   status(message, "clear");
   if (results.inert) $("#notice").hidden = true;
 }
@@ -327,6 +336,63 @@ function draw(rows, active, seeded) {
   observeCovers();
 }
 
+let picker, hintTimer, hintSeen;
+function hideDrawHint() {
+  if (!hintTimer) return;
+  clearTimeout(hintTimer);
+  hintTimer = 0;
+  randomButton.removeAttribute("data-draw-hint");
+}
+function rememberDraw() {
+  hintSeen = true;
+  try { localStorage.setItem("bg-draw-hint", "1"); } catch {}
+}
+function drawHint({randomCount:n, count, pending}) {
+  randomButton.setAttribute("aria-description", !n ? "当前结果没有带玩法详情的游戏" :
+    !state.q.trim() ? "可以先筛选，再从结果里抽一盒" :
+    n === count ? "从这 " + number(n) + " 款里抽一盒" : "从有详情的 " + number(n) + " 款里抽一盒");
+  if (pending || n < 2 || hintSeen || !state.q.trim()) return;
+  if (hintSeen === undefined) {
+    try { hintSeen = !!localStorage.getItem("bg-draw-hint"); } catch { hintSeen = false; }
+    if (hintSeen) return;
+  }
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => {
+    if (composing || document.hidden || !popup.hidden || !suggest.hidden || $("dialog[open], #variants:not([hidden])")) return;
+    randomButton.setAttribute("data-draw-hint", "");
+    rememberDraw();
+    hintTimer = setTimeout(hideDrawHint, 3800);
+  }, 1000);
+}
+
+async function openDraw({rows, randomCount, sequence:ticket, previousId}) {
+  // A closed dialog must stay closed if a reroll or module arrives late.
+  const live = () => ticket === sequence && (previousId
+    ? picker?.isWaiting(previousId) || $("#detail[open] #reroll")?.dataset.previous === String(previousId)
+    : !$("dialog[open]"));
+  if (!live()) return;
+  try {
+    const {createPicker} = await import("./draw.js");
+    if (!live()) return;
+    picker ??= createPicker({
+      coverURL, showModal, showDetail,
+      resolve:ids => library.resolve(ids, true),
+      again:id => submit(true, id),
+    });
+    $("#detail").close();
+    picker.play(rows, randomCount);
+    if (rows.some(row => row.waitingForBoxes)) {
+      if (html.dataset.boxes === "ready") picker.refreshBoxes();
+      else if (!failures.has("boxes")) load("boxes", "low");
+    }
+  } catch (error) {
+    console.warn("书架暂不可用，已改为显示详情", error);
+    if (ticket !== sequence || $("dialog[open]:not(#draw,#detail)")) return;
+    picker?.close();
+    showDetail(rows[0], randomCount > 1);
+  }
+}
+
 function paint(data) {
   const {count, page, pages, rows, active, unknown, pending} = data;
   waitingForBoxes = data.waitingForBoxes;
@@ -346,10 +412,8 @@ function paint(data) {
   }
   if (pending && !failures.has("rest")) load("rest");
   if (data.random) {
-    // Closing the dialog while a redraw is in flight cancels that redraw.
-    const live = !data.previousId || $("#detail[open] #reroll")?.dataset.previous === String(data.previousId);
-    if (live && !pending && rows.length) showDetail(rows[0], data.randomCount > 1);
-    $("#random").disabled = pending || !rows.length;
+    if (!pending && rows.length) openDraw(data);
+    randomButton.disabled = pending || !rows.length;
     results.setAttribute("aria-busy", String(pending));
     return;
   }
@@ -363,9 +427,14 @@ function paint(data) {
   layout.sync();
   if ($("#coverage").open) renderCounts();
   html.removeAttribute("data-wait");
-  $("#random").disabled = !data.randomCount || pending;
-  $("#random").title = data.randomCount ? "从有玩法详情的 " + number(data.randomCount) + " 款中随机一款" :
-    "当前结果没有带玩法详情的游戏";
+  randomButton.disabled = !data.randomCount || pending;
+  drawHint(data);
+  // Begin local preview
+  if (previewDraw && !randomButton.disabled) {
+    previewDraw = false;
+    requestAnimationFrame(() => { if (!$("dialog[open]")) randomButton.click(); });
+  }
+  // End local preview
   $("#count").innerHTML = (pending ? "已找到 " : "共 ") + "<b>" + number(count) + "</b> 款" +
     (unknown ? '<span class="missing"> · ' + number(unknown) + ' 款资料不足</span>' : "");
   $("#count").title = "查看数据范围" + (unknown ? " · " + number(unknown) + " 款资料不足" : "");
@@ -398,6 +467,7 @@ worker.onmessage = ({data}) => {
   if (data.type === "ready") {
     if (data.part === "boxes") {
       html.dataset.boxes = "ready";
+      picker?.refreshBoxes();
       document.querySelectorAll("[data-box-for]").forEach(hydrateBox);
       return;
     }
@@ -421,6 +491,7 @@ worker.onmessage = ({data}) => {
 worker.onerror = () => failure("worker");
 
 function showModal(dialog) {
+  hideDrawHint();
   // Capture the actual scrollbar before locking. Overlay scrollbars take no
   // space, and opening another dialog over this one must keep the first gap.
   if (!$("dialog[open]")) {
@@ -433,7 +504,7 @@ function showModal(dialog) {
 function showDetail(row, reroll = false) {
   const dialog = $("#detail");
   const book = html.dataset.variant === "A";
-  const picture = (preview || !!coverBase) && row.pack != null;
+  const picture = hasCovers && row.pack != null;
   dialog.innerHTML = details(row, terms, current?.active || [], book, {picture, reroll});
   decorate(dialog);
   if (book) bookDetail(dialog);
@@ -704,7 +775,7 @@ function inputChanged() {
   update(value, true);
   completeText();
 }
-input.addEventListener("compositionstart", () => { composing = true; hideOptions(); });
+input.addEventListener("compositionstart", () => { composing = true; hideDrawHint(); hideOptions(); });
 input.addEventListener("compositionend", () => {
   composing = false;
   inputChanged();
@@ -740,13 +811,17 @@ input.onkeydown = event => {
 $("#search").onsubmit = event => {
   event.preventDefault();
   hideOptions();
-  if (!composing) input.blur();
+  if (!composing) {
+    input.blur();
+    if (current && !randomButton.disabled) drawHint(current);
+  }
 };
 $("#search").addEventListener("focusout", event => {
   if (!$("#search").contains(event.relatedTarget)) hideOptions();
 });
 suggest.onpointerdown = event => event.preventDefault();
 document.addEventListener("keydown", event => {
+  hideDrawHint();
   if (event.isComposing || composing || $("dialog[open]") || event.target.closest("#library")) return;
   if (event.key === "Escape") {
     if (anchor) anchor.focus();
@@ -761,6 +836,7 @@ document.addEventListener("keydown", event => {
   }
 });
 document.addEventListener("pointerdown", event => {
+  hideDrawHint();
   if (!popup.contains(event.target) && !event.target.closest("[data-filter]")) hideMenu();
   if (!$("#search").contains(event.target)) hideOptions();
 });
@@ -837,7 +913,10 @@ $("#home").onclick = event => {
   update("");
 };
 $("#exclude").onchange = event => toggleFilter("!扩展", "", event.target.checked);
-$("#random").onclick = () => submit(true);
+randomButton.onclick = () => {
+  if (!hintSeen) rememberDraw();
+  submit(true);
+};
 function showGuide() {
   hideOptions();
   hideMenu();

@@ -12,8 +12,23 @@
 | [update.py](update.py) | 生成目录和玩法快照、更新报告以及当前版本清单 |
 | [versions.py](versions.py) | 单独读取出版版本，为尺寸筛选提供同一版本的长宽高 |
 | [expansions.py](expansions.py) | 分批补充最多一万款扩展的玩法和包装版本，单独保存进度 |
+| [supplement.py](supplement.py) | 从同一份目录的多轮采集进度中提取已完成的条目，生成补充快照 |
 | [web/export.py](../web/export.py) | 把 SQLite 快照整理成分段的浏览器索引 |
 | [web/build.mjs](../web/build.mjs) | 打包索引和前端，生成静态站点 |
+
+## 合并多轮 BGG 详情
+
+如果分几轮补充了本体和扩展，可以在采集期间生成一份只读时间点快照。每个 `--state` 都指向一份带出版版本信息的采集库，使用相同的排名文件。已经收录在主快照里的条目会跳过，同一条目的多份记录取最近一次完成的结果。输出文件名需要是新的。
+
+~~~sh
+python3 -B -m pipeline.supplement --manifest .data/current.json \
+  --state .data/bgg-expansions/state.sqlite \
+  --state .data/other-run/state.sqlite \
+  --out .data/release/merged.sqlite
+npm run build -- --supplement .data/release/merged.sqlite
+~~~
+
+只想用主快照和默认的扩展快照时，直接运行 `npm run build` 即可。需要使用已有的封面链接并已取得许可时，可在构建参数中加上 `--linked-covers`。
 
 ## 可选中文名和外链映射
 

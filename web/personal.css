@@ -1,4 +1,4 @@
-/* Personal labels are local. This sheet travels with the optional vault,
+/* List markers are local. This sheet travels with the optional vault,
    so an ordinary first search pays for neither the palette nor its layout. */
 [data-tone] {
   --ink:var(--sub);
@@ -36,7 +36,7 @@ button[data-personal-filter] {
 [data-variant=D] .personal-summary {margin-block:3px}
 @media (min-width:961px) {
   [data-variant=D][data-library] .record:has(.personal-summary) .numbers {min-height:24px;align-items:center}
-  /* In split view, let the tags use the space below the player count. */
+  /* In split view, let the list names use the space below the player count. */
   [data-variant=B][data-library] .personal-summary {margin-right:-58px}
   [data-variant=B][data-library] .record:has(.personal-summary) :is(.people,.minutes,.grade) {align-self:start;margin-top:16px}
 }

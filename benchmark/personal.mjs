@@ -50,9 +50,19 @@ function sample() {
   return entries;
 }
 const all = sample();
-const scenarios = [0,1000,10000,ids.length].map(tagged => ({
-  tagged, entries:all.slice(0,tagged), set:[], first:[], queries:new Map(),
-}));
+// The full-catalog case is a worker stress test beyond a single UI list.
+const scenarios = [0,1000,10000,ids.length].map(tagged => {
+  const entries = all.slice(0,tagged), byList = new Map();
+  for (const [id,names] of entries) for (const name of names) {
+    if (!byList.has(name)) byList.set(name,[]);
+    byList.get(name).push(id);
+  }
+  return {tagged, entries, lists:[...byList], set:[], first:[], queries:new Map()};
+});
+
+function install(engine, scenario) {
+  engine.setPersonalIndex(new Map(scenario.lists.map(([name,ids]) => [name,new Set(ids)])));
+}
 
 // Independent oracle over raw columns. False takes precedence over missing.
 // Do not use compile(), bitsets, or the engine's own ordinary query results.
@@ -117,14 +127,14 @@ function fresh() {
 }
 const check = fresh();
 for (const scenario of [...scenarios,scenarios[0]]) {
-  // Also verify that changing (and clearing) tags invalidates old masks.
-  check.setPersonal(scenario.entries);
+  // Also verify that changing (and clearing) lists invalidates old masks.
+  install(check, scenario);
   verify(check,scenario);
 }
 for (let n = 0; n < cold; n++) for (const s of scenarios) {
   const engine = fresh();
   const start = performance.now();
-  engine.setPersonal(s.entries);
+  install(engine, s);
   const installed = performance.now();
   const page = engine.page({q:"@已玩"});
   const done = performance.now();
@@ -134,7 +144,7 @@ for (let n = 0; n < cold; n++) for (const s of scenarios) {
 }
 for (const s of scenarios) {
   s.engine = fresh();
-  if (s.tagged) s.engine.setPersonal(s.entries);
+  if (s.tagged) install(s.engine, s);
 }
 // Alternate engines and queries so ordinary searches never time a cached
 // result. Per-condition masks may be reused, as in continuous editing.
@@ -156,7 +166,7 @@ function stats(times) {
 }
 const results = [];
 for (const {tagged,set,first,queries} of scenarios) {
-  results.push({tagged,query:"setPersonal",...stats(set)});
+  results.push({tagged,query:"setPersonalIndex",...stats(set)});
   results.push({tagged,query:"首次 @已玩",...stats(first)});
   for (const [query,{count,unknown,times}] of queries)
     results.push({tagged,query,...stats(times),count,unknown});

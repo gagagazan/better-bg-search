@@ -8,6 +8,7 @@
     "demo": "node tools/demo.mjs",
     "build:demo": "node tools/demo.mjs --build",
     "check:searches": "npm run build && node benchmark/check-searches.mjs",
+    "check:tables": "npm run build && node benchmark/check-list-table.mjs",
     "build": "node web/build.mjs",
     "dev": "node web/build.mjs --preview && node web/serve.mjs .benchmark/web-preview",
     "preview": "node web/serve.mjs",
@@ -22,6 +23,7 @@
     "check:library": "npm run build && node benchmark/check-library.mjs && node benchmark/check-local.mjs && node benchmark/personal-web.mjs --smoke --delay-vault",
     "check:boxes": "npm run build && node benchmark/check-boxes.mjs",
     "check:details": "npm run build && node benchmark/check-details.mjs",
+    "check:draw": "npm run build && node --test benchmark/draw-*.test.mjs",
     "check:share": "node benchmark/check-share.mjs",
     "check:static": "node benchmark/check-static.mjs",
     "test": "python3 -B -m unittest discover -s benchmark -p 'test_*.py' && python3 -B -m unittest discover -s pipeline/tests && node --test web/tests/*.test.mjs"

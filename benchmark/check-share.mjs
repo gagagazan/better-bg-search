@@ -24,6 +24,9 @@ try {
     const req = route.request(), url = new URL(req.url());
     if (url.origin === base && url.pathname === "/")
       return route.fulfill({contentType:"text/html", body:'<html lang="zh-CN"><meta charset="utf-8"></html>'});
+    // The app loads its local collection before the optional sharing UI.
+    if (url.origin === base && /^\/(?:collection|filters|render|query|han)\.js$/.test(url.pathname))
+      return route.fulfill({contentType:"text/javascript", body:await readFile("web" + url.pathname)});
     if (url.origin === base && /^\/share(?:-image|-qr)?\.js$/.test(url.pathname)) {
       fetched.push(url.pathname);
       return route.fulfill({contentType:"text/javascript", body:await readFile("web" + url.pathname)});
@@ -39,6 +42,7 @@ try {
   });
   await page.goto(base + "/?variant=C#q=private");
   const secure = await page.evaluate(async () => {
+    await import("./collection.js");
     window.sharing = await import("./share.js");
     const c = document.createElement("canvas"), ctx = c.getContext("2d");
     c.width = 120; c.height = 155;
@@ -76,6 +80,10 @@ try {
       expected.cloudIds = shown.filter(id => board.cloudIds.includes(id));
       if (!expected.cloudIds.length) delete expected.cloudIds;
     }
+    const ratings = shown.filter(id => board.reviews?.[id]?.rating !== undefined)
+      .map(id => [id,{rating:board.reviews[id].rating}]);
+    if (ratings.length) expected.reviews = Object.fromEntries(ratings);
+    else delete expected.reviews;
     const result = await page.evaluate(async ({board, games, covers, downscale}) => {
       const {makeShareURL, readShareURL, renderShareImage} = window.sharing;
       const url = await makeShareURL(board);
@@ -155,8 +163,8 @@ try {
         reader.readAsDataURL(blob);
       });
       return {url, board:decoded, type:blob.type, data, width, height, resized, sample, report, progress,
-        ink:drawn.join("").replace(/\s/g,""), overflow, icons};
-    }, {board,games,covers,downscale:["tier","list","tier-named","list-note"].includes(key)});
+        ink:drawn.join("").replace(/\s/g,""), scores:drawn.filter(value => /^★ \d/.test(value)), overflow, icons};
+    }, {board,games,covers,downscale:["tier","list","tier-named","list-note","list-rated"].includes(key)});
     assert.ok(result.url.startsWith(base + "/#s="));
     assert.deepEqual(result.board, expected);
     assert.deepEqual(result.overflow, []);
@@ -164,6 +172,9 @@ try {
     assert.ok(result.ink.includes("·" + shown.length + "款"));
     assert.equal(result.ink.includes("云评"), !!expected.cloudIds);
     assert.equal(result.icons, expected.cloudIds ? expected.cloudIds.length + 1 : 0);
+    assert.equal(result.ink.includes("作者评分"), !!ratings.length);
+    assert.deepEqual(result.scores, ratings.map(([,r]) => "★ " + r.rating));
+    assert.ok(!result.ink.includes("私人短评"));
     if (board.description) assert.ok(result.ink.includes(board.description.replace(/\s/g,"")));
     if (board.type === "tier") {
       for (const [i,name] of ["夯","顶级","人上人","NPC","拉完了","论外"].entries()) {
@@ -198,16 +209,21 @@ try {
   const labels = ["愿意再开十局","Top Picks","","随缘玩","这辈子不想再开一盘了","还得再试🎲"];
   await check("tier",tier,true);
   await check("list",list);
+  await check("list-rated",{...list,description:"周末想再开一局",cloudIds:[ids[1]],
+    reviews:{[ids[0]]:{rating:0,comment:"私人短评"},[ids[1]]:{rating:8.5},
+      [ids[2]]:{comment:"私人短评"},[ids[6]]:{rating:10}}},true);
   await check("tier-named",{...tier,labels,cloudIds:[pending,ids[10],ids[1]]},true);
   await check("list-note",{...list,description:"先挑两盒热身，再慢慢研究长局。\n想玩的带过来，咱们轮流教。",cloudIds:[ids[0],ids[3]]});
-  await check("list-max-note",{...list,description:"🎲周末一起玩桌游吧！".repeat(14)});
-  await check("list-lines",{...list,description:"A\n".repeat(69)+"尾声"});
-  await check("list-wide",{...list,title:"🎲".repeat(160),description:"📖".repeat(140),cloudIds:[ids[0]]});
+  await check("list-max-note",{...list,description:"🎲周末一起玩桌游吧！".repeat(28)});
+  await check("list-lines",{...list,description:"A\n".repeat(139)+"尾声"});
+  await check("list-wide",{...list,title:"🎲".repeat(160),description:"📖".repeat(280),cloudIds:[ids[0]]});
   await check("single",{...list,title:"只有一款游戏的清单",groups:[[999999]]});
   await check("empty",{...tier,groups:[[],[],[],[],[],[],[pending]],cloudIds:[pending]});
   await check("long-title",{...list,title:"🌙春日聚会".repeat(32)});
   const many = n => ({...list,groups:[Array.from({length:n}, (_,i) => 300000+i)]});
-  await check("list-rich",{...many(440),title:"春日聚会".repeat(40),description:"W".repeat(140),cloudIds:[300000,300439]});
+  await check("list-rated-compact",{...many(61),reviews:{300000:{rating:0},300060:{rating:9.5}}},true);
+  await check("list-rated-many",{...many(451),reviews:{300000:{rating:8.5},300450:{rating:0}}},true);
+  await check("list-rich",{...many(440),title:"春日聚会".repeat(40),description:"W".repeat(280),cloudIds:[300000,300439]});
   for (const n of [60,61,150,180,450,451,700,900,910]) await check("list-" + n,many(n),[61,180,451].includes(n));
   const mixed = Array.from({length:440}, (_,i) => (i*3793+1000)%415833 + 1);
   await check("tier-many",{...tier,groups:[mixed.slice(0,1),[],[],[],[],mixed.slice(1),[pending]]});

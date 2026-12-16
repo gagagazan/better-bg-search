@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
 import {serve} from "../web/serve.mjs";
-import {parseBackup} from "../web/collection.js";
+import {createBoard,parseBackup,serialize} from "../web/collection.js";
 
 const server = await serve("dist");
 const url = "http://127.0.0.1:" + server.address().port + "/";
@@ -86,12 +86,13 @@ try {
   const a = current = await pageIn(ctx);
   const game = Number(await one(a,".record").getAttribute("data-id"));
   await tap(a,"#mine");
+  await tap(a,"[data-tab=tier]");
   await choose(a,"pick");
   await name(a,"朋友聚会");
   const first = one(a,".record");
   assert.equal(await first.locator(".assign").textContent(),"加入待排");
   await tap(a,".quick");
-  await a.waitForSelector("#manage[open] #label-name");
+  await a.waitForSelector("#manage[open] [data-create=list]");
   await tap(a,"#manage .close");
   assert.equal(await first.locator(".assign").textContent(),"加入待排");
   await tap(a,".assign");
@@ -134,12 +135,11 @@ try {
   await tap(a,'[data-rank="2"]');
   await b.waitForSelector('[data-group="2"] .game-tile');
   await tap(b,".game-tile");
-  await tap(b,"[data-label]");
-  await b.fill("#label-name","已玩");
-  await b.press("#label-name","Enter");
-  await b.waitForSelector("[data-remove-tag]");
-  await tap(b,"#manage .close");
-  await tap(a,"[data-tab=tags]");
+  await tap(b,"[data-organize]");
+  await tap(b,"[data-create=list]");
+  await tap(b,"[data-color=red]");
+  await name(b,"已玩");
+  await tap(a,"[data-tab=list]");
   await a.waitForSelector('[data-filter-mine="已玩"]');
   await tap(a,'[data-filter-mine="已玩"]');
   await ready(a);
@@ -147,7 +147,7 @@ try {
   // Simulate an available database with a cleared or unavailable presence hint.
   await a.evaluate(()=>localStorage.removeItem("bbgs-revision"));
   const total = await a.evaluate(()=>JSON.parse(document.querySelector("#config").textContent).meta.total);
-  for (const [query,expected] of [["我的:已玩",1],["我的標籤:已玩",1],["個人標籤!=已玩",total-1]]) {
+  for (const [query,expected] of [["清单:已玩",1],["！＠已玩",total-1],["我的:已玩",1],["我的標籤:已玩",1],["個人標籤!=已玩",total-1]]) {
     const recovered = current = await pageIn(ctx,query);
     assert.equal(Number((await recovered.textContent("#count b")).replaceAll(",","")),expected,query);
     await recovered.close();
@@ -168,25 +168,29 @@ try {
   await b.waitForSelector('[data-group="4"] .game-tile');
   const actual = await overview(b);
   assert.deepEqual(actual.boards[0].groups,[[],[],[],[],[game],[],[]]);
-  assert.deepEqual(actual.tags.get(game),["已玩"]);
+  assert.deepEqual(actual.boards[1].groups,[[game]]);
+  assert.equal(actual.boards[1].color,"red");
   await ctx.close();
-  console.log("跨页变动、个人标签恢复和冲突保护通过");
+  console.log("跨页变动、清单恢复和冲突保护通过");
 
   const many = await session();
   const pick = current = await pageIn(many);
   await tap(pick,"#mine");
   await choose(pick,"backup");
-  const tags = Array.from({length:1000},(_,i)=>[500000+i,["AA"+i]]);
-  tags.push([game,["已眾籌","桌墊"]]);
-  await pick.fill("#import-text",JSON.stringify({format:"BBGS",version:1,boards:[],tags}));
+  const boards = Array.from({length:1000},(_,i)=>createBoard("list","AA"+i,[500000+i]));
+  boards.push(createBoard("list","已眾籌",[game]),createBoard("list","桌墊",[game]));
+  await pick.fill("#import-text",serialize({boards,searches:[]}));
   await tap(pick,"#import-paste");
   await tap(pick,"#merge");
   await waitClose(pick);
-  await tap(pick,"[data-tab=tags]");
-  assert.equal(await pick.locator(".tag-index [data-filter-mine]").count(),80);
-  await tap(pick,".tag-index [data-reveal]");
-  assert.equal(await pick.locator(".tag-index [data-filter-mine]").count(),160);
-  await tap(pick,".back-catalog");
+  await choose(pick,"switch");
+  assert.equal(await pick.locator(".picker [data-select]").count(),80);
+  await tap(pick,".picker [data-next]");
+  assert.equal(await pick.locator(".picker [data-select]").count(),160);
+  await pick.fill(".picker input","桌垫");
+  assert.equal(await pick.locator(".picker [data-select]").count(),1);
+  await tap(pick,"[data-select]");
+  await choose(pick,"close");
   const input = pick.locator("#query");
   await input.fill("@");
   await pick.waitForSelector('#suggestions [aria-setsize="1002"]');
@@ -204,21 +208,19 @@ try {
   assert.equal(await folded.textContent("#count b"),"1");
   assert.equal(await one(folded,".record").getAttribute("data-id"),String(game));
   await many.close();
-  console.log("千条标签分段渲染、键盘首尾切换和目录外繁简字互搜通过");
+  console.log("千份清单分段渲染、键盘首尾切换和目录外繁简字互搜通过");
 
   const blocked = await session();
   await blocked.addInitScript(() => Object.defineProperty(window,"indexedDB",{value:undefined}));
   const page = current = await pageIn(blocked);
   await tap(page,".quick");
   assert.match(await page.textContent("#manage .warning"),/暂存在本页/);
-  await page.fill("#label-name","临时");
-  await page.press("#label-name","Enter");
-  await page.waitForSelector("[data-remove-tag]");
   await tap(page,'[data-create="list"]');
+  await tap(page,"[data-color=amber]");
   await name(page,"临时清单");
   await tap(page,"#mine");
   const snapshot = await overview(page);
-  assert.deepEqual(snapshot.tags.get(game),["临时"]);
+  assert.equal(snapshot.boards[0].color,"amber");
   assert.deepEqual(snapshot.boards[0].groups,[[game]]);
   await page.reload();
   await ready(page);

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import {uiBrowser} from "./ui-browser.mjs";
 import {serve} from "../web/serve.mjs";
-import {maxTags, parseBackup} from "../web/collection.js";
+import {parseBackup} from "../web/collection.js";
 import {readShareURL} from "../web/share.js";
 
 const browser = await uiBrowser();
@@ -78,13 +78,13 @@ async function share(page, expected) {
   await sheetClose(page);
   return link;
 }
-async function addTag(page,value) {
-  const n = await page.locator("[data-remove-tag]").count();
-  await page.fill("#label-name",value);
-  await page.press("#label-name","Enter");
-  await page.waitForFunction(n=>document.querySelectorAll("[data-remove-tag]").length===n+1,n);
+async function addList(page,value,color) {
+  await click(page,".quick");
+  await page.click('[data-create="list"]');
+  assert.equal(await page.getAttribute("[data-color=none]","aria-pressed"),"true");
+  if (color) await page.click('[data-color="' + color + '"]');
+  await saveName(page,value);
 }
-
 async function checkSplitView() {
   // A visible card can lose its absolutely positioned button during a grid
   // reflow, even when its markup, visibility and computed width are correct.
@@ -99,7 +99,7 @@ async function checkSplitView() {
       if (step === "edit") {
         await page.click("#mine");
         await page.waitForSelector("#library .shelf-nav");
-        assert.equal(await page.locator(".assign").first().textContent(),"新建榜单");
+        assert.equal(await page.locator(".assign").first().textContent(),"新建清单");
         assert.equal(await page.locator(".quick use").first().getAttribute("href"),"#i-more");
         if (theme === "B" || theme === "D") {
           await page.setViewportSize({width:961,height:700});
@@ -153,6 +153,11 @@ try {
   await click(page,'[data-sort="-average"]');
   await ready(page);
   await page.click("#random");
+  await page.click("#draw .draw-skip");
+  await page.waitForSelector("#draw[data-phase=result]");
+  assert.equal(await page.isVisible("#draw .draw-another"),false);
+  assert.equal(await page.isVisible("#draw .draw-return"),false);
+  await page.click("#draw .draw-details");
   await page.waitForSelector("#detail[open]");
   assert.ok((await page.textContent("#item")).includes("#" + a));
   assert.equal(await page.locator("#reroll").count(),0,"一款可选时不应显示换一款");
@@ -161,41 +166,27 @@ try {
   await ready(page);
   console.log("仅含详情的随机与首屏按需加载通过");
 
-  await click(page,".quick");
-  await page.click("[data-new-color]");
-  await page.click('[data-color="teal"]');
-  await addTag(page,"想玩");
-  await page.waitForSelector('.personal-summary [data-personal-filter="想玩"][data-tone=teal]',{state:"attached"});
-  await page.click('[data-recolor="0"]');
-  await page.click('[data-color="green"]');
-  await page.waitForSelector('.my-tag[data-tone=green]');
-  await page.click("[data-new-color]");
-  await page.click('[data-color="blue"]');
-  await addTag(page,"周五 晚");
-  await addTag(page,"A|B");
-  assert.equal(await page.isVisible("#label-name"),true);
+  await addList(page,"想玩","green");
+  await page.waitForSelector('.personal-summary [data-personal-filter="想玩"][data-tone=green]',{state:"attached"});
+  await addList(page,"周五 晚","blue");
+  await addList(page,"A|B","teal");
+  await addList(page,"<b>自己</b>");
   assert.equal(await page.textContent(".personal-summary [data-open]"),"+1");
-  for (let i=3; i<maxTags; i++) await addTag(page,"额外"+i);
-  assert.equal(await page.isVisible("#label-name"),false);
-  for (let i=maxTags-1; i>=3; i--) {
-    const selector = '[data-remove-tag="'+i+'"]';
-    await click(page,selector);
-    await page.waitForSelector(selector,{state:"detached"});
-  }
-  await click(page,"[data-remove-tag='2']");
-  await page.waitForSelector("[data-remove-tag='2']",{state:"detached"});
-  await addTag(page,"<b>自己</b>");
-  assert.equal(await page.locator(".my-tags b").count(),0);
+  await click(page,".quick");
+  assert.equal(await page.locator("#manage .membership b").count(),0);
   await page.click('[data-create="list"]');
   const title = '周末开桌 <&> " 🍵';
   const description = "想玩清单 <b>🎲</b>\n早点到的朋友先选。";
-  await page.fill("#board-description","玩".repeat(141));
+  await page.fill("#board-description","👩🏿‍🚀".repeat(280));
+  assert.equal(await page.textContent("#intro-length"),"280 / 280");
+  assert.equal(await page.getAttribute("#board-description","aria-invalid"),"false");
+  await page.fill("#board-description","玩".repeat(281));
   await page.fill("#board-name",title);
   await page.click("#manage [type=submit]");
   await page.waitForSelector("#manage .form-error:not([hidden])");
-  assert.match(await page.textContent("#manage .form-error"),/140/);
+  assert.match(await page.textContent("#manage .form-error"),/280/);
   await page.fill("#board-description",description);
-  assert.equal(await page.textContent("#intro-length"),[...description].length + " / 140");
+  assert.equal(await page.textContent("#intro-length"),[...description].length + " / 280");
   await saveName(page,title);
   await page.click("#mine");
   await waitTiles(page,1);
@@ -211,20 +202,25 @@ try {
   assert.equal(await actionText(c),"加入清单");
   // Opening the general menu must not add this game to the current list.
   await card(c).locator(".quick").click();
-  await page.waitForSelector("#manage[open] #label-name");
-  await addTag(page,"临时标签");
-  await sheetClose(page);
-  assert.equal(await actionText(c),"加入清单");
+  await page.waitForSelector("#manage[open] .membership");
+  for (const checked of [true,false]) for (const label of ["想玩","周五 晚"]) {
+    const item = page.locator(".membership").filter({hasText:label});
+    await item.click();
+    await page.waitForFunction(({label,checked}) => Array.from(document.querySelectorAll(".membership"))
+      .some(el=>el.textContent.includes(label) && el.getAttribute("aria-checked") === String(checked)),{label,checked});
+    assert.equal(await actionText(c),"加入清单");
+  }
+  // A double toggle on each list must finish in order even if the last
+  // click on "Done" arrives before IndexedDB completes the first write.
+  await page.locator("#manage .membership").evaluateAll(items => {
+    for (const i of [0,1,0,1]) items[i].click();
+    document.querySelector("#manage [data-finish]").click();
+  });
+  await dialogClosed(page);
   await waitTiles(page,2);
-  await tab(page,"tags");
-  assert.equal(await actionText(c),"标签 1");
-  await card(c).locator(".assign").click();
-  assert.equal(await page.locator("#manage [data-board]").count(),0);
-  await click(page,"[data-remove-tag]");
-  await page.waitForSelector("[data-remove-tag]",{state:"detached"});
-  await sheetClose(page);
-  assert.equal(await actionText(c),"打标签");
-  await tab(page,"list");
+  assert.equal(await card(c).locator(".quick.saved, [data-personal-filter]").count(),0);
+  assert.equal(await actionText(c),"加入清单");
+  assert.equal(await page.locator("[data-tab=tags]").count(),0);
   await card(c).locator(".assign").click();
   await waitTiles(page,3);
   assert.equal(await actionText(c),"已加入");
@@ -268,8 +264,7 @@ try {
   assert.equal(await pending.locator("h3").textContent(),"待排");
   assert.equal(await pending.locator(".tiles").textContent(),"");
   assert.ok(await pending.locator(".tiles").isVisible());
-  // A saved list, another tier board and private tags must not color the
-  // active board's affordance, even when all three exist for the same ID.
+  // Lists and other boards must not affect the active tier assignment.
   for (const id of [a,b,c]) assert.equal(await actionText(id),"加入待排");
   await card(a).locator(".quick").click();
   await page.waitForSelector("#manage[open] [data-board]");
@@ -327,18 +322,19 @@ try {
   await waitTiles(page,3);
   assert.equal(await page.textContent(".switch-board span"),title);
   assert.deepEqual(await ids(page,".game-tile"), order);
-  await tab(page,"tags");
-  await page.click('[data-tag-color="想玩"]');
+  await action(page,"switch");
+  await page.locator("[data-select]").filter({hasText:"想玩"}).click();
+  await action(page,"more");
+  await page.click("[data-rename]");
   assert.equal(await page.getAttribute('[data-color=green]',"aria-pressed"),"true");
   await page.click('[data-color="rose"]');
-  await dialogClosed(page);
+  await saveName(page,"想玩");
   await page.locator('[data-filter-mine="想玩"]').click();
   await ready(page);
   assert.equal(await page.inputValue("#query"),"@想玩");
   assert.deepEqual(await ids(page,".record"),[a]);
   await query(page,"rp2 120m !x");
   await page.click("#mine");
-  await tab(page,"tags");
   await click(page,'[data-filter-mine="想玩"]');
   await ready(page);
   assert.equal(await page.inputValue("#query"),"rp2 120m !x @想玩");
@@ -348,9 +344,16 @@ try {
   await click(page,'#detail [data-personal-filter="想玩"]');
   await ready(page);
   assert.equal(await page.inputValue("#query"),"rp2 120m !x");
-  await page.fill("#query","@周");
+  await page.fill("#query","＠");
+  await page.waitForSelector("#suggestions [data-hint]");
+  await page.waitForSelector("#results[inert] .record",{state:"attached"});
+  assert.equal(await page.locator("#suggestions [data-hint]").count(),5);
+  await page.fill("#query","@周五");
   await click(page,"#suggestions [data-hint]");
   assert.equal(await page.inputValue("#query"),'@"周五 晚"');
+  await ready(page);
+  assert.equal(await page.locator("#results[inert]").count(),0);
+  assert.deepEqual(await ids(page,".record"),[a]);
   await query(page,"@想玩 !x");
   assert.deepEqual(await ids(page,".record"),[a]);
   await page.reload();
@@ -359,12 +362,13 @@ try {
   assert.deepEqual(await ids(page,".record"),[a]);
   await page.waitForSelector('.record [data-personal-filter="想玩"][data-tone=rose]');
   await page.click(".personal-summary [data-open]");
-  assert.equal(await page.locator("#detail [data-personal-filter]").count(),3);
+  assert.equal(await page.locator("#detail [data-personal-filter]").count(),5);
   assert.equal(await page.getAttribute('#detail [data-personal-filter="想玩"]',"data-tone"),"rose");
-  await page.click("#detail [data-labels]");
-  await page.click('[data-remove-tag="0"]');
-  await page.waitForSelector("#label-name");
-  await sheetClose(page);
+  assert.equal(await page.getAttribute('#detail [data-personal-filter="<b>自己</b>"]',"data-tone"),"auto");
+  await page.click("#detail [data-keep]");
+  await page.locator(".membership").filter({hasText:"想玩"}).click();
+  await page.waitForSelector('#detail [data-personal-filter="想玩"]',{state:"detached"});
+  await page.click("[data-finish]");
   await page.click("#detail .close");
   await ready(page);
   assert.deepEqual(await ids(page,".record"),[]);
@@ -374,15 +378,17 @@ try {
   const json = (await download(page,"#export-file")).toString("utf8");
   assert.equal(text,json);
   const original = parseBackup(text);
-  assert.equal(original.boards.length,3);
-  assert.deepEqual([...original.tagColors],[["周五 晚","blue"]]);
-  assert.deepEqual(original.tags.get(a),["周五 晚","<b>自己</b>"]);
+  assert.equal(original.boards.length,7);
+  assert.equal(original.boards.find(b=>b.title === "周五 晚").color,"blue");
+  assert.deepEqual(original.boards.find(b=>b.title === "想玩").groups,[[]]);
+  assert.equal(original.boards.find(b=>b.title===title).color,undefined);
+  assert.equal(Object.hasOwn(original,"tags"),false);
   await page.fill("#import-text",'{ "incomplete": ');
   await page.click("#import-paste");
   await page.waitForSelector("#manage .form-error:not([hidden])");
   assert.equal(text,await clipboard(page,"#export-copy"));
   await sheetClose(page);
-  console.log("多份清单和夯拉榜、拖放、点选、改名、双向转换和撤销、个人标签配色与持久化通过");
+  console.log("多份清单和夯拉榜、拖放、点选、改名、双向转换和撤销、清单多选、配色、检索与持久化通过");
 
   const recipient = await open(tierLink,true);
   await waitTiles(recipient,2);
@@ -423,8 +429,7 @@ try {
   await recipient.waitForSelector(".switch-board");
   await action(recipient,"backup");
   const own = parseBackup(await clipboard(recipient,"#export-copy"));
-  assert.equal(own.tags.size,0);
-  assert.equal(own.tagColors,undefined);
+  assert.ok(own.boards.every(b=>!b.color));
   assert.deepEqual(own.boards.map(b=>b.type),["tier","list","list"]);
   assert.deepEqual(own.boards[0].groups[4],[b]);
   assert.deepEqual(own.boards[0].labels,labels);
@@ -449,6 +454,8 @@ try {
   await action(recipient,"backup");
   assert.deepEqual(parseBackup(await clipboard(recipient,"#export-copy")),original);
   await sheetClose(recipient);
+  await action(recipient,"switch");
+  await recipient.locator("[data-select]").filter({hasText:title}).click();
   await action(recipient,"pick");
   await click(recipient,"#picking button");
   await action(recipient,"more");

@@ -212,8 +212,22 @@ try {
   await session.waitForSelector(".search-use");
   assert.equal(await getName(session),"@想玩");
   await temporary.close();
+  // A fetch started by the document can reject before app.js runs. A retry
+  // must consume a new response, even when opening a local list query.
+  const retry = await browser.newPage();
+  retry.setDefaultTimeout(7500);
+  retry.on("pageerror", e => errors.push(e.message));
+  let attempts = 0;
+  await retry.route("**/data/top.*.json", route => ++attempts === 1 ? route.abort() : route.continue());
+  await retry.goto(base + "#q=" + encodeURIComponent("!@已玩 rp2 60m !x"));
+  await retry.click("#notice button");
+  await ready(retry);
+  assert.equal(attempts,2);
+  assert.equal(await retry.inputValue("#query"),"!@已玩 rp2 60m !x");
+  assert.equal(await retry.isVisible("#notice"),false);
+  await retry.close();
   assert.deepEqual(errors,[]);
-  console.log("文件、文本和剪贴板备份，手机删除与恢复，个人标签和临时存储提示通过");
+  console.log("文件、文本和剪贴板备份，手机删除与恢复，清单检索和临时存储提示通过");
 } finally {
   await browser.close();
   server.close();

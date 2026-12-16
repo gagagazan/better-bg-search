@@ -12,7 +12,7 @@ const fields = {
   players: "人数|玩家|支持人数|可玩人数|p", recommended: "推荐人数|推荐|建议人数|rec|rp|tj",
   best: "最佳人数|最佳|最优人数|bp|zj", expansion: "扩展|扩展包|exp|x", name: "名称|名字|游戏名|标题|n",
   original: "原名|英文名|o", category: "类别|分类|题材|主题|c", mechanic: "机制|玩法|m", tag: "标签",
-  personal: "个人标签|我的标签|我的|my",
+  personal: "清单|清单名|list|个人标签|我的标签|我的|my",
   length: "长|长度|盒长", width: "宽|宽度|盒宽", height: "高|高度|厚度|厚|深|盒高|depth",
   abstracts: "抽象排名", cgs: "集换排名", childrensgames: "儿童排名", familygames: "家庭排名",
   partygames: "派对排名", strategygames: "策略排名", thematic: "主题排名", wargames: "战棋排名",
@@ -70,13 +70,16 @@ export function normalizeSyntax(text) {
 const cnNumbers = {单: 1, 一: 1, 双: 2, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10};
 const invert = value => value == null ? null : !value;
 export const fold = text => simplified(text.toLowerCase().replace(marked, plain));
-// 丨 is a Unicode letter but also the Chinese keyboard shortcut for OR.
-export const personalWord = label => "@" + (!label.includes("丨") && /^[\p{Letter}\p{Number}_-]+$/u.test(label) ? label : '"' + label + '"');
+// A list title can contain any operator and even quotes. Two adjacent
+// quotes keep the tokenizer in the same state and mean one literal quote.
+export const personalWord = title => "@" + (!title.includes("丨") && /^[\p{Letter}\p{Number}_-]+$/u.test(title)
+  ? title : '"' + title.replace(/["“”「」『』＂]/g,'""') + '"');
+export const listName = value => value.replace(/^"(.*)"$/, "$1").replaceAll('""','"');
 export const personalField = field => keys.get(fold(field)) === "personal";
 
 // Both the UI filters and the parser must recognize the same conditions.
 const compactKeys = {players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长",
-  weight:"重度", mechanic:"机制", category:"类别", expansion:"扩展", personal:"个人标签"};
+  weight:"重度", mechanic:"机制", category:"类别", expansion:"扩展", personal:"清单"};
 export function filterTerm(raw) {
   const word = raw.replace(/^(rp|bp|p|rec|best|tj|zj)(\d+)$/i, "$1:$2");
   // Fold only possible standalone shortcuts. Preserve names, quoted values
@@ -215,7 +218,7 @@ export function compile(query, {terms, lookup, personal}) {
 
   function atom(word) {
     if (word.startsWith('"') && word.endsWith('"')) return nameTest(word.slice(1, -1));
-    if (word[0] === "@") word = "个人标签:" + word.slice(1);
+    if (word[0] === "@") word = "清单:" + word.slice(1);
     word = filterTerm(word)
       .replace(/^前(\d+)名?$/, "排名<=$1").replace(/^#(\d+)$/, "排名:$1");
     if (word === "有排名" || word === "未排名" || word === "有集石" || word === "有详情" || word === "有詳情") {
@@ -234,13 +237,15 @@ export function compile(query, {terms, lookup, personal}) {
     }
     const op = [":", "=="].includes(match[2]) ? "=" : match[2];
     const value = match[3].replace(/^"(.*)"$/, "$1");
+    if (!value && key === "personal")
+      throw new Error(personal?.size ? "请输入清单名，或从下拉菜单中选择。" : "还没有清单，可以在「我的桌游」里新建。");
     if (!value) throw new Error("请补充「" + match[1] + "」的值");
     if (key === "personal") {
-      if (op !== "=" && op !== "!=") throw new Error("个人标签请用 @、: 或 !=");
+      if (op !== "=" && op !== "!=") throw new Error("清单请用 @、: 或 !=");
       scope = "catalog";
-      const ids = personal?.get(fold(value)) ?? new Set();
+      const ids = personal?.get(fold(listName(match[3]))) ?? new Set();
       const exclude = op === "!=";
-      // An untagged game is a known non-match even outside the detail index.
+      // Membership is known even outside the detail index.
       return Object.assign((data,i) => ids.has(data.id[i]) !== exclude, {ids, exclude});
     }
     if (["name", "original", "tag", "category", "mechanic"].includes(key)) {

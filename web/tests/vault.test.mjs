@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import test from "node:test";
-import {changeBoard, changeTagColor, changeTags, createBoard, deleteSearch, move, saveSearch} from "../collection.js";
+import {changeBoard, createBoard, deleteSearch, move, saveSearch} from "../collection.js";
 import {openVault} from "../vault.js";
 
 // Control the order of transaction snapshots, commits and event delivery
 // independently. No browser profile or filesystem storage is involved.
 function fixture(t) {
   const events = new EventTarget(), reads = [], writes = [];
-  let records = {state:new Map(), boards:new Map(), tags:new Map()};
+  let records = {state:new Map(), boards:new Map()};
   function install(name, value) {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, {value, configurable:true});
@@ -16,7 +16,9 @@ function fixture(t) {
   }
   function update(version, broadcast = true) {
     records.state.set("revision",version);
-    records.tags.set(1,[1,[version]]);
+    const board = {...createBoard("list",version,[1]),id:"a".repeat(32)};
+    records.boards.set(board.id,board);
+    records.state.set("order",[...records.boards.keys()]);
     if (broadcast) events.dispatchEvent(Object.assign(new Event("storage"),
       {key:"bbgs-revision", newValue:version}));
   }
@@ -70,48 +72,32 @@ function fixture(t) {
   return {open, update, reads, writes, finishRead, stored:() => records};
 }
 
-test("old tier queues upgrade on read only and persist their new order, labels and cloud marks", async t => {
-  const {open,writes,stored} = fixture(t);
-  const old = {...createBoard("tier","现有榜"),groups:[[9],[],[],[],[10],[5,6]]};
-  stored().boards.set(old.id,old);
-  stored().state.set("order",[old.id]);
-  const vault = await open();
-  const tier = vault.data.boards[0];
-  assert.deepEqual(tier.groups,[[9],[],[],[],[10],[],[5,6]]);
-  assert.deepEqual(stored().boards.get(old.id).groups,old.groups);
-  assert.equal(writes.length,0);
-  const ranked = move({...tier,labels:["重刷","","","","","未开"],cloudIds:[5,9]},5,5);
-  const list = createBoard("list","周末",[5],{description:"下周一起玩",cloudIds:[5]});
-  const next = changeBoard(changeBoard(vault.data,ranked),list);
-  const saving = vault.save(next,vault.data);
-  const complete = writes.shift()();
-  complete();
-  await saving;
-  assert.deepEqual(stored().boards.get(old.id).groups,[[9],[],[],[],[10],[5],[6]]);
-  assert.deepEqual((await open()).data,next);
-});
-
-test("tag color changes survive reload and notify views without rebuilding the local index", async t => {
+test("changing the list color updates cards but does not send another index to the worker", async t => {
   const {open,writes,stored} = fixture(t);
   const events = [];
-  const vault = await open((labels,entries,changed,boards,colors) => events.push({labels,changed,colors}));
+  const vault = await open((index,changed,boards,rename) => events.push({index,changed,rename}));
   async function commit(next) {
     const saving = vault.save(next,vault.data);
     writes.shift()()();
     await saving;
   }
-  await commit(changeTags(vault.data,7,["周末"]));
-  await commit(changeTagColor(vault.data,"周末","purple"));
+  const list = createBoard("list","周末",[7]);
+  await commit(changeBoard(vault.data,list));
+  await commit(changeBoard(vault.data,{...list,color:"purple"}));
   assert.equal(events.at(-1).changed,false);
-  assert.equal(events.at(-1).labels,events.at(-2).labels);
-  assert.equal(events.at(-1).colors.get("周末"),"purple");
+  assert.equal(events.at(-1).index.labels,events.at(-2).index.labels);
+  assert.equal(events.at(-1).index.memberships.get(7)[0].color,"purple");
   assert.deepEqual((await open()).data,vault.data);
-  await commit(changeTags(vault.data,7,[]));
-  assert.equal(stored().state.has("tagColors"),false);
+  await commit(changeBoard(vault.data,{...list,title:"周五 晚"}));
+  assert.equal(events.at(-1).rename("!@周末"),'!@"周五 晚"');
+  await commit(changeBoard(vault.data,move(vault.data.boards[0],7,-1)));
+  assert.equal(events.at(-1).changed,true);
+  assert.equal(events.at(-1).index.memberships.has(7),false);
+  assert.equal(stored().boards.get(list.id).color,undefined);
   assert.deepEqual((await open()).data,vault.data);
 });
 
-test("saved searches persist in the same revision, without rebuilding the personal tag index", async t => {
+test("saved searches persist in the same revision, without rebuilding the list index", async t => {
   const {open,writes,reads} = fixture(t);
   let notifications = 0;
   const vault = await open(() => notifications++);
@@ -131,15 +117,15 @@ test("saved searches persist in the same revision, without rebuilding the person
   assert.equal(reads.length,0);
   stop();
 
-  // Existing code that supplies only boards and tags must retain searches.
-  await commit({boards:[],tags:new Map([[7,["周末"]]])});
+  const list = createBoard("list","周末",[7]);
+  await commit(changeBoard(vault.data,list));
   assert.deepEqual(changes,[false]);
   assert.equal(notifications,2);
-  assert.deepEqual((await open()).data,changeTags(saved,7,["周末"]));
+  assert.deepEqual((await open()).data,changeBoard(saved,list));
   await commit(deleteSearch(vault.data,saved.searches[0].id));
   const restored = await open();
   assert.deepEqual(restored.data.searches,[]);
-  assert.deepEqual(restored.data.tags.get(7),["周末"]);
+  assert.deepEqual(restored.data.boards,[list]);
   assert.equal(notifications,2);
 });
 
@@ -167,13 +153,13 @@ test("a stale tab cannot overwrite a saved search with an earlier snapshot", asy
 test("notifications during initial load and subsequent reads coalesce without losing the newest revision", async t => {
   const {reads,update,finishRead} = fixture(t);
   const seen = [];
-  const opening = openVault(labels => seen.push(labels[0]?.title));
+  const opening = openVault(({labels}) => seen.push(labels[0]?.title));
   await tick();
   update("first");
   await finishRead();
   await finishRead();
   const vault = await opening;
-  assert.equal(vault.data.tags.get(1)[0],"first");
+  assert.equal(vault.data.boards[0].title,"first");
   update("second");
   update("third");
   update("fourth");
@@ -183,14 +169,14 @@ test("notifications during initial load and subsequent reads coalesce without lo
   assert.equal(reads.length,1);
   await finishRead();
   assert.equal(vault.refreshing,false);
-  assert.deepEqual(vault.data.tags.get(1),["fourth"]);
+  assert.deepEqual(vault.data.boards.filter(b=>b.groups[0].includes(1)).map(b=>b.title),["fourth"]);
   assert.deepEqual(seen,["first","fourth"]);
 });
 
 test("an update after a write commits but before oncomplete is read once saving ends", async t => {
   const {open,update,writes,reads,finishRead} = fixture(t);
   const vault = await open();
-  const local = changeTags(vault.data,2,["本页"]);
+  const local = changeBoard(vault.data,createBoard("list","本页",[2]));
   const saving = vault.save(local,vault.data);
   const complete = writes.shift()();
   update("另一页");
@@ -201,8 +187,8 @@ test("an update after a write commits but before oncomplete is read once saving 
   assert.equal(vault.saving,false);
   assert.equal(vault.refreshing,true);
   await finishRead();
-  assert.deepEqual(vault.data.tags.get(1),["另一页"]);
-  assert.deepEqual(vault.data.tags.get(2),["本页"]);
+  assert.deepEqual(vault.data.boards.filter(b=>b.groups[0].includes(1)).map(b=>b.title),["另一页"]);
+  assert.deepEqual(vault.data.boards.filter(b=>b.groups[0].includes(2)).map(b=>b.title),["本页"]);
 });
 
 test("a queued notification survives an interrupted read", async t => {
@@ -213,7 +199,7 @@ test("a queued notification survives an interrupted read", async t => {
   reads.shift().onabort();
   await tick();
   await finishRead();
-  assert.deepEqual(vault.data.tags.get(1),["最新"]);
+  assert.deepEqual(vault.data.boards.filter(b=>b.groups[0].includes(1)).map(b=>b.title),["最新"]);
   assert.equal(vault.refreshing,false);
 });
 
@@ -222,12 +208,12 @@ test("a missed notification cannot let a stale transaction overwrite another tab
   const vault = await open();
   const old = vault.data;
   update("已玩",false);
-  const rejected = assert.rejects(vault.save(changeTags(old,1,["想玩"]),old), /其他页面已更新/);
+  const rejected = assert.rejects(vault.save(changeBoard(old,createBoard("list","想玩",[1])),old), /其他页面已更新/);
   assert.equal(writes.shift()(),undefined);
   await tick();
   await finishRead();
   await rejected;
-  assert.deepEqual(vault.data.tags.get(1),["已玩"]);
+  assert.deepEqual(vault.data.boards.filter(b=>b.groups[0].includes(1)).map(b=>b.title),["已玩"]);
   await assert.rejects(vault.save(old,old), /资料已经更新/);
   assert.equal(writes.length,0);
 });

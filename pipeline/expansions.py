@@ -18,7 +18,7 @@ def snapshot_path(root, sha):
     return root / "bgg-expansions" / f"{sha}.sqlite"
 
 
-def build_index(db, payloads, sha, collected):
+def build_index(db, payloads, sha, collected, *, cover_links=False):
     stats = details.build_details(db, payloads)
     db.executescript("""
         CREATE TABLE source (input_sha256 TEXT, collected_at TEXT, records INTEGER);
@@ -32,10 +32,15 @@ def build_index(db, payloads, sha, collected):
     db.execute("INSERT INTO source VALUES (?,?,?)", (sha, utc(collected), len(payloads)))
     db.executemany("INSERT INTO localized_names VALUES (?,?)",
                    ((game, name) for game, (name, _) in resolve_titles(db, {}).items()))
+    if cover_links:
+        db.execute("CREATE TABLE covers (game_id INTEGER PRIMARY KEY REFERENCES details(id), thumb TEXT, large TEXT)")
     for game, xml in payloads.items():
         item = ET.fromstring(xml)
         if item.get("id") != str(game) or item.find("versions") is None:
-            raise ValueError(f"扩展 {game} 的缓存与请求不符")
+            raise ValueError(f"游戏 {game} 的缓存与请求不符")
+        if cover_links:
+            db.execute("INSERT INTO covers VALUES (?,?,?)",
+                       (game, item.findtext("thumbnail"), item.findtext("image")))
         for version in item.findall("versions/item"):
             dims = measurements(version)
             if dims:

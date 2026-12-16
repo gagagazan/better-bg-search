@@ -1,10 +1,10 @@
-import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, maxTags, move, names, tagColor, tagPalette, tierLabels} from "./collection.js";
+import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, localCopy, move, names, tierLabels} from "./collection.js";
 import {forms} from "./library-forms.js";
 import {resultControls} from "./library-controls.js";
 import {escape, icon, number} from "./render.js";
 import {personalWord} from "./query.js";
 
-const tabs = {...names, tags:"个人标签"};
+const tabs = {list:names.list,tier:names.tier};
 const local = type => {
   try { return localStorage.getItem("bbgs-" + type); } catch { return null; }
 };
@@ -22,25 +22,27 @@ export function mountLibrary(app) {
   const db = app.db;
   const cache = new Map(), visible = new Map();
   const ids = {list:local("list"), tier:local("tier")};
-  let tab = local("tab") || "tier", shared, target, drawID = 0, toastTimer;
+  let tab = local("tab") || "list", shared, target, drawID = 0, toastTimer;
   let opener, previousFocus;
-  if (!Object.hasOwn(tabs,tab)) tab = "tier";
+  if (!Object.hasOwn(tabs,tab)) tab = "list";
   const toast = document.createElement("div");
   toast.id = "saved-note";
   toast.setAttribute("role","status");
   toast.hidden = true;
   document.body.append(toast);
   const warning = db.temporary ? '<p class="warning">浏览器未允许本地保存。资料暂存在本页，请在离开前导出。</p>' : '';
-  const edit = forms({db, sheet, guard, done, select, open, show,
+  const edit = forms({db, sheet, guard, done, select, open, show, backup,
     rememberChoice(board) { if (panel.hidden && !target) select(board); }});
-  const controls = resultControls({db, edit, put, guard, decorate:app.decorate});
+  const controls = resultControls({edit, put, guard, decorate:app.decorate});
   function syncControls() {
     if (target) controls.set(target.type,target);
     else if (shared || panel.hidden) controls.set(null);
     else controls.set(tab,current());
   }
-  const transfer = {db, sheet, guard, done, games, shareHost:app.shareHost};
-  const backup = async () => (await import("./transfer.js")).backup(transfer);
+  const transfer = {db, sheet, guard, done, games, select, shareHost:app.shareHost,
+    currentList:() => shared ? null : ids.list,
+    async catalog(ids) { await resolve(ids); return cache; }};
+  async function backup() { (await import("./transfer.js")).backup(transfer); }
   const watcher = new IntersectionObserver(entries => {
     for (const item of entries) if (item.isIntersecting) {
       watcher.unobserve(item.target);
@@ -116,7 +118,6 @@ export function mountLibrary(app) {
   }
   function current() {
     if (shared) return shared;
-    if (tab === "tags") return null;
     const boards = db.data.boards.filter(b => b.type === tab);
     return boards.find(b => b.id === ids[tab]) || boards[0];
   }
@@ -171,8 +172,8 @@ export function mountLibrary(app) {
     if (shared) {
       shared = null;
       app.release();
-      tab = local("tab") || "tier";
-      if (!Object.hasOwn(tabs,tab)) tab = "tier";
+      tab = local("tab") || "list";
+      if (!Object.hasOwn(tabs,tab)) tab = "list";
     }
     watcher.disconnect();
     drawID++;
@@ -213,15 +214,21 @@ export function mountLibrary(app) {
   function initials(title) {
     return title.split(/[\s:–-]+/).slice(0,2).map(word => Array.from(word)[0]).join("").toUpperCase();
   }
-  function tile(id, cloud) {
+  function tile(id, cloud, review) {
     const game = cache.get(id), title = game?.title || "BGG #" + id;
     const info = game && !game.missing ? ' data-pack="' + (game.pack ?? "") + '"' : "";
+    const scored = review?.rating !== undefined;
+    const annotation = review ? '<span class="book-review">' +
+      (scored ? icon("star") + review.rating : "") + (review.comment ? icon("review") : "") + '</span>' : "";
+    const status = (cloud ? "，云评" : "") + (scored ? (shared ? "，清单作者评分 " : "，我的评分 ") + review.rating + " 分" : "") +
+      (review?.comment ? "，有短评" : "");
     return '<button class="game-tile" data-id="' + id + '" data-game="' + id + '" draggable="' +
-      !shared + '" title="' + escape(title) + '" aria-label="' + escape(title) + (cloud ? "，云评" : "") + '"' +
+      !shared + '" title="' + escape(title) + '" aria-label="' + escape(title) + status + '"' +
+      (!game ? ' data-status="' + status + '"' : "") +
       (game ? "" : ' data-resolving') + '>' +
       '<span class="book-pic"' + info + '><span>' + escape(initials(title)) + '</span>' +
       (cloud ? '<i class="cloud-badge" title="云评 · 只看过规则，没实际玩过">' + icon("cloud") + '</i>' : "") + '</span>' +
-      '<span class="book-name">' + escape(title) + '</span></button>';
+      '<span class="book-name">' + escape(title) + '</span>' + annotation + '</button>';
   }
 
   function fillTiles() {
@@ -232,7 +239,8 @@ export function mountLibrary(app) {
       delete tile.dataset.resolving;
       if (!game || game.missing) continue;
       tile.title = game.title;
-      tile.setAttribute("aria-label",game.title + (tile.querySelector(".cloud-badge") ? "，云评" : ""));
+      tile.setAttribute("aria-label",game.title + tile.dataset.status);
+      delete tile.dataset.status;
       tile.querySelector(".book-name").textContent = game.title;
       const pic = tile.querySelector(".book-pic");
       pic.firstChild.textContent = initials(game.title);
@@ -241,33 +249,16 @@ export function mountLibrary(app) {
     }
   }
 
-  function labelList() {
-    const rows = db.labels.slice(0,visible.get(-1) || 80);
-    const more = db.labels.length - rows.length;
-    return '<h2 class="library-title">个人标签</h2>' +
-      '<p class="note">点标签检索，点色块换色。每款最多 ' + maxTags + ' 个。</p>' +
-      (rows.length ? '<div class="tag-index">' + rows.map(item => {
-        const title = escape(item.title), tone = tagColor(db.data,item.title);
-        return '<div data-tone="' + tone + '"><button class="color-dot" data-tag-color="' + title +
-          '" title="更改标签颜色" aria-label="更改「' + title + '」的颜色，当前为' + tagPalette[tone] + '"></button>' +
-          '<button data-filter-mine="' + title + '"><span>@' + title +
-          '</span><small>' + number(item.count) + ' 款' + icon("right") + '</small></button></div>';
-      }).join("") +
-        (more ? '<button class="reveal" data-reveal="-1">再看 ' + number(Math.min(80,more)) +
-          ' 个标签 · 共 ' + number(db.labels.length) + ' 个</button>' : "") + '</div>' :
-        '<p class="empty-note">点游戏旁的加号，给它标上「想玩」或「已玩」。</p>') +
-      '<button class="back-catalog" data-action="back">回到检索</button>';
-  }
-
   function actions(board) {
     if (shared) return '<div class="board-bar"><h2 class="library-title">' + escape(board.title) +
       '</h2><button data-action="share">' + icon("share") + '分享</button></div>';
     return '<div class="board-bar">' + (board ?
-      '<button class="switch-board" title="切换' + names[tab] + '" data-action="switch"><span>' + escape(board.title) +
+      '<button class="switch-board" title="切换' + names[tab] + '" data-action="switch">' +
+      (board.color ? '<i class="list-dot" aria-hidden="true" data-tone="' + board.color + '"></i>' : "") + '<span>' + escape(board.title) +
       '</span>' + icon("down") + '</button>' : '<h2 class="library-title">我的' + names[tab] + '</h2>') +
       '<button data-action="new">' + icon("plus") + '新建</button>' +
       (board ? '<button data-action="share">' + icon("share") + '分享</button>' +
-       '<button aria-label="更多操作" title="编辑或删除" data-action="more">' + icon("more") + '</button>' : "") + '</div>';
+       '<button aria-label="更多操作" title="更多操作" data-action="more">' + icon("more") + '</button>' : "") + '</div>';
   }
 
   function boardHTML(board, requested) {
@@ -277,7 +268,9 @@ export function mountLibrary(app) {
     const total = board ? countGames(board) : 0;
     const clouds = new Set(board?.cloudIds);
     const description = !tier && board?.description ? '<p class="board-description">' + escape(board.description) + '</p>' : "";
-    const legend = clouds.size ? '<p class="cloud-legend">' + icon("cloud") + '云评 · 只看过规则，没实际玩过</p>' : "";
+    const marks = (shared && board.reviews ? '<span>' + icon("star") + '清单作者评分</span>' : "") +
+      (clouds.size ? '<span>' + icon("cloud") + '云评 · 只看过规则，没实际玩过</span>' : "");
+    const legend = marks ? '<p class="board-legend">' + marks + '</p>' : "";
     const heading = i => {
       const rank = escape(ranks[i]);
       const editable = board && !shared && i < ranks.length - 1;
@@ -290,7 +283,7 @@ export function mountLibrary(app) {
       const slice = list.slice(0,limit);
       requested.push(...slice);
       return '<div class="band" data-group="' + i + '">' + (tier ? heading(i) : "") +
-        '<div class="tiles">' + slice.map(id => tile(id,clouds.has(id))).join("") +
+        '<div class="tiles">' + slice.map(id => tile(id,clouds.has(id),board.reviews?.[id])).join("") +
         (!list.length && !tier ? '<span class="empty-note">' + (shared ? "清单里还没有游戏" :
           '从检索结果拖入游戏，或点加号添加。') + '</span>' : "") +
         (slice.length < list.length ? '<button class="reveal" data-reveal="' + i + '">再看 ' +
@@ -300,6 +293,8 @@ export function mountLibrary(app) {
       '<div class="shelf-foot">' +
         (shared ? '<span>' + number(total) + ' 款 · 点游戏查看详情</span>' :
           '<button data-action="pick">' + icon("plus") + '添加游戏</button>' +
+          (board && !tier ? '<button data-filter-mine="' + escape(board.title) + '" title="检索清单「' + escape(board.title) +
+            '」">' + icon("search") + '检索清单</button>' : "") +
           (total ? '<button data-action="convert">' + (tier ? "转为清单" : "转为夯拉榜待排") + icon("right") + '</button>' :
             tier ? '<span class="how">' + (mobile.matches ? "点封面调整档位" : "拖动游戏或点封面调整档位") + '</span>' : "")) +
       '</div>';
@@ -317,7 +312,7 @@ export function mountLibrary(app) {
       '<span class="read-only" tabindex="-1">分享的' + names[tab] + '</span><button data-action="copy" class="save-copy">存为副本</button>' :
       Object.entries(tabs).map(([id,name]) => '<button data-tab="' + id + '" aria-pressed="' + (tab===id) + '">' + name +
         '</button>').join("") + '<button data-action="backup">导入导出</button>';
-    const content = tab === "tags" ? labelList() : boardHTML(board,requested);
+    const content = boardHTML(board,requested);
     panel.innerHTML = '<nav class="shelf-nav" aria-label="我的桌游">' + nav +
       '<button aria-label="关闭我的桌游" data-action="close">' + icon("close") + '</button></nav>' +
       '<div class="shelf-body">' + warning + content + "</div>";
@@ -348,14 +343,14 @@ export function mountLibrary(app) {
     const label = board.type === "tier" ? tierLabels(board)[group ?? board.groups.length - 1] : board.title;
     flash((present === -1 ? "已加入" : "已移到") + "「" + label + "」",before);
   }
-  async function quick(id,title,focusTags) {
+  async function quick(id,title) {
     if (!title) { await resolve([id]); title = cache.get(id).title; }
-    edit.quick(id,title,focusTags);
+    edit.quick(id,title);
   }
-  function filter(name, negative = false) {
+  function filter(name, negative = false, force) {
     get("detail").close();
     if (!panel.hidden) close(false);
-    app.toggleFilter((negative ? "!" : "") + personalWord(name));
+    app.toggleFilter((negative ? "!" : "") + personalWord(name),"",force);
   }
 
   panel.onclick = guard(async event => {
@@ -365,8 +360,7 @@ export function mountLibrary(app) {
     const board = current();
     if (action === "close" || action === "back") return close();
     if (nextTab) return open(nextTab);
-    if (filterMine) return filter(filterMine);
-    if (button.dataset.tagColor) return edit.color(button.dataset.tagColor);
+    if (filterMine) return filter(filterMine,false,true);
     if (reveal != null) {
       visible.set(+reveal,(visible.get(+reveal) || 80) + 80);
       return draw();
@@ -377,7 +371,7 @@ export function mountLibrary(app) {
     }
     if (action === "share") return (await import("./transfer.js")).sharing(board,transfer);
     if (action === "copy") {
-      const data = db.data, copy = {...board,id:key()};
+      const data = db.data, copy = localCopy(data.boards,{...board,id:key()});
       await db.save(changeBoard(data,copy),data);
       close(false);
       select(copy);
@@ -396,7 +390,7 @@ export function mountLibrary(app) {
     }
     if (action === "convert") {
       const before = db.data;
-      const next = convertBoard(board);
+      const next = localCopy(before.boards,convertBoard(board));
       const previous = ids[next.type];
       await db.save(changeBoard(before,next),before);
       select(next);

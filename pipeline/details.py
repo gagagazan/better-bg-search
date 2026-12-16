@@ -80,7 +80,9 @@ def build_details(db, payloads):
     reference = {}
     terms = {}
     game_terms = []
-    for game_id, xml in sorted(payloads.items()):
+    # Sort only the IDs so a disk-backed catalog need not hold all XML in RAM.
+    for game_id in sorted(payloads):
+        xml = payloads[game_id]
         item = ET.fromstring(xml)
         name = value(item, "name[@type='primary']")
         numbers = [positive(value(item, field)) for field in (

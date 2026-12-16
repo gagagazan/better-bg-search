@@ -7,12 +7,18 @@ import {hash} from "./serve.mjs";
 import {Search} from "./engine.js";
 import {pairs, simplified, simplifiedTitle} from "./han.js";
 import {cards, number} from "./render.js";
+import {restoreIndex} from "./site-index.mjs";
 
 const {values: args} = parseArgs({options: {
   manifest: {type:"string"}, versions: {type:"string", multiple:true},
   sample: {type:"string"}, preview: {type:"boolean"}, "preview-host": {type:"string"},
   "data-url": {type:"string"}, "cover-url": {type:"string"},
+  "linked-covers": {type:"boolean"}, "from-site": {type:"string"}, supplement: {type:"string"},
 }});
+if (args["from-site"] && Object.keys(args).some(key => key !== "from-site"))
+  throw new Error("--from-site 只能单独使用");
+if (args["linked-covers"] && (args.preview || args.sample || args["cover-url"]))
+  throw new Error("--linked-covers 只能用于真实目录，且不能搭配其他封面来源");
 function assetBase(value) {
   if (!value) return;
   const base = value.replace(/\/?$/, "/");
@@ -45,8 +51,10 @@ async function replace(dir, path) {
   }
 }
 try {
-  execFileSync("python3", ["-B", "-m", "web.export", exported,
-    ...(args.preview ? ["--preview-covers"] : []),
+  if (args["from-site"]) await restoreIndex(args["from-site"],exported);
+  else execFileSync("python3", ["-B", "-m", "web.export", exported,
+    ...(args.preview || args["linked-covers"] ? ["--preview-covers"] : []),
+    ...(args.supplement ? ["--supplement", args.supplement] : []),
     ...(args.manifest ? ["--manifest", args.manifest] : []),
     ...(args.sample ? ["--sample", args.sample] : []),
     ...(args.versions ?? []).flatMap(path => ["--versions", path]),
@@ -97,6 +105,8 @@ try {
     urls[key] = (external || "./data/") + name;
     sizes[key] = {raw:bytes.length, compressed:br.length};
   }
+  const linkedCovers = (!args.preview && !!urls["thumb-0"]) || undefined;
+  if (args["linked-covers"] && !linkedCovers) throw new Error("未找到封面索引");
   const initial = new Search(top, meta, terms).page({});
   // Keep the variants of any character the user can find, in either direction.
   const query = await source("query.js");
@@ -115,11 +125,13 @@ try {
   const assets = {"query.js":Buffer.from(query.replace(declaration, () => han))};
   const collection = await source("collection.js");
   const marker = 'export const labelPairs = "";';
-  if (!collection.includes(marker)) throw new Error("未找到个人标签的简繁转换表");
+  if (!collection.includes(marker)) throw new Error("未找到清单的简繁转换表");
   assets["collection.js"] = Buffer.from(collection.replace(marker,
     () => "export const labelPairs = " + JSON.stringify(labelPairs.join("")) + ";"));
   for (const file of ["worker.js","engine.js","masks.js","render.js","filters.js",
-    "library-forms.js","library-controls.js","transfer.js","share.js","share-image.js","share-qr.js"]) {
+    "draw-box.js","draw-controls.js","draw-geometry.js","draw-scene.js","draw-surface.js",
+    "library-forms.js","library-controls.js","transfer.js","sheet-actions.js","list-table.js","xlsx.js","table-zip.js",
+    "share.js","share-image.js","share-qr.js"]) {
     assets[file] = await readFile(new URL(file, import.meta.url));
   }
   const bridge = await source("library-bridge.js");
@@ -127,10 +139,13 @@ try {
     .replace('import {attachLibrary} from "./library-bridge.js";', () => bridge);
   if (!args.preview) {
     app = app.replace(/^ *\/\/ Begin local preview\n[\s\S]*?^ *\/\/ End local preview\n/gm, "");
-    if (app.includes("local preview\n") || app.includes("const packs =") || app.includes("cf.geekdo-images.com"))
+    if (!linkedCovers) app = app.replace(/^ *\/\/ Begin linked covers\n[\s\S]*?^ *\/\/ End linked covers\n/gm, "");
+    if (app.includes("local preview\n") || (!linkedCovers && (app.includes("const packs =") || app.includes("cf.geekdo-images.com"))))
       throw new Error("本地封面代码未完整移除");
   }
   assets["app.js"] = Buffer.from(app);
+  assets["draw.js"] = Buffer.from("const drawCSS = " + JSON.stringify(await source("draw.css")) + ";\n" +
+    await source("draw.js"));
   assets["LICENSE.txt"] = Buffer.from(await source("../LICENSE"));
   assets["powered-by-bgg.png"] = await readFile(new URL("powered-by-bgg.png", import.meta.url));
   assets["saved-searches.js"] = Buffer.from("const savedCSS = " + JSON.stringify(await source("saved-searches.css")) + ";\n" +
@@ -157,12 +172,12 @@ try {
   const previewHost = args["preview-host"];
   if (previewHost && (!args.preview || !/^192\.168\.\d+\.\d+$/.test(previewHost)))
     throw new Error("仅本地预览可指定局域网分享地址");
-  const config = JSON.stringify({meta, urls, coverBase, previewHost}).replaceAll("<", "\\u003c");
+  const config = JSON.stringify({meta, urls, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
   const blocks = {
     repository: "https://github.com/gagagazan/better-bg-search",
     style: await source("style.css") + await source("themes/A.css"),
     icons: await source("icons.svg"), config, prefix, initial: cards(initial.rows.slice(0,12), terms, [], covers),
-    count: number(initial.count), pages: number(initial.pages), top: urls.top, terms: urls.terms,
+    count: number(initial.count), pages: number(initial.pages),
   };
   const html = (await source("index.html")).replace(/\{\{(\w+)\}\}/g, (_, key) => {
     if (!(key in blocks)) throw new Error("未知模板字段 " + key);

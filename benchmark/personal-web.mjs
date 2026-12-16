@@ -1,6 +1,6 @@
 // node benchmark/personal-web.mjs [--smoke] [--json] [--delay-vault] [--distinct] [--pick]
 // Test the existing static deployment without rebuilding it. All probes and
-// synthetic personal labels are confined to disposable Chromium contexts.
+// synthetic list memberships are confined to disposable Chromium contexts.
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {cpus} from "node:os";
@@ -22,7 +22,7 @@ assert.equal(top.id.length,meta.top);
 assert.equal(top.id.length+rest.id.length,meta.total);
 
 // Match the seeded 1k and 10k samples in benchmark/personal.mjs. Half of the
-// tagged games are from the tail and 60% of the tagged games have @已玩.
+// games in lists are from the tail and 60% of them are in @已玩.
 let seed = 0xbb65;
 function shuffle(ids) {
   const copy = ids.slice();
@@ -78,10 +78,16 @@ async function prepare({entries,pick}) {
   if (entries.length) {
     const {openVault} = await import(new URL("./vault.js",app).href);
     const vault = await openVault(() => {});
-    if (vault.temporary || vault.data.tags.size) throw new Error("无法取得空白的 IndexedDB");
-    const boards = pick ? [{id:"b".repeat(32),type:"list",title:"待玩",
-      groups:[entries.map(([id]) => id)]}] : [];
-    await vault.save({boards,tags:new Map(entries)},vault.data);
+    if (vault.temporary || vault.data.boards.length) throw new Error("无法取得空白的 IndexedDB");
+    const {createBoard} = await import(new URL("./collection.js",app).href);
+    const boards = pick ? [createBoard("list","待玩",entries.map(([id]) => id))] : [];
+    const lists = new Map();
+    for (const [id,names] of entries) for (const title of names) {
+      if (!lists.has(title)) lists.set(title,[]);
+      lists.get(title).push(id);
+    }
+    for (const [title,ids] of lists) boards.push(createBoard("list",title,ids,{color:"green"}));
+    await vault.save({...vault.data,boards},vault.data);
     if (!localStorage.getItem("bbgs-revision")) throw new Error("保存后没有找到 IndexedDB 版本标记");
   }
   return new URL(app).pathname.split("/").at(-2);
@@ -143,13 +149,13 @@ async function measure(browser,url,tagged) {
     const handle = await page.waitForFunction(({tick,expected}) => {
       const r = window.personalProbe?.result;
       if (document.documentElement.dataset.index !== "full" || r?.tick !== tick) return null;
-      // On reload the persisted labels may arrive after the initial response.
+      // On reload the saved lists may arrive after the initial response.
       return tick || r.count === expected ? r : null;
     },{tick,expected:want.count});
     const {elapsed,tick:observed,...got} = await handle.jsonValue();
     await handle.dispose();
     assert.equal(observed,tick);
-    assert.deepEqual(got,want,tagged + " 款有标签，第 " + tick + " 次输入 " + want.q);
+    assert.deepEqual(got,want,tagged + " 款在清单中，第 " + tick + " 次输入 " + want.q);
     if (membership && offline) {
       const displayed = await page.locator("#results .assign").allTextContents();
       assert.deepEqual(displayed,want.ids.map(id=>membership.has(id) ? "已加入" : "加入清单"),want.q);
@@ -184,7 +190,7 @@ async function measure(browser,url,tagged) {
     try {
       await page.reload({waitUntil:"commit"});
       await page.waitForSelector("html[data-index=full]",{state:"attached"});
-      assert.ok(held,"普通检索前没有挂起标签模块");
+      assert.ok(held,"普通检索前没有挂起清单模块");
       assert.equal(await input.inputValue(),mine[0].q);
       tick = 1;
       await input.fill(want.q);
@@ -284,7 +290,7 @@ try {
   else console.log("已离线核对每次输入的首批 ID、命中及资料不足数。耗时单位为毫秒。");
   for (const run of report.runs) {
     if (run.mine.count && run.opening.some(row => row.zeroAtFrame)) {
-      console.error(run.tagged + " 款有标签时，刷新后首次个人检索曾显示错误的 0 条。");
+      console.error(run.tagged + " 款在清单中时，刷新后首次个人检索曾显示错误的 0 条。");
       process.exitCode = 1;
     }
   }

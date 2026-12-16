@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {registerHooks} from "node:module";
 import {crc32} from "node:zlib";
+import {ratingSteps} from "../collection.js";
 import {fitsQR, makeShareURL, readShareURL, renderShareImage} from "../share.js";
 
 const base = "http://example.test/games/";
@@ -50,20 +51,20 @@ test("list descriptions normalize newlines and choose the shorter text encoding"
   const description = "周末\n<推荐> & #s= 🍀";
   const url = await makeShareURL({...list,description:" 周末\r\n<推荐> & #s= 🍀\r"},base);
   assert.deepEqual(await readShareURL(url),{...list,description});
-  const full = {...list,description:"夯".repeat(140)};
+  const full = {...list,description:"夯".repeat(280)};
   const link = await makeShareURL(full,base);
   const header = bytesOf(link);
-  assert.equal(header.readUInt16BE(1),0x2000 | 2 * (1 + 1 + 140));
-  assert.equal(header.length - bytesOf(original).length,283);
-  const ascii = await makeShareURL({...list,description:"m".repeat(140)},base);
-  assert.equal(bytesOf(ascii).length - bytesOf(original).length,141);
+  assert.equal(header.readUInt16BE(1),0x2000 | 2 * (1 + 1 + 280));
+  assert.equal(header.length - bytesOf(original).length,563);
+  const ascii = await makeShareURL({...list,description:"m".repeat(280)},base);
+  assert.equal(bytesOf(ascii).length - bytesOf(original).length,281);
   const mixed = {...list,title:"想玩的重策 🎲",description:"🎲\n今天聊桌游。".repeat(14),cloudIds:[2]};
   const marked = await makeShareURL(mixed,base);
   assert.equal(bytesOf(marked).readUInt16BE(1) >>> 13,3);
   assert.deepEqual(await readShareURL(marked),mixed);
   assert.deepEqual(await readShareURL(link),full);
   assert.ok(fitsQR(link));
-  for (const description of [false,null,"a\tb","a\0b","a\u2029b","\ud800","\ud800\n\udc00","🎲".repeat(141)])
+  for (const description of [false,null,"a\tb","a\0b","a\u2029b","\ud800","\ud800\n\udc00","🎲".repeat(281)])
     await assert.rejects(makeShareURL({...list,description},base));
   await assert.rejects(makeShareURL({...tier,description},base));
 });
@@ -105,6 +106,38 @@ test("cloud markers use the smaller of a bitset and marked or unmarked positions
     await assert.rejects(makeShareURL({...list,cloudIds},base));
 });
 
+test("ratings have 15 distinct values plus unrated and never carry comments", async () => {
+  const ids = [98,2,5,8,1,4,3,9,12,43,14,22,45,99,11,6];
+  const board = {...list,groups:[ids],description:"周末四人局",cloudIds:[98,11]};
+  const original = await makeShareURL(board,base);
+  const reviews = Object.fromEntries(ratingSteps.map((rating,i)=>[ids[i],{rating}]));
+  const marked = {...board,reviews};
+  const link = await makeShareURL(marked,base);
+  assert.equal(bytesOf(link).length-bytesOf(original).length,8);
+  assert.deepEqual(await readShareURL(link),marked);
+  assert.equal(await makeShareURL({...board,reviews:{...reviews,6:{comment:"秘密"},98:{rating:0,comment:"秘密"}}},base),link);
+  assert.equal(await makeShareURL({...board,reviews:{6:{comment:"秘密"}}},base),original);
+  for (const rating of [-1,0.5,5.5,7.1,11,"8",null,NaN])
+    await assert.rejects(makeShareURL({...board,reviews:{98:{rating}}},base));
+  await assert.rejects(makeShareURL({...board,reviews:{7:{rating:7}}},base));
+});
+
+test("rating bytes adapt to coverage, independently of cloud marks and list order", async () => {
+  const ids = Array.from({length:101},(_,i)=>500-i*3);
+  for (const cloudIds of [undefined,[ids[0]],ids.slice(0,42),ids.slice(0,100),ids]) {
+    const board = {...list,groups:[ids],...(cloudIds ? {cloudIds} : {})};
+    const plain = bytesOf(await makeShareURL(board,base));
+    for (const [n,extra] of [[1,5],[2,7],[40,33],[101,51]]) {
+      const reviews = Object.fromEntries(ids.slice(-n).map((id,i)=>[id,{rating:ratingSteps[i%15]}]));
+      const url = await makeShareURL({...board,reviews},base);
+      assert.equal(bytesOf(url).length-plain.length,extra);
+      const read = await readShareURL(url);
+      assert.deepEqual(read,{...board,reviews});
+      assert.equal(await makeShareURL(read,base),url);
+    }
+  }
+});
+
 test("all 32 ID widths and bit alignments round trip without signed truncation", async () => {
   for (let width = 1; width <= 32; width++) {
     const limit = 2 ** width - 1;
@@ -114,13 +147,20 @@ test("all 32 ID widths and bit alignments round trip without signed truncation",
   const ids = Array.from({length:10000},(_,i) => 0xffffffff-i);
   const title = "🎲".repeat(160), cloudIds = ids.filter((_,i) => i % 2);
   const board = {...tier,title,groups:[[],[],[],[],[],ids,[]]};
-  const max = {...list,title,description:"🍀".repeat(140),groups:[ids],cloudIds};
+  const max = {...list,title,description:"🍀".repeat(280),groups:[ids],cloudIds};
   for (const b of [board,{...board,labels:Array(6).fill("🎲".repeat(10)),cloudIds},max])
     assert.deepEqual(await readShareURL(await makeShareURL(b,base)),b);
   assert.equal(new URL(await makeShareURL(board,base)).hash.length,54212 + 3);
   const url = await makeShareURL(max,base);
-  assert.equal(new URL(url).hash.length,56614 + 3);
-  await assert.rejects(readShareURL(url + "x"), /10,000/);
+  assert.equal(new URL(url).hash.length,57360 + 3);
+  const combined = {...max,description:"👨‍👩‍👧‍👦".repeat(280)};
+  assert.deepEqual(await readShareURL(await makeShareURL(combined,base)),combined);
+  const boundary = {...max,description:"a" + "\u0301".repeat(3774) + "a",
+    reviews:Object.fromEntries(ids.map((id,i)=>[id,{rating:ratingSteps[i%15]}]))};
+  const longest = await makeShareURL(boundary,base);
+  assert.deepEqual(await readShareURL(longest),boundary);
+  await assert.rejects(readShareURL(longest + "x"), /10,000/);
+  await assert.rejects(makeShareURL({...boundary,description:boundary.description+"a"},base), /过长/);
 });
 
 test("bad titles, invalid or repeated IDs, and malformed group shapes are rejected", async () => {
@@ -181,6 +221,17 @@ test("forged v2 labels, metadata and cloud data are rejected even with a recompu
   await forged(sparse,b => b.writeUInt16BE(3,b.length-6)); // Repeated position.
   await forged(sparse,b => b.writeUInt16BE(50,b.length-6)); // Outside the list.
   await forged(sparse,b => b.writeUInt16BE(7,b.length-8)); // Out of order.
+  const single = {...list,groups:[[1]],reviews:{1:{rating:0}}};
+  await forged(single,b => b[b.length-5] = 0); // Empty ratings block.
+  await forged(single,b => b[b.length-5] |= 0xf0); // Nonzero padding.
+  await forged(single,b => b[4] |= 0xc0); // Missing position count.
+  const rated = {...list,groups:sparse.groups,reviews:{4:{rating:0},5:{rating:10}}};
+  await forged(rated,b => b.writeUInt16BE(3,b.length-7)); // Duplicate position.
+  await forged(rated,b => b.writeUInt16BE(50,b.length-7)); // Out of range.
+  await forged(rated,b => b.writeUInt16BE(65535,b.length-11)); // Oversized position count.
+  const masked = {...list,groups:[sparse.groups[0].slice(0,11)],reviews:{4:{rating:0}}};
+  await forged(masked,b => b[b.length-6] |= 0x80); // Score bit outside the list.
+  await forged(masked,b => b[b.length-5] = 0); // Marked as rated but code is zero.
 });
 
 test("image snapshot is detached and includes only the same public data as the QR", async () => {
@@ -202,12 +253,16 @@ test("image snapshot is detached and includes only the same public data as the Q
       groups:[[1],[],[],[],[],[2]],cloudIds:[2]});
     const plain = {...list,description:"春天\n出游",cloudIds:[2]};
     assert.deepEqual(await renderShareImage(plain,new Map(),await makeShareURL(plain,base)),plain);
+    const rated = {...plain,reviews:{1:{rating:0,comment:"私密"},2:{comment:"私密"}}};
+    const photo = renderShareImage(rated,new Map(),await makeShareURL(rated,base));
+    rated.reviews[1].rating = 9;
+    assert.deepEqual(await photo,{...plain,reviews:{1:{rating:0}}});
   } finally { hook.deregister(); }
 });
 
 test("a stale QR link or oversized board never exports a misleading image", async () => {
   await assert.rejects(renderShareImage(list,new Map(),base + fixture), /已变化/);
-  for (const changed of [{...list,description:"新简介"},{...list,cloudIds:[1]}])
+  for (const changed of [{...list,description:"新简介"},{...list,cloudIds:[1]},{...list,reviews:{2:{rating:0}}}])
     await assert.rejects(renderShareImage(changed,new Map(),await makeShareURL(list,base)), /已变化/);
   const renamed = {...tier,labels:["五星","","","","",""]};
   await assert.rejects(renderShareImage(renamed,new Map(),await makeShareURL(tier,base)),/已变化/);

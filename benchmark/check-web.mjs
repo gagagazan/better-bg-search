@@ -21,8 +21,8 @@ if (urls.rest) index.complete(data("rest"));
 if (urls.boxes) index.setBoxes(data("boxes"));
 const db = new DatabaseSync(join(".data", manifest.artifacts.catalog.sqlite.file), {readOnly:true});
 db.prepare("ATTACH DATABASE ? AS detaildb").run(join(".data",manifest.artifacts.details.sqlite.file));
-if (meta.expansionDetails) {
-  const file = join(".data", "bgg-expansions", manifest.source.input_sha256 + ".sqlite");
+if (meta.expansionDetails || process.env.BBGS_SUPPLEMENT) {
+  const file = process.env.BBGS_SUPPLEMENT || join(".data", "bgg-expansions", manifest.source.input_sha256 + ".sqlite");
   db.prepare("ATTACH DATABASE ? AS supplement").run(file);
   // Independently join the offline snapshots by BGG ID. Do not reuse the
   // browser's sparse slot table, row ordering, or term counts as an oracle.
@@ -33,11 +33,23 @@ if (meta.expansionDetails) {
     SELECT * FROM supplement.terms WHERE id NOT IN (SELECT id FROM detaildb.terms);
     CREATE TEMP VIEW localized_names AS SELECT bgg_id, name FROM main.localized_names UNION ALL
     SELECT bgg_id, name FROM supplement.localized_names WHERE bgg_id NOT IN (SELECT bgg_id FROM main.localized_names)`);
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM supplement.details").get().n, meta.expansionDetails);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM details").get().n, meta.details);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM details JOIN games USING(id) WHERE games.is_expansion=1").get().n, meta.expansionDetails);
   const ids = db.prepare(`SELECT id FROM games WHERE is_expansion=1
     ORDER BY NULLIF(average,0) DESC, NULLIF(yearpublished,0) DESC, id LIMIT 10000`).all().map(row => row.id);
   const actual = db.prepare("SELECT id FROM supplement.details ORDER BY id").all().map(row => row.id);
-  assert.deepEqual(actual, ids.sort((a,b) => a-b));
+  if (!process.env.BBGS_SUPPLEMENT) assert.deepEqual(actual, ids.sort((a,b) => a-b));
+  else {
+    const expected = new Set(actual);
+    assert.equal(expected.size, actual.length);
+    if (existsSync(join(".data", "bgg-expansions", manifest.source.input_sha256 + ".sqlite")))
+      assert(ids.every(id => expected.has(id)), "补充快照遗漏了已收录的扩展");
+    const tail = db.prepare(`SELECT COALESCE(g.is_expansion, 2) AS kind, COUNT(*) AS n
+      FROM supplement.details d JOIN games g USING(id)
+      WHERE g.rank IS NULL OR g.rank = 0 OR g.rank > ?
+      GROUP BY kind`).all(meta.maximum);
+    assert.deepEqual(meta.restDetailTypes,[0,1,2].map(i => tail.find(row=>row.kind===i)?.n ?? 0));
+  }
 }
 const from = " FROM games g LEFT JOIN details d USING(id)";
 const pair = kind => `(CASE WHEN EXISTS (

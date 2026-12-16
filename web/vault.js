@@ -1,10 +1,11 @@
-import {empty, key, tagIndex, upgradeBoard} from "./collection.js";
+import {empty, key, listIndex, renameLists} from "./collection.js";
+import {fold} from "./query.js";
 export {labelPairs} from "./collection.js";
 
 // Only explicitly saved searches enter the vault, never the input history.
 // Ordinary searches don't open IndexedDB on a first visit. One transaction
-// covers an entire import, including the new key in the existing state store.
-const stores = ["state","boards","tags"];
+// covers an entire import, including any saved queries that use a list.
+const stores = ["state","boards"];
 const marker = "bbgs-revision";
 
 function connect() {
@@ -28,17 +29,12 @@ function read(db) {
     const version = tx.objectStore("state").get("revision");
     const order = tx.objectStore("state").get("order");
     const searches = tx.objectStore("state").get("searches");
-    const colors = tx.objectStore("state").get("tagColors");
     const boards = tx.objectStore("boards").getAll();
-    const tags = tx.objectStore("tags").getAll();
     tx.onabort = () => reject(new Error("本地资料未能读出，请刷新后再试。"));
     tx.oncomplete = () => {
-      // Upgrade in memory. A board is persisted in this shape on its next edit.
-      const records = new Map(boards.result.map(b => [b.id,upgradeBoard(b)]));
+      const records = new Map(boards.result.map(b => [b.id,b]));
       const sorted = (order.result || []).map(id => records.get(id)).filter(Boolean);
-      const data = {boards:sorted, tags:new Map(tags.result), searches:searches.result ?? []};
-      if (colors.result?.size) data.tagColors = colors.result;
-      resolve({version:version.result, data});
+      resolve({version:version.result, data:{boards:sorted,searches:searches.result ?? []}});
     };
   });
 }
@@ -47,9 +43,9 @@ function write(db, current, next) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(stores, "readwrite");
     // Existing revisions have no prefix and still trigger restoration. With
-    // no card decorations or labels the vault can wait for an explicit click.
+    // no card decorations or lists the vault can wait for an explicit click.
     const state = tx.objectStore("state");
-    const revision = (next.boards.length || next.tags.size ? "" : "q:") + key();
+    const revision = (next.boards.length ? "" : "q:") + key();
     const check = state.get("revision");
     let stale = false;
     check.onsuccess = () => {
@@ -68,16 +64,6 @@ function write(db, current, next) {
         }
         for (const id of left.keys()) store.delete(id);
         state.put(next.boards.map(b => b.id), "order");
-      }
-      if (before.tagColors !== next.tagColors) {
-        if (next.tagColors) state.put(next.tagColors,"tagColors");
-        else state.delete("tagColors");
-      }
-      if (before.tags !== next.tags) {
-        const store = tx.objectStore("tags");
-        for (const [id, values] of next.tags)
-          if (values !== before.tags.get(id)) store.put([id, values],id);
-        for (const id of before.tags.keys()) if (!next.tags.has(id)) store.delete(id);
       }
       state.put(revision,"revision");
     };
@@ -107,15 +93,27 @@ export async function openVault(notify) {
     pending = false;
   }
   busy = false;
-  let labels = tagIndex(current.data.tags);
+  let index = listIndex(current.data.boards);
   const listeners = new Set();
   function publish(next, external) {
-    const changed = current.data.tags !== next.data.tags;
     const boardsChanged = current.data.boards !== next.data.boards;
-    const colorsChanged = current.data.tagColors !== next.data.tagColors;
     current = next;
-    if (changed) labels = tagIndex(next.data.tags);
-    if (changed || boardsChanged || colorsChanged) notify(labels, next.data.tags, changed, next.data.boards, next.data.tagColors);
+    if (boardsChanged) {
+      const before = index;
+      index = listIndex(next.data.boards,before);
+      const changed = before.labels !== index.labels;
+      let rename;
+      if (changed && before.lists.length && index.lists.length) {
+        const titles = new Map(before.lists.map(b => [b.id,b.title]));
+        const names = new Map();
+        for (const board of index.lists) {
+          const old = titles.get(board.id);
+          if (old && old !== board.title) names.set(fold(old),board.title);
+        }
+        if (names.size) rename = q => renameLists(q,names);
+      }
+      notify(index,changed,next.data.boards,rename);
+    }
     for (const fn of listeners) fn(external);
   }
   // One read at a time. Notifications arriving during a read or a write
@@ -143,12 +141,11 @@ export async function openVault(notify) {
       if (event.persisted) refresh().catch(() => {});
     });
   }
-  notify(labels, current.data.tags, !!labels.length, current.data.boards, current.data.tagColors);
+  notify(index,!!index.labels.length,current.data.boards);
   return {
     get data() { return current.data; },
     get saving() { return busy; },
     get refreshing() { return !!reading || pending; },
-    get labels() { return labels; },
     get temporary() { return !db; },
     listen(fn) {
       listeners.add(fn);
@@ -157,8 +154,6 @@ export async function openVault(notify) {
     async save(next, expected) {
       if (busy) throw new Error("正在保存，请稍后再试。");
       if (expected !== current.data) throw new Error("资料已经更新，请重新操作。");
-      // Old callers and v1 backups never supplied a searches field.
-      if (next.searches === undefined) next = {...next, searches:current.data.searches};
       busy = true;
       try {
         const version = db ? await write(db,current,next) : key();

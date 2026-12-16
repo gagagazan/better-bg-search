@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {changeBoard, changeTags, createBoard, empty, move, parseBackup, saveSearch, serialize} from "../collection.js";
+import {changeBoard, createBoard, empty, move, parseBackup, saveSearch, serialize} from "../collection.js";
 import {backup} from "../transfer.js";
 
 function panel(t, db) {
@@ -26,7 +26,7 @@ function panel(t, db) {
   return {copies, files, views, field, click:selector => field(selector).onclick()};
 }
 
-test("an open backup dialog exports the latest committed board and labels in the click handler", async t => {
+test("an open backup dialog exports the latest committed board and lists in the click handler", async t => {
   const list = createBoard("list","周末",[1,2]);
   const db = {data:changeBoard(empty(),list)};
   const {copies,files,field,click} = panel(t,db);
@@ -37,14 +37,14 @@ test("an open backup dialog exports the latest committed board and labels in the
   assert.throws(() => click("#export-file"),/正在保存/);
   assert.equal(copies.length,1);
   assert.equal(files.length,0);
-  db.data = changeTags(changeBoard(db.data,move(list,3)),1,["想玩"]);
+  db.data = changeBoard(changeBoard(db.data,move(list,3)),createBoard("list","想玩",[1],{color:"green"}));
   db.saving = false;
   const copying = click("#export-copy");
   // Do not defer the Clipboard API call beyond the initiating user gesture.
   assert.deepEqual(parseBackup(copies[1]),db.data);
   await copying;
-  assert.match(field("#backup-summary").textContent,/1 款有个人标签/);
-  db.data = changeTags(db.data,3,["在玩"]);
+  assert.match(field("#backup-summary").textContent,/2 份清单/);
+  db.data = changeBoard(db.data,createBoard("list","在玩",[3]));
   click("#export-file");
   assert.deepEqual(parseBackup(await files[0].text()),db.data);
 });
@@ -76,25 +76,21 @@ test("saved searches are included in clipboard, file and import preview, with du
   assert.deepEqual(db.data.searches.map(x => x.title),["bp2","二人局","二人局"]);
 });
 
-test("a backup without searches leaves them intact and only an explicit search restore can clear them", async t => {
-  const local = saveSearch(changeTags(empty(),9,["待玩"]),{q:"@待玩",sort:"-year"});
+test("a complete replacement needs explicit confirmation and can clear local lists and queries", async t => {
+  const local = saveSearch(changeBoard(empty(),createBoard("list","待玩",[9])),{q:"@待玩",sort:"-year"});
   const db = {data:local, async save(next,before) {
     assert.equal(before,this.data);
     this.data = next;
   }};
   const {views,field,click} = panel(t,db);
-  for (const legacy of [true,false]) {
-    field("#import-text").value = legacy ?
-      JSON.stringify({format:"BBGS",version:1,boards:[],tags:[]}) : serialize(empty());
-    click("#import-paste");
-    assert.equal(views.at(-1).includes("保留本机常用检索"),legacy);
-    assert.match(views.at(-1),/id="replace"[^>]*disabled/);
-    field("input").onchange({target:{checked:true}});
-    assert.equal(field("#replace").disabled,false);
-    await click("#replace");
-    assert.equal(db.data.tags.size,0);
-    assert.deepEqual(db.data.searches,legacy ? local.searches : []);
-  }
+  field("#import-text").value = serialize(empty());
+  click("#import-paste");
+  assert.equal(db.data,local);
+  assert.match(views.at(-1),/id="replace"[^>]*disabled/);
+  field("input").onchange({target:{checked:true}});
+  assert.equal(field("#replace").disabled,false);
+  await click("#replace");
+  assert.deepEqual(db.data,empty());
 });
 
 test("a pending external refresh blocks stale exports and import previews", async t => {
@@ -104,7 +100,7 @@ test("a pending external refresh blocks stale exports and import previews", asyn
   for (const selector of ["#export-copy","#export-file","#import-paste"])
     assert.throws(() => click(selector),/其他页面已更新/);
   assert.equal(copies.length + files.length,0);
-  db.data = changeTags(db.data,12,["朋友聚会"]);
+  db.data = changeBoard(db.data,createBoard("list","朋友聚会",[12]));
   db.refreshing = false;
   await click("#export-copy");
   assert.deepEqual(parseBackup(copies[0]),db.data);

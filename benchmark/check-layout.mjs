@@ -26,7 +26,7 @@ async function geometry(page) {
 }
 
 async function dialogs(page, name) {
-  for (const [trigger,dialog] of [["#help","#guide"],["#random","#detail"],["#count","#coverage"]]) {
+  for (const [trigger,dialog] of [["#help","#guide"],["#random","#draw"],["#count","#coverage"]]) {
     const before = await geometry(page);
     const compare = async stage => {
       const after = await geometry(page);
@@ -40,18 +40,24 @@ async function dialogs(page, name) {
     await page.click(trigger);
     await page.waitForSelector(dialog + "[open]");
     await compare("open");
-    if (dialog === "#detail") {
-      const redraw = page.locator("#reroll");
-      const first = await redraw.getAttribute("data-previous");
-      const old = await redraw.boundingBox();
-      await redraw.click();
-      await page.waitForFunction(id => {
-        const next = document.querySelector("#reroll");
-        return next && next.dataset.previous !== id;
-      },first);
-      const next = await redraw.boundingBox();
-      assert.ok(Math.abs(old.x - next.x) <= 1 && Math.abs(old.y - next.y) <= 1,name+" 重新抽取不应移动按钮");
+    if (dialog === "#draw") {
+      const another = page.locator("#draw .draw-another");
+      const old = await another.boundingBox();
+      await page.click("#draw .draw-details");
+      await page.waitForSelector("#detail[open] #reroll");
+      await compare("open detail");
+      const first = await page.getAttribute("#reroll", "data-previous");
+      await page.click("#reroll");
+      await page.waitForSelector("#draw[open][data-phase=result]");
+      const next = await another.boundingBox();
+      assert.ok(Math.abs(old.x-next.x)<=1 && Math.abs(old.y-next.y)<=1, name+" 重新抽取不应移动按钮");
       await compare("redraw");
+      await page.click("#draw .draw-details");
+      assert.notEqual(await page.getAttribute("#reroll","data-previous"),first);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#detail[open]",{state:"detached"});
+      await compare("close detail");
+      continue;
     }
     if (dialog === "#coverage") {
       await page.evaluate(settle);
@@ -120,10 +126,12 @@ async function layout(width,classic) {
     await page.route(base,route => route.fulfill({contentType:"text/html; charset=utf-8",body}));
   }
   page.on("pageerror",err => console.error(err.message));
+  await page.addInitScript(() => localStorage.setItem("bg-shelf-motion","off"));
   await page.goto(base);
   await page.waitForSelector("html[data-index=full] #results[aria-busy=false]", {state:"attached"});
   // Close immediately after asking for another game, before the worker replies.
   await page.click("#random");
+  await page.click("#draw .draw-details");
   await page.waitForSelector("#detail[open] #reroll");
   await page.evaluate(() => {
     document.querySelector("#reroll").click();
@@ -131,6 +139,7 @@ async function layout(width,classic) {
   });
   await page.waitForSelector("#results[aria-busy=false]",{state:"attached"});
   assert.equal(await page.isVisible("#detail"),false,"关闭后不应因随机结果返回再次打开详情");
+  assert.equal(await page.isVisible("#draw"),false,"关闭后不应因随机结果返回再次打开书架");
   const initial = await page.getAttribute("#results","data-sequence");
   for (const mark of ["?","？"]) {
     await page.fill("#query",mark);

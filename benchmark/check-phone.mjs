@@ -28,6 +28,12 @@ try {
   const pages = requests.filter(s=>s.endsWith("/index.html")).map(prefix);
   assert.equal(new Set(pages).size,4);
   for (const key of new Set(pages)) {
+    // Even a browser that doesn't cache between navigations must never
+    // download the initial index or dictionary twice in a single visit.
+    const index = "/" + key + "/index.html";
+    const first = requests.slice(requests.indexOf(index),requests.lastIndexOf(index));
+    for (const part of ["top","terms"])
+      assert.equal(first.filter(url => url.startsWith("/"+key+"/data/"+part+".")).length,1,part);
     const count = requests.filter(url=>url.startsWith("/"+key+"/data/")).length;
     if (report.verifiedCache) assert.equal(count,4);
     assert.equal(pages.filter(p=>p===key).length,2);

@@ -161,17 +161,17 @@ def add_details(db, core, terms=None):
     return terms
 
 
-def add_expansions(db, core, tail, terms, loaded):
-    """Never move an expansion into the ranked list to give it detail fields."""
+def add_supplement(db, core, tail, terms, loaded, *, expansions_only):
+    """Keep the ranking order and attach sparse details to their actual rows."""
     games = {row[0] for row in db.execute("SELECT id FROM details")}
     if not games.isdisjoint(loaded):
-        raise ValueError("扩展和本体的详情 ID 重复")
+        raise ValueError("补充详情和榜单详情 ID 重复")
     rows = {"id": [], "name": [], "alias": {}}
     indices = []
     for part in (core, tail):
         for i, game in enumerate(part["id"]):
             if game in games:
-                if part["expansion"][i] != 1:
+                if expansions_only and part["expansion"][i] != 1:
                     raise ValueError(f"目录内 {game} 没有扩展标记")
                 rows["id"].append(game)
                 rows["name"].append(part["name"][i])
@@ -179,7 +179,7 @@ def add_expansions(db, core, tail, terms, loaded):
         if part is core:
             ranked = len(indices)
     if len(indices) != len(games):
-        raise ValueError("扩展详情含目录外的条目")
+        raise ValueError("补充详情含目录外的条目")
     add_details(db, rows, terms)
     for j, names in rows["alias"].items():
         part = core if j < ranked else tail
@@ -224,22 +224,27 @@ def export_sample(path):
     return sample
 
 
-def cover_packs(db, positions, out):
-    # Local preview only. Neither the original images nor the raw XML are bundled.
-    packs = defaultdict(dict)
+def cover_packs(db, positions, packs):
+    # Export image references only. Never include the XML or local paths.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='covers'").fetchone():
+        for game, thumb, large in db.execute("SELECT game_id,thumb,large FROM covers ORDER BY game_id"):
+            if game not in positions:
+                continue
+            for kind, url in (("thumb", thumb), ("large", large)):
+                if url and url.startswith("https://cf.geekdo-images.com/"):
+                    packs[kind, positions[game]][game] = url
+        return
     patterns = {
         "thumb": re.compile(rb"<thumbnail>(https://cf\.geekdo-images\.com/[^<]+)</thumbnail>"),
         "large": re.compile(rb"<image>(https://cf\.geekdo-images\.com/[^<]+)</image>"),
     }
-    for game, xml in db.execute("SELECT game_id,xml FROM cached_details"):
+    for game, xml in db.execute("SELECT game_id,xml FROM cached_details ORDER BY game_id"):
         if game not in positions:
             continue
         for kind, pattern in patterns.items():
             match = pattern.search(xml)
             if match:
                 packs[kind, positions[game]][game] = match[1].decode("utf8").replace("&amp;", "&")
-    for (kind, number), pack in packs.items():
-        dump(out / f"{kind}-{number}.json", pack)
 
 
 def update_dates(manifest):
@@ -262,6 +267,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--supplement", type=Path)
     parser.add_argument("--versions", type=Path, action="append")
     parser.add_argument("--preview-covers", action="store_true")
     parser.add_argument("--sample", type=Path)
@@ -269,6 +275,7 @@ def main():
     out = args.out
     out.mkdir(exist_ok=True, parents=True)
     expansions = 0
+    image_meta = {}
     if args.sample:
         source = {}
         core, tail, terms = export_sample(args.sample), table(), {}
@@ -286,7 +293,9 @@ def main():
         artifacts = source["artifacts"]
         versions = args.versions or version_sources(root)
         sha = (source.get("source") or {}).get("input_sha256")
-        supplement = snapshot_path(root, sha) if sha else None
+        supplement = args.supplement or (snapshot_path(root, sha) if sha else None)
+        if args.supplement and not args.supplement.is_file():
+            parser.error("找不到指定的补充快照")
         with (ExitStack() as stack, database(root / artifacts["catalog"]["sqlite"]["file"]) as catalog,
               database(root / artifacts["details"]["sqlite"]["file"]) as detail_db):
             titles = read_titles(catalog, detail_db, root)
@@ -295,7 +304,7 @@ def main():
                 extra_db = stack.enter_context(database(supplement))
                 fingerprint, collected, records = extra_db.execute("SELECT * FROM source").fetchone()
                 if fingerprint != sha:
-                    raise ValueError("扩展详情与目录快照不符")
+                    raise ValueError("补充详情与目录快照不符")
                 source["built_at"] = max(source.get("built_at") or "", collected)
                 for game, title in extra_db.execute("SELECT bgg_id,name FROM localized_names"):
                     titles.setdefault(game, title)
@@ -304,9 +313,12 @@ def main():
             loaded = {row[0] for row in detail_db.execute("SELECT id FROM details")}
             details = len(loaded)
             if extra_db is not None:
-                expansions = add_expansions(extra_db, core, tail, terms, loaded)
-                if expansions != records:
-                    raise ValueError("扩展详情条数不一致")
+                added = add_supplement(extra_db, core, tail, terms, loaded,
+                                       expansions_only=not args.supplement)
+                if added != records:
+                    raise ValueError("补充详情条数不一致")
+            expansions = sum(kind == 1 and game in loaded for part in (core, tail)
+                             for game, kind in zip(part["id"], part["expansion"]))
             # A row with missing votes still has details. Keep just the holes
             # in the ranked segment, independent of which fields are populated.
             missing = [i for i, game in enumerate(core["id"]) if game not in loaded]
@@ -314,17 +326,23 @@ def main():
         deduplicate_names(tail)
         if len(core["id"]) + len(tail["id"]) != artifacts["catalog"]["rows"] or details != artifacts["details"]["rows"]:
             raise ValueError("本地清单与索引条数不一致")
-        if args.preview_covers and (root / "state.sqlite").is_file():
+        if args.preview_covers:
+            images = defaultdict(dict)
             positions = {game: i // 500 for i, game in enumerate(core["id"])}
-            with database(root / "state.sqlite") as db:
-                cover_packs(db, positions, out)
+            if (root / "state.sqlite").is_file():
+                with database(root / "state.sqlite") as db:
+                    cover_packs(db, positions, images)
             offset = (len(core["id"]) + 499) // 500
             extra_packs = {tail["id"][i]: offset + j // 500
                            for j, i in enumerate(tail.get("extra", {}).get("rows", []))}
             positions.update(extra_packs)
-            if extra_packs and (supplement.parent / "state.sqlite").is_file():
-                with database(supplement.parent / "state.sqlite") as db:
-                    cover_packs(db, extra_packs, out)
+            if supplement and supplement.is_file():
+                image_source = args.supplement or supplement.parent / "state.sqlite"
+                if image_source.is_file():
+                    with database(image_source) as db:
+                        cover_packs(db, positions, images)
+            for (kind, number), pack in images.items():
+                dump(out / f"{kind}-{number}.json", pack)
     rest_boxes = len(tail["box"])
     boxes = len(core["box"]) + rest_boxes
     if boxes:
@@ -333,11 +351,13 @@ def main():
     if tail["id"]:
         dump(out / "rest.json", tail)
     dump(out / "terms.json", terms)
+    rest_kinds = [tail["expansion"][i] for i in tail.get("extra", {}).get("rows", [])]
     dump(out / "meta.json", {
-        **update_dates(source),
+        **update_dates(source), **image_meta,
         "total": len(core["id"]) + len(tail["id"]), "top": len(core["id"]),
-        "details": details + expansions, "expansionDetails": expansions,
-        "restDetails": len(tail.get("extra", {}).get("rows", [])),
+        "details": len(core["id"]) - len(missing) + len(rest_kinds), "expansionDetails": expansions,
+        "restDetails": len(rest_kinds),
+        "restDetailTypes": [rest_kinds.count(k) for k in (0, 1, None)],
         "maximum": maximum, "boxes": boxes, "separateBoxes": bool(boxes),
         "restBoxes": rest_boxes, "missingDetails": missing,
         "restTypes": [tail["expansion"].count(kind) for kind in (0, 1, None)],

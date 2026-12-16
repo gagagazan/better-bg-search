@@ -1,6 +1,6 @@
 // Only this bridge runs on a fresh search page. The editor, database, image
 // renderer and QR encoder load independently on their first use.
-import {fold, personalField} from "./query.js";
+import {personalField} from "./query.js";
 
 export function usesPersonal(q) {
   if (!/[@:=]/.test(q)) return false;
@@ -17,47 +17,45 @@ export function attachLibrary(app) {
   const root = document.documentElement;
   const get = id => document.getElementById(id);
   const mine = get("mine"), jobs = new Map();
-  let labels = [], saved, tags, vault, editor, instance, ticket = 0, pairs;
+  let labels = [], saved, memberships, vault, editor, instance, ticket = 0, pairs;
 
-  // Only tagged games get extra DOM. Rows can leave the page and return
-  // from the result cache after an edit, so compare the immutable references.
-  let colors;
+  // Cached cards can come back after a membership or palette edit.
   const drawn = new WeakMap();
-  function paint(target, values, compact) {
+  function paint(target, lists, compact) {
     const previous = drawn.get(target);
-    if (previous?.values === values && previous?.colors === colors) return;
-    if (!values && !previous) return;
+    if (previous?.lists === lists) return;
+    const shown = compact ? lists?.filter(list => list.color) : lists;
+    if (!shown?.length) {
+      if (compact) previous?.bar.remove();
+      else target.replaceChildren();
+      drawn.delete(target);
+      return;
+    }
     let bar = target;
     if (compact) {
-      if (!values) {
-        previous.bar.remove();
-        drawn.delete(target);
-        return;
-      }
       bar = previous?.bar ?? document.createElement("div");
       if (!previous) {
         bar.className = "personal-summary";
         target.closest(".record").querySelector(".titles").append(bar);
       }
     }
-    drawn.set(target,{values,colors,bar});
+    drawn.set(target,{lists,bar});
     bar.replaceChildren();
-    if (!values) return;
-    const limit = compact ? 2 : values.length;
-    for (const label of values.slice(0,limit)) {
+    const limit = compact ? 2 : shown.length;
+    for (const {title,color} of shown.slice(0,limit)) {
       const button = document.createElement("button");
-      button.dataset.personalFilter = label;
-      button.dataset.tone = colors?.get(fold(label)) ?? "auto";
-      button.title = "检索个人标签「" + label + "」";
-      button.textContent = (compact ? "" : "@") + label;
+      button.dataset.personalFilter = title;
+      button.dataset.tone = color ?? "auto";
+      button.title = "检索清单「" + title + "」";
+      button.textContent = (compact ? "" : "@") + title;
       bar.append(button);
     }
-    if (values.length > limit) {
+    if (shown.length > limit) {
       const more = document.createElement("button");
       more.dataset.open = "";
-      more.textContent = "+" + (values.length - limit);
-      more.setAttribute("aria-label","查看全部 " + values.length + " 个个人标签");
-      more.title = values.slice(limit).join("、");
+      more.textContent = "+" + (shown.length - limit);
+      more.setAttribute("aria-label","查看所属的全部 " + lists.length + " 份清单");
+      more.title = shown.slice(limit).map(list => list.title).join("、");
       bar.append(more);
     }
   }
@@ -66,29 +64,29 @@ export function attachLibrary(app) {
     if (!saved) return;
     for (const button of scope.querySelectorAll(".quick")) {
       const id = +button.dataset.keep;
-      paint(button,tags.get(id),true);
+      paint(button,memberships.get(id),true);
       if (instance?.cardControls(button,id)) continue;
-      const active = saved.has(id) || tags.has(id);
+      const active = saved.has(id) || memberships.has(id);
       if (button.classList.contains("saved") === active) continue;
       button.classList.toggle("saved", active);
       button.querySelector("use").setAttribute("href", active ? "#i-bookmark" : "#i-plus");
     }
     for (const bar of scope.querySelectorAll("[data-personal]"))
-      paint(bar,tags.get(+bar.dataset.personal),false);
+      paint(bar,memberships.get(+bar.dataset.personal),false);
   }
 
-  function refresh(next, entries, changed, boards, palette) {
-    colors = palette;
-    const initial = !tags;
-    labels = next;
-    tags = entries;
+  function refresh(index, changed, boards, rename) {
+    const initial = !memberships;
+    labels = index.labels;
+    memberships = index.memberships;
     saved = new Set();
-    for (const board of boards) for (const group of board.groups) for (const id of group) saved.add(id);
+    for (const board of boards) if (board.type === "tier")
+      for (const group of board.groups) for (const id of group) saved.add(id);
     if (changed) {
-      // Transfer repeated labels only once. No personal data enters the public index.
+      // One name and ID array per list. No card colors or other board metadata.
       app.worker.postMessage({type:"personal", pairs, index:labels.map(item => [item.words[0],item.ids])});
       pairs = undefined;
-      if (!initial && usesPersonal(app.query)) app.refresh();
+      if (!initial && usesPersonal(app.query)) app.refresh(rename?.(app.query));
       app.labelsReady();
     }
     decorate(document);
@@ -110,7 +108,7 @@ export function attachLibrary(app) {
   // Only personal filters wait for the local index. This also covers origins
   // where IndexedDB works but the localStorage presence hint was cleared.
   function prepareQuery(q) {
-    if (!tags && usesPersonal(q)) return storage();
+    if (!memberships && usesPersonal(q)) return storage();
   }
 
   function dispatch(id, job) {
@@ -178,7 +176,7 @@ export function attachLibrary(app) {
     if (personalFilter) return run(lib => lib.filter(personalFilter));
     const id = +keep;
     const title = button.closest(".record,.leaf")?.querySelector("h2")?.textContent || get("detail-title")?.textContent;
-    run(lib => lib.quick(id, title, button.hasAttribute("data-labels")));
+    run(lib => lib.quick(id, title));
   });
   document.addEventListener("contextmenu", event => {
     const button = event.target.closest("[data-personal-filter]");

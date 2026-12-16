@@ -1,13 +1,15 @@
 import csv
+from contextlib import closing
 import gzip
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from pipeline import catalog, collect, expansions, update
+from pipeline import catalog, collect, expansions, supplement, update
 from pipeline.tests.test_update import thing
 from pipeline.tests.test_versions import response
 from web import export
@@ -48,6 +50,38 @@ class ExpansionTests(unittest.TestCase):
         self.assertEqual(catalog.top_ids(rows), [1])
         with patch("pipeline.catalog.EXPANSION_LIMIT", 3):
             self.assertEqual(catalog.expansion_ids(rows), [6, 4, 5])
+
+    def test_freeze_uses_completed_rows_across_runs_and_leaves_the_source_intact(self):
+        with patch("sys.argv", ["update", *self.flags, "--source", "fixture"]), \
+             patch("pipeline.collect.request_batch", return_value=thing([1])):
+            self.assertEqual(update.main(), 0)
+        manifest = self.root / "current.json"
+        first, second = self.root / "first", self.root / "second"
+        with collect.state(first) as db:
+            collect.prepare_round(db, "a", self.sha, [2, 3])
+            collect.save_response(db, "a", [2], extra([2]), with_versions=True)
+        out = self.root / "frozen.sqlite"
+        with collect.state(second) as db:
+            collect.prepare_round(db, "b", self.sha, [1, 2, 4, 5])
+            updated = extra([1, 2, 4]).replace(b"example.jpg", b"new.jpg")
+            collect.save_response(db, "b", [1, 2, 4], updated, with_versions=True)
+            before = list(db.iterdump())
+            self.assertEqual(supplement.freeze(manifest, [second / "state.sqlite", first / "state.sqlite"], out), 2)
+            self.assertEqual(list(db.iterdump()), before)
+            self.assertEqual(collect.pending_ids(db, "b"), [5])
+        with closing(sqlite3.connect(out)) as frozen:
+            self.assertEqual(frozen.execute("SELECT id FROM details ORDER BY id").fetchall(), [(2,), (4,)])
+            self.assertEqual(frozen.execute("SELECT thumb FROM covers WHERE game_id=2").fetchone(),
+                             ("https://cf.geekdo-images.com/new.jpg",))
+            self.assertEqual(frozen.execute("SELECT COUNT(*) FROM boxes").fetchone(), (2,))
+            self.assertIsNone(frozen.execute("SELECT name FROM sqlite_master WHERE name='responses'").fetchone())
+        with self.assertRaisesRegex(ValueError, "新的快照"):
+            supplement.freeze(manifest, [first / "state.sqlite"], out)
+        third = self.root / "wrong"
+        with collect.state(third) as db:
+            collect.prepare_round(db, "wrong", "0" * 64, [3])
+        with self.assertRaisesRegex(ValueError, "目录指纹"):
+            supplement.freeze(manifest, [third / "state.sqlite"], self.root / "wrong.sqlite")
 
     def test_resume_and_attach_to_the_matching_catalog_only(self):
         with patch("sys.argv", ["update", *self.flags, "--source", "fixture"]), \

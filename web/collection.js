@@ -1,7 +1,7 @@
-import {addPairs, fold, normalizeSyntax} from "./query.js";
+import {addPairs, fold, listName, normalizeSyntax, personalField, personalWord} from "./query.js";
 import {orders} from "./filters.js";
 
-// Local labels are independent of the current titles and tag vocabulary.
+// List names can contain characters absent from the current game catalog.
 // Source modules have the full table. The static build splits it across the
 // search and library modules so a fresh ordinary search only pays for its subset.
 export const labelPairs = "";
@@ -11,11 +11,52 @@ export const tiers = ["夯","顶级","人上人","NPC","拉完了","论外","待
 export const tierLabels = board => board?.labels ? tiers.map((name,i) => board.labels[i] || name) : tiers;
 export const names = {tier:"夯拉榜", list:"清单"};
 export const maxGames = 10_000;
-export const maxTags = 10;
-// Persist a palette key, never a CSS value. The theme supplies its actual ink.
-export const tagPalette = {auto:"默认",red:"朱红",amber:"琥珀",green:"苔绿",teal:"青瓷",blue:"靛蓝",purple:"藤紫",rose:"豆沙"};
-export const tagColor = (data, name) => data.tagColors?.get(fold(name)) ?? "auto";
-export const empty = () => ({boards:[], tags:new Map(), searches:[]});
+export const ratingSteps = [0,1,2,3,4,5,6,6.5,7,7.5,8,8.5,9,9.5,10];
+export const descriptionLimit = 280;
+export const commentLimit = 140;
+let characters;
+export function textLength(text) {
+  if (/^[\x00-\x7f]*$/.test(text)) return text.length;
+  if (typeof Intl.Segmenter !== "function") return [...text].length;
+  characters ??= new Intl.Segmenter("zh",{granularity:"grapheme"});
+  let n = 0;
+  for (const _ of characters.segment(text)) n++;
+  return n;
+}
+
+// No rating and a deliberate zero have different meanings. Keep only
+// non-empty fields so unrated games have no extra persistence cost.
+export function reviewOf(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("评分或短评格式不正确。");
+  const result = {};
+  if (value.rating !== undefined) {
+    if (!ratingSteps.includes(value.rating)) throw new Error("请填 0 至 10 分，6 分起可加半分。");
+    result.rating = value.rating;
+  }
+  if (value.comment !== undefined) {
+    if (typeof value.comment !== "string") throw new Error("短评必须是文字。");
+    const text = value.comment.replace(/\r\n?/g,"\n");
+    if (control.test(text.replace(/[\t\n]/g," ")) || /[\ufffe\uffff]/.test(text))
+      throw new Error("短评含有无效字符。");
+    if (text.length > 32767 || (text.length > commentLimit && textLength(text) > commentLimit))
+      throw new Error("短评最多 " + commentLimit + " 字。");
+    if (text.trim()) result.comment = text;
+  }
+  return result.rating !== undefined || result.comment ? result : undefined;
+}
+
+export function withReview(board,id,value) {
+  if (board.type !== "list" || !board.groups[0].includes(id))
+    throw new Error("只能评价清单中的游戏。");
+  const reviews = {...board.reviews}, next = reviewOf(value);
+  if (next) reviews[id] = next;
+  else delete reviews[id];
+  return {...board,reviews};
+}
+// Only lists with a palette key appear on cards. All lists are searchable.
+export const listPalette = {red:"朱红",amber:"琥珀",green:"苔绿",teal:"青瓷",blue:"靛蓝",purple:"藤紫",rose:"豆沙"};
+export const empty = () => ({boards:[], searches:[]});
 const control = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069\ud800-\udfff]/u;
 const validKey = id => typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
 
@@ -29,37 +70,25 @@ function line(value, max, field) {
   return value.trim();
 }
 export const boardTitle = value => line(value, 160, "名称");
-export function tagName(value) {
-  const name = line(value, 40, "标签");
-  if (/["“”「」『』＂]/u.test(name)) throw new Error("标签里请勿使用双引号或直角引号。");
-  return name;
-}
 
 function gameID(id) {
   if (!Number.isInteger(id) || id < 1 || id > 0xffffffff) throw new Error("备份中有无效的 BGG ID。");
   return id;
 }
 
-// Old IndexedDB records and v1/v2 backups put 待排 immediately after 拉完了.
-// Insert the new 论外 slot without relabelling the existing queue.
-export function upgradeBoard(board) {
-  if (board.type !== "tier" || !Array.isArray(board.groups) || board.groups.length !== 6) return board;
-  const groups = board.groups.slice();
-  groups.splice(5,0,[]);
-  return {...board,groups};
-}
-
-function optionalText(value, multiline) {
+// Shared by the local store, table import and public link codec.
+export function optionalText(value, multiline) {
   if (typeof value === "string") {
     if (multiline) value = value.replace(/\r\n?/g,"\n");
-    const text = value.trim(), limit = multiline ? 140 : 10;
-    if (text.length <= 2 * limit && [...text].length <= limit &&
-        !control.test(multiline ? value.replaceAll("\n"," ") : value)) return text;
+    const text = value.trim();
+    const fits = multiline ? text.length <= 32767 && textLength(text) <= descriptionLimit :
+      text.length <= 20 && [...text].length <= 10;
+    if (fits && !control.test(multiline ? value.replaceAll("\n"," ") : value)) return text;
   }
-  throw new Error(multiline ? "简介最多 140 个字符，请勿使用控制字符。" : "档名最多 10 个字符，请使用单行文字。");
+  throw new Error(multiline ? "清单简介最多 " + descriptionLimit + " 字，请勿使用控制字符。" : "档名最多 10 个字符，请使用单行文字。");
 }
 
-export function checkBoard({id, type, title, groups, description, labels, cloudIds}) {
+export function checkBoard({id, type, title, groups, description, labels, cloudIds, color, reviews}) {
   const size = type === "tier" ? tiers.length : type === "list" ? 1 : 0;
   if (!validKey(id) || !size ||
       !Array.isArray(groups) || groups.length !== size) throw new Error("榜单或清单格式不正确。");
@@ -73,6 +102,20 @@ export function checkBoard({id, type, title, groups, description, labels, cloudI
     }
   }
   const board = {id, type, title:boardTitle(title), groups};
+  if (reviews !== undefined) {
+    if (type !== "list" || !reviews || typeof reviews !== "object" || Array.isArray(reviews))
+      throw new Error("清单评价格式不正确。");
+    for (const [game,value] of Object.entries(reviews)) {
+      if (!seen.has(+game) || String(+game) !== game) throw new Error("评价的游戏不在这份清单中。");
+      const entry = reviewOf(value);
+      if (entry) (board.reviews ??= {})[game] = entry;
+    }
+  }
+  if (color !== undefined) {
+    if (type !== "list" || typeof color !== "string" || !Object.hasOwn(listPalette,color))
+      throw new Error("清单颜色无效。");
+    board.color = color;
+  }
   if (description !== undefined) {
     if (type !== "list") throw new Error("只有清单可以设置简介。");
     const text = optionalText(description,true);
@@ -99,10 +142,10 @@ export function checkBoard({id, type, title, groups, description, labels, cloudI
   return board;
 }
 
-export function createBoard(type, title, ids = [], {description, labels, cloudIds} = {}) {
+export function createBoard(type, title, ids = [], {description, labels, cloudIds, color, reviews} = {}) {
   const groups = Array.from({length:type === "tier" ? tiers.length : 1}, () => []);
   groups[groups.length - 1] = ids.slice();
-  return checkBoard({id:key(), type, title, groups, description, labels, cloudIds});
+  return checkBoard({id:key(), type, title, groups, description, labels, cloudIds, color, reviews});
 }
 
 // Use the full stored order (including 待排), even for collapsed groups.
@@ -112,13 +155,65 @@ export function convertBoard(board) {
     {cloudIds:board.cloudIds});
 }
 
+// Reuse the query's exact spelling rules for names. Never rewrite "@…" in
+// quoted game titles, e-mail addresses or a different field's value.
+export function renameLists(q, replacements) {
+  if (!replacements?.size) return q;
+  const token = /"[^"]*"|(^|[\s(!|])(@|([\p{Letter}]+)(?:\s*:\s*|!=|==?))("(?:[^"]|"")*"|[^\s()|"]+)(?=$|[\s()|])/gu;
+  const next = q.replace(token,(raw,boundary,prefix,field,value) => {
+    if (!prefix || (field && !personalField(field))) return raw;
+    const title = replacements.get(fold(listName(value)));
+    return title ? boundary + prefix + personalWord(title).slice(1) : raw;
+  });
+  return next.length <= 1024 ? next : q;
+}
+
+function renameSearch(row, replacements) {
+  const q = renameLists(row.q,replacements);
+  if (q === row.q) return row;
+  const defaultTitle = text => [...text].slice(0,32).join("");
+  return {...row,q,title:row.title === defaultTitle(row.q) ? defaultTitle(q) : row.title};
+}
+
 export function changeBoard(data, board) {
   const next = checkBoard(board);
   const boards = data.boards.slice();
   const i = boards.findIndex(b => b.id === next.id);
+  const previous = boards[i];
+  let searches = data.searches;
+  if (next.type === "list" && next.title !== previous?.title) {
+    const word = fold(next.title);
+    if (boards.some(b => b !== previous && b.type === "list" && fold(b.title) === word))
+      throw new Error("已有同名清单，请换个名称。");
+    if (previous && searches.length) {
+      const names = new Map([[fold(previous.title),next.title]]);
+      const keys = new Set(searches.map(searchKey));
+      searches = searches.map(row => {
+        const renamed = renameSearch(row,names);
+        if (keys.has(searchKey(renamed))) return row;
+        keys.add(searchKey(renamed));
+        return renamed;
+      });
+    }
+  }
   if (i < 0) boards.push(next);
   else boards[i] = next;
-  return {...data, boards};
+  return {...data, boards, searches};
+}
+
+// Saving a shared copy or converting a tier board must leave the original
+// list intact. Count code points so even a 160-character title still fits.
+function numbered(title, n) {
+  const suffix = "（" + n + "）";
+  return [...title].slice(0,160 - suffix.length).join("") + suffix;
+}
+
+export function localCopy(boards, board) {
+  if (board.type !== "list") return board;
+  const used = new Set(boards.filter(b => b.type === "list").map(b => fold(b.title)));
+  let title = board.title;
+  for (let i = 2; used.has(fold(title)); i++) title = numbered(board.title,i);
+  return title === board.title ? board : {...board,title};
 }
 
 // Use the same punctuation and length limits as the search box. Backups
@@ -167,126 +262,61 @@ export function move(board, id, group = board.groups.length - 1, before) {
     target.splice(at < 0 ? target.length : at, 0, id);
   }
   const cloudIds = group < 0 ? board.cloudIds?.filter(game => game !== id) : board.cloudIds;
-  return checkBoard({...board, groups, cloudIds});
-}
-
-export function checkedTags(values, legacy = false) {
-  if (!Array.isArray(values) || values.length > maxTags) throw new Error("每款游戏最多 " + maxTags + " 个个人标签。");
-  const labels = values.map(tagName);
-  // A prior catalog could store both 桌墊 and 桌垫. Keep those spellings on
-  // import, but don't let a change in the conversion table invalidate a backup.
-  const keys = legacy ? labels.map(name => name.toLowerCase()) : labels.map(fold);
-  if (new Set(keys).size !== labels.length) throw new Error("同一款游戏的标签不能重复。");
-  return labels;
-}
-
-// The vault indexes each immutable tag map once. Reuse its term counts for
-// color edits and lookups in the editor, without another scan on each key.
-const termIndex = new WeakMap();
-export function hasTag(tags, word) {
-  return (termIndex.get(tags) ?? tagKeys(tags)).has(word);
-}
-
-// Fold distinct spellings just once, even in a backup with many shared tags.
-function tagKeys(tags) {
-  const names = new Set();
-  for (const labels of tags.values()) for (const label of labels) names.add(label);
-  return new Set(Array.from(names,fold));
-}
-
-function withColors(data, colors) {
-  const next = {...data};
-  if (colors.size) next.tagColors = colors;
-  else delete next.tagColors;
-  return next;
-}
-
-export function changeTagColor(data, name, color) {
-  if (typeof color !== "string" || !Object.hasOwn(tagPalette,color)) throw new Error("请选择有效的标签颜色。");
-  const word = fold(tagName(name));
-  if (!hasTag(data.tags,word)) throw new Error("找不到这个标签。");
-  const colors = new Map(data.tagColors);
-  if (color === "auto") colors.delete(word);
-  else colors.set(word,color);
-  return withColors(data,colors);
-}
-
-export function changeTags(data, id, values) {
-  const tags = new Map(data.tags);
-  const labels = checkedTags(values);
-  if (labels.length) tags.set(gameID(id), labels);
-  else tags.delete(gameID(id));
-  const next = {...data, tags};
-  if (!data.tagColors) return next;
-  const kept = new Set(labels.map(fold));
-  const removed = (data.tags.get(id) || []).map(fold).filter(word => data.tagColors.has(word) && !kept.has(word));
-  if (!removed.length) return next;
-  const index = termIndex.get(data.tags);
-  const used = index ? null : tagKeys(tags);
-  const unused = removed.filter(word => index ? index.get(word).count === 1 : !used.has(word));
-  if (!unused.length) return next;
-  const colors = new Map(data.tagColors);
-  for (const word of unused) colors.delete(word);
-  return withColors(next,colors);
-}
-
-export function tagIndex(tags) {
-  const index = new Map(), raw = new Map();
-  for (const [id, labels] of tags) for (const title of labels) {
-    let entry = raw.get(title);
-    if (!entry) {
-      const word = fold(title);
-      entry = index.get(word) ?? {title, words:[word], count:0, ids:[]};
-      index.set(word, entry);
-      raw.set(title, entry);
-    }
-    if (entry.ids.at(-1) === id) continue;
-    entry.ids.push(id);
-    entry.count++;
+  let reviews = board.reviews;
+  if (group < 0 && reviews?.[id]) {
+    reviews = {...reviews};
+    delete reviews[id];
   }
-  termIndex.set(tags,index);
-  return [...index.values()].sort((a,b) => b.count - a.count || a.title.localeCompare(b.title,"zh-CN"));
+  return checkBoard({...board, groups, cloudIds, reviews});
 }
 
-// Only user-authored data. Do not embed game metadata, query history, covers
-// or the current origin. IDs survive a new catalog and a change of hostname.
-export function serialize({boards, tags, searches = [], tagColors}) {
-  const colors = tagColors?.size ? [...tagColors] : undefined;
-  return JSON.stringify({format:"BBGS", version:colors ? 4 : 3, boards, tags:[...tags], searches, tagColors:colors});
+// Boards are the sole persisted source. Suggestions and the worker reuse
+// each list's original ID array. Only visible cards read the reverse lookup.
+export function listIndex(boards, previous) {
+  const lists = boards.filter(b => b.type === "list");
+  const same = lists.length === previous?.lists.length && lists.every((b,i) => {
+    const old = previous.lists[i];
+    return old.id === b.id && old.title === b.title && old.groups[0] === b.groups[0];
+  });
+  if (same && lists.every((b,i) => b.color === previous.lists[i].color)) return previous;
+  const labels = same ? previous.labels : lists.map(({title,groups}) =>
+    ({title,words:[fold(title)],count:groups[0].length,ids:groups[0]}))
+    .sort((a,b) => b.count - a.count || a.title.localeCompare(b.title,"zh-CN"));
+  const memberships = new Map();
+  for (const board of lists) for (const id of board.groups[0]) {
+    const entries = memberships.get(id);
+    if (entries) entries.push(board);
+    else memberships.set(id,[board]);
+  }
+  return {lists, labels, memberships};
 }
 
+const version = 5;
 const searchKey = item => item.sort + "\0" + item.q;
+
+export function serialize({boards, searches}) {
+  return JSON.stringify({format:"BBGS", version, boards, searches});
+}
 
 export function parseBackup(text) {
   let input;
   try { input = JSON.parse(text.trim()); }
   catch { throw new Error("无法读取 JSON，请选择 BBGS 备份文件，或粘贴完整的备份文本。"); }
-  if (input?.format !== "BBGS" || ![1,2,3,4].includes(input.version) ||
-      (input.version === 4 ? !Array.isArray(input.tagColors) : input.tagColors !== undefined) ||
-      !Array.isArray(input.boards) || !Array.isArray(input.tags))
-    throw new Error("这不是支持的 BBGS 备份格式。");
-  const ids = new Set();
+  if (input?.format !== "BBGS" || input.version !== version ||
+      !Array.isArray(input.boards) || !Array.isArray(input.searches))
+    throw new Error("这不是当前版本的 BBGS 备份。");
+  const ids = new Set(), names = new Set();
   const boards = input.boards.map(board => {
     if (!board || ids.has(board.id)) throw new Error("备份中有空白或重复的榜单编号。");
     ids.add(board.id);
-    if (input.version < 3) {
-      if ((board.type === "tier" && (!Array.isArray(board.groups) || board.groups.length !== 6)) ||
-          board.description !== undefined || board.labels !== undefined || board.cloudIds !== undefined)
-        throw new Error("备份版本与清单或夯拉榜的内容不符。");
-      return checkBoard(upgradeBoard(board));
+    const next = checkBoard(board);
+    if (next.type === "list") {
+      const word = fold(next.title);
+      if (names.has(word)) throw new Error("备份中有同名清单。");
+      names.add(word);
     }
-    return checkBoard(board);
+    return next;
   });
-  const tags = new Map();
-  for (const row of input.tags) {
-    if (!Array.isArray(row) || row.length !== 2 || tags.has(row[0])) throw new Error("个人标签记录格式不正确或重复。");
-    const labels = checkedTags(row[1],true);
-    if (!labels.length) throw new Error("个人标签记录不能为空。");
-    tags.set(gameID(row[0]), labels);
-  }
-  // v1 only knew boards and tags. Restoring it must leave saved searches alone.
-  if (input.version === 1) return {boards, tags};
-  if (!Array.isArray(input.searches)) throw new Error("常用检索格式不正确。");
   const seen = new Set();
   ids.clear();
   const searches = input.searches.map(item => {
@@ -297,61 +327,46 @@ export function parseBackup(text) {
     ids.add(next.id);
     return next;
   });
-  const data = {boards, tags, searches};
-  if (!input.tagColors) return data;
-  const used = tagKeys(tags), colors = new Map();
-  for (const row of input.tagColors) {
-    if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== "string" ||
-        typeof row[1] !== "string" || row[1] === "auto" || !Object.hasOwn(tagPalette,row[1]))
-      throw new Error("备份中的标签颜色无效。");
-    const word = fold(row[0]);
-    if (!used.has(word) || colors.has(word)) throw new Error("备份中的标签颜色重复或找不到对应标签。");
-    colors.set(word,row[1]);
-  }
-  return withColors(data,colors);
+  return {boards, searches};
 }
 
 export function mergeBackup(local, incoming) {
-  const boards = local.boards.slice(), tags = new Map(local.tags);
+  const boards = local.boards.slice();
   const byId = new Map(boards.map(b => [b.id,b]));
-  const signature = b => JSON.stringify([b.type,b.title,b.groups,b.description,b.labels,b.cloudIds]);
-  let skipped = 0, added = 0, copies = 0, signatures;
+  const lists = new Map(boards.filter(b => b.type === "list").map(b => [fold(b.title),b]));
+  const renamed = new Map();
+  const signature = b => JSON.stringify([b.type,b.title,b.groups,b.description,b.labels,b.cloudIds,b.color,b.reviews]);
+  let copies = 0, signatures;
   for (let b of incoming.boards) {
-    if (byId.has(b.id)) {
+    const conflict = byId.has(b.id), original = b.title;
+    if (conflict) {
       signatures ??= new Set(boards.map(signature));
       if (signatures.has(signature(b))) continue;
-      b = {...b, id:key()};
-      copies++;
     }
+    if (b.type === "list") {
+      const source = b.title;
+      let existing;
+      for (let n = 2; (existing = lists.get(fold(b.title))); n++) {
+        if (signature(existing) === signature(b)) break;
+        b = {...b,title:numbered(source,n)};
+      }
+      if (source !== b.title) renamed.set(fold(source),b.title);
+      if (existing) continue;
+    }
+    if (conflict) b = {...b, id:key()};
+    if (conflict || b.title !== original) copies++;
     boards.push(b);
     byId.set(b.id,b);
+    if (b.type === "list") lists.set(fold(b.title),b);
     signatures?.add(signature(b));
   }
-  for (const [id, labels] of incoming.tags) {
-    const present = tags.get(id);
-    if (!present) {
-      tags.set(id, labels.slice());
-      added += labels.length;
-      continue;
-    }
-    const union = present.slice();
-    const presentKeys = new Set(present.map(fold));
-    for (const label of labels) {
-      const word = fold(label);
-      if (presentKeys.has(word)) continue;
-      if (union.length >= maxTags) { skipped++; continue; }
-      presentKeys.add(word);
-      union.push(label);
-      added++;
-    }
-    if (union.length !== present.length) tags.set(id, union);
-  }
-  const saved = local.searches ?? [];
+  const saved = local.searches;
   const keys = new Set(saved.map(searchKey));
   const ids = new Set(saved.map(row => row.id));
   const additions = [];
   let searchCopies = 0, skippedSearches = 0;
-  for (let row of incoming.searches ?? []) {
+  for (let row of incoming.searches) {
+    row = renameSearch(row,renamed);
     if (keys.has(searchKey(row))) {
       skippedSearches++;
       continue;
@@ -365,12 +380,6 @@ export function mergeBackup(local, incoming) {
     ids.add(row.id);
   }
   const searches = additions.length ? saved.concat(additions) : saved;
-  const colors = new Map(local.tagColors);
-  if (incoming.tagColors) {
-    const used = skipped ? tagKeys(tags) : null;
-    for (const [word,color] of incoming.tagColors)
-      if (!colors.has(word) && (!used || used.has(word))) colors.set(word,color);
-  }
-  return {data:withColors({boards,tags,searches},colors), skipped, added, copies, newBoards:boards.length-local.boards.length,
+  return {data:{boards,searches}, copies, newBoards:boards.length-local.boards.length,
     newSearches:additions.length, searchCopies, skippedSearches};
 }

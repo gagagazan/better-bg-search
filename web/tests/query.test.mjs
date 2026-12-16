@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {Search} from "../engine.js";
-import {dictionary, compile, normalizeSyntax, personalWord} from "../query.js";
+import {dictionary, compile, fold, normalizeSyntax, personalWord} from "../query.js";
 import {insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
 import {boxInfo, cards, coverage, details, reader} from "../render.js";
@@ -52,6 +52,33 @@ function find(q) {
   return [rows.map(row=>row.id), unknown, topUnknown];
 }
 
+test("duration labels on cards distinguish minutes from a score", () => {
+  const [a,b,c] = engine().page({}).rows;
+  const html = cards([a,{...b,time:60,minTime:60},{...c,time:null,minTime:null}],terms,[]);
+  assert.match(html,/class="minutes">30–60<i> 分钟<\/i>/);
+  assert.match(html,/class="minutes">60<i> 分钟<\/i>/);
+  assert.doesNotMatch(html,/<i> 分<\/i>/);
+});
+
+test("a bounded shelf never truncates the draw or duplicates the winner", t => {
+  const id = Array.from({length:130},(_,i)=>i+1);
+  const data = {id,rank:id,name:id.map(String),alias:{},box:{}};
+  const index = new Search(data,{top:id.length,total:id.length,restTypes:[],missingDetails:[3,54]},terms);
+  const random = t.mock.method(Math,"random");
+  for (const [roll,previousId,winner] of [[.99999,null,130],[.99999,130,129],[0,1,2],[0,null,1]]) {
+    random.mock.mockImplementationOnce(()=>roll);
+    const page = index.page({page:3,random:true,previousId});
+    assert.equal(page.randomCount,128);
+    assert.equal(page.rows[0].id,winner);
+    assert.equal(page.rows[0].pack,0);
+    assert.equal(page.rows.length,56);
+    assert.equal(new Set(page.rows.map(r=>r.id)).size,56);
+    assert(!page.rows.some(r=>r.id===4 || r.id===55));
+    assert(page.rows.slice(1).every(r=>r.pack===undefined && r.category===undefined));
+  }
+  assert.equal(random.mock.callCount(),4);
+});
+
 test("random draws only matching detail records across sorts, holes and partial loads", t => {
   const index = new Search(top, {...meta,missingDetails:[3]}, terms);
   assert.equal(index.page({random:true}).pending, false);
@@ -97,13 +124,14 @@ test("compound filters preserve a third unknown state, including after exclusion
   assert.deepEqual(find("排名<=4 推荐双人 时长<=60 !扩展"), [[20],3,1]);
 });
 
-test("personal tags are private predicates over the full catalog, independent of BGG tags and votes", () => {
+test("list names are private predicates over the full catalog, independent of BGG tags and votes", () => {
   const index = engine(false);
-  index.setPersonal([[20,["周五 晚","已玩","推理"]],[24,["已玩"]],[26,["A|B (2)"]],[999,["已玩"]]]);
+  index.setPersonalIndex(new Map([["周五 晚",new Set([20])],["已玩",new Set([20,24,999])],
+    ["推理",new Set([20])],["a|b (2)",new Set([26])]]));
   assert.equal(index.page({q:"@已玩"}).pending, true);
   index.complete(rest);
   const ids = q => index.page({q}).rows.map(r=>r.id);
-  for (const q of ["@已玩","＠已玩","我的：已玩","my:已玩","个人标签:已玩"]) assert.deepEqual(ids(q), [20,24]);
+  for (const q of ["@已玩","＠已玩","清单:已玩","清單：已玩","list:已玩","我的：已玩","my:已玩","个人标签:已玩"]) assert.deepEqual(ids(q), [20,24]);
   assert.deepEqual(ids('@"周五 晚" rp2 60m !x'), [20]);
   assert.deepEqual(ids("推理"), [21,22]);
   assert.deepEqual(ids("@推理"), [20]);
@@ -113,7 +141,7 @@ test("personal tags are private predicates over the full catalog, independent of
   assert.deepEqual(ids("!@不存在"), [20,21,22,23,24,25,26]);
   assert.equal(index.page({q:"@已玩 rp2"}).unknown, 1);
   assert.equal(index.page({q:"@已玩"}).randomCount, 1);
-  index.setPersonal([[25,["已玩"]]]);
+  index.setPersonalIndex(new Map([["已玩",new Set([25])]]));
   assert.deepEqual(ids("@已玩"), [25]); // invalidate both query and mask caches
   assert.deepEqual(ids("!@已玩"), [20,21,22,23,24,26]);
   assert.equal(index.page({q:"@已玩"}).randomCount, 0);
@@ -122,10 +150,10 @@ test("personal tags are private predicates over the full catalog, independent of
   assert.equal(index.resolve([20])[0].maxPlayers, undefined);
 });
 
-test("personal labels survive insertion and toggling even with Chinese operator shortcuts", () => {
+test("list names survive insertion and toggling even with Chinese operator shortcuts", () => {
   const index = engine();
-  for (const label of ["朋友丨聚会","Ｄ丨Ｌ","上周 5","♡","首选（家人）","@第2批","已购！","《收藏》","1,2"]) {
-    index.setPersonal([[20,[label]]]);
+  for (const label of ["朋友丨聚会","Ｄ丨Ｌ","上周 5","♡","首选（家人）","@第2批","已购！","《收藏》","1,2",'互相"推荐"的游戏','“A” | 「B」','"','" !x @"朋友"','a"b c','🎲'.repeat(160)]) {
+    index.setPersonalIndex(new Map([[fold(label),new Set([20])]]));
     const token = personalWord(label), q = normalizeSyntax("rp2 " + token);
     assert.deepEqual(index.page({q}).rows.map(row => row.id), [20], label);
     assert.equal(toggleToken(q,token),"rp2",label);
@@ -136,6 +164,7 @@ test("personal completion handles punctuation, negation and typed field names", 
   const personal = [{title:"周五 晚", count:3, words:["周五 晚"]}, {title:"已玩", count:2, words:["已玩"]}];
   const complete = text => suggestions(text, terms, text.length, false, personal);
   assert.equal(complete("@").length, 2);
+  assert.equal(complete("清单:周")[0].value, '清单:"周五 晚"');
   assert.equal(complete("个人标签:周")[0].value, '个人标签:"周五 晚"');
   assert.equal(complete("已")[0].value, "@已玩");
   assert.equal(insertSuggestion("rp2 !@周", complete("rp2 !@周")[0]).text, 'rp2 !@"周五 晚"');
@@ -325,6 +354,19 @@ test("desktop and mobile filters distinguish the rules from player votes", () =>
     assert.match(html,/支持人数<\/dt><dd>游戏规则允许的人数范围/);
     assert.match(html,/推荐 \/ 最佳人数<\/dt><dd>由 BGG 玩家投票选出/);
     assert.match(html,/data-word="推荐人数:2"[^>]+aria-pressed="true"/);
+  }
+});
+
+test("coverage uses the current index totals without assuming a collection order", () => {
+  for (const [data, counts] of [
+    [{...meta,details:3,boxes:0}, ["7","3","0"]],
+    [{...meta,total:12345,details:6789,expansionDetails:3000,boxes:1234}, ["12,345","6,789","1,234"]],
+  ]) {
+    const html = coverage(data,null,false);
+    assert.deepEqual([...html.matchAll(/<dd>([\d,]+) <span>款<\/span>/g)].map(m=>m[1]), counts);
+    assert.match(html,/人数、时长、重度、机制和类别等。/);
+    assert.match(html,/部分游戏的资料可能不完整。/);
+    assert.doesNotMatch(html,/按综合排名收录|按玩家均分收录|前 [\d,]+ 名的/);
   }
 });
 
@@ -692,10 +734,29 @@ test("packed expansions preserve the original order, unknowns and the !x fast pa
   assert.deepEqual(index.resolve([105,131]).map(r => r.pack),[undefined,1]);
   assert.equal(index.resolve([131],true)[0].box[0],402);
   assert.equal(index.resolve([131],true)[0].time,45);
-  index.setPersonal([[105,["已玩"]],[131,["已玩"]]]);
+  index.setPersonalIndex(new Map([["已玩",new Set([105,131])]]));
   assert.deepEqual(ids("@已玩 扩展 rp2"),[131]);
   assert.equal(search("@已玩").randomCount,1);
-  assert.match(coverage(index.meta,search("扩展"),true),/本体按综合排名收录 3 款，扩展按玩家均分收录 3 款/);
+  assert.match(coverage(index.meta,search("扩展"),true),/玩法详情<\/dt><dd>6 <span>款<\/span>/);
+});
+
+test("later base games join filters and random draws even with expansions excluded", t => {
+  const {index:source,catalog} = expansions();
+  const index = new Search(structuredClone(top),
+    {...source.meta,restDetailTypes:[1,2,0],restTypes:[37,3,0],expansionDetails:2},terms);
+  catalog.expansion[31] = 0;
+  assert.equal(index.page({q:"rp2 60m !x"}).pending,true);
+  assert.equal(index.page({}).randomCount,6);
+  index.complete(catalog);
+  const result = index.page({q:"rp2 60m !x"});
+  assert.deepEqual(result.rows.map(row=>row.id),[20,131]);
+  assert.equal(result.randomCount,2);
+  assert.equal(result.topCount,1);
+  assert.equal(index.page({q:"!x"}).randomCount,4);
+  assert.equal(index.page({q:"扩展"}).randomCount,2);
+  assert.equal(index.page({q:"扩展 有详情"}).count,2);
+  t.mock.method(Math,"random",()=>0.99999);
+  assert.equal(index.page({q:"rp2 60m !x",random:true}).rows[0].id,131);
 });
 
 test("random draws include each detailed expansion exactly once and skip the previous one", t => {
@@ -711,6 +772,7 @@ test("random draws include each detailed expansion exactly once and skip the pre
         random.mock.mockImplementationOnce(() => (i+0.5)/eligible.length);
         const result = index.page({q,sort,random:true,previousId});
         assert.equal(result.randomCount,all.length);
+        assert.deepEqual(result.rows.map(r=>r.id).sort((a,b)=>a-b),all);
         const [row] = result.rows;
         assert.equal(row.pack,+(row.id>=100));
         return row.id;
@@ -724,7 +786,7 @@ test("reject inconsistent detail rows and protect the boundary between cover pac
   for (const rows of [[1,31],[1,1,37],[1,31,39],[1,37,31],[1,31,401]]) {
     const {index,catalog} = expansions();
     catalog.extra.rows = rows;
-    assert.throws(() => index.complete(catalog), /扩展详情/);
+    assert.throws(() => index.complete(catalog), /补充详情/);
   }
   const {index,catalog} = expansions();
   index.complete(catalog);

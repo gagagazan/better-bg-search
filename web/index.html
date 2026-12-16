@@ -38,11 +38,23 @@
   <link rel="modulepreload" href="./assets/{{prefix}}query.js">
   <link rel="modulepreload" href="./assets/{{prefix}}app.js">
   <link rel="modulepreload" href="./assets/{{prefix}}appearance.js">
-  <link rel="preload" href="{{top}}" as="fetch" crossorigin>
-  <link rel="preload" href="{{terms}}" as="fetch" crossorigin>
+  <script id="config" type="application/json">{{config}}</script>
+  <script>
+    {
+      // Reuse the actual requests. WebKit can download a preload and fetch twice.
+      const config = document.getElementById("config");
+      config.data = JSON.parse(config.textContent);
+      const {top, terms} = config.data.urls;
+      config.requests = new Map();
+      for (const url of [top, terms]) {
+        const request = fetch(url, {priority:url === top ? "high" : "auto"});
+        request.catch(() => {}); // The module handles even failures that arrive before it loads.
+        config.requests.set(url, request);
+      }
+    }
+  </script>
   <style>{{style}}</style>
   <style id="theme-css"></style>
-  <script id="config" type="application/json">{{config}}</script>
   <script type="module" src="./assets/{{prefix}}app.js"></script>
 </head>
 <body>
@@ -66,8 +78,8 @@
           <div id="suggestions" role="listbox" aria-label="检索补全" hidden></div>
         </form>
         <div class="utilities">
-          <button id="random" aria-label="随机一款" title="从有玩法详情的结果中随机一款" disabled><svg class="icon"><use href="#i-shuffle"/></svg><span>随机一款</span></button>
-          <button id="mine" aria-label="我的桌游" title="我的桌游 · 夯拉榜、清单、个人标签和备份" aria-controls="library" aria-expanded="false"><svg class="icon"><use href="#i-bookmark"/></svg><span>我的桌游</span></button>
+          <button id="random" aria-label="随机一款" aria-haspopup="dialog" disabled><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg><span>随机一款</span></button>
+          <button id="mine" aria-label="我的桌游" title="我的桌游 · 清单、夯拉榜和备份" aria-controls="library" aria-expanded="false"><svg class="icon"><use href="#i-bookmark"/></svg><span>我的桌游</span></button>
           <button id="help" aria-label="检索语法" title="检索语法 · 在搜索框输入 ? 或 ？"><svg class="icon"><use href="#i-help"/></svg><span>检索语法</span></button>
           <div id="appearance">
             <button id="picker" aria-label="切换主题" aria-expanded="false" aria-controls="variants" title="切换主题">
@@ -196,8 +208,8 @@
           <button data-example><span>类别</span>题材或类型<code>类别:动物</code></button>
         </div>
         <p class="note">搜「推理」时，机制或类别匹配都算。搜「股票」「持股」或 Stock Holding 都能找到同一机制。</p>
-        <h3>个人标签</h3>
-        <p class="note">点游戏旁的加号添加个人标签，点标签名可换颜色。输入 <code>@</code> 选自己的标签，例如 <code>@想玩 rp2 !x</code>。用 <code>!@已玩</code> 排除玩过的游戏。</p>
+        <h3>我的清单</h3>
+        <p class="note">输入 <code>@</code> 选择清单。用 <code>@想玩 !@已玩</code> 找出想玩但还没玩过的游戏。再加 <code>rp2 60m</code>，只看推荐双人、最长一小时的游戏。</p>
         <div class="syntax-note"><span>点标签加入条件<span class="desktop-tip">，右键排除</span></span><span class="desktop-tip"><kbd>/</kbd> 聚焦搜索框</span></div>
       </section>
     </div>
@@ -226,12 +238,12 @@
           <h3>只存在当前浏览器里</h3>
           <button id="privacy-backup" aria-haspopup="dialog">导入导出</button>
         </div>
-        <p>清单、夯拉榜、个人标签和常用检索都保存在本机，不会跨设备同步。</p>
+        <p>清单、夯拉榜和常用检索都保存在本机，不会跨设备同步。</p>
         <p>换设备、清除数据或关闭无痕窗口前，请先备份。</p>
       </section>
       <section>
         <h3>分享给朋友</h3>
-        <p>朋友打开链接或扫码，会看到一份只读副本。简介、档名和云评标记会一同分享，待排游戏和个人标签会保留在本机。</p>
+        <p>朋友打开链接或扫码，会看到一份只读副本。清单简介、个人评分、档名和云评标记会一起分享。短评、待排游戏和清单颜色不会分享。</p>
       </section>
       <section>
         <div class="privacy-head">

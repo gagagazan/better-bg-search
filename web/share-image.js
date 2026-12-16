@@ -1,7 +1,7 @@
 import {QrCode} from "./share-qr.js";
 
 const EDGE = 54;
-const PAPER = "#faf8f2", INK = "#27231d", SUB = "#695f52", RED = "#a33823", LINE = "#d5cec2";
+const PAPER = "#faf8f2", INK = "#27231d", SUB = "#695f52", RED = "#a33823", LINE = "#d5cec2", GOLD = "#895c22";
 const SONG = '"Songti SC","STSong","Noto Serif CJK SC","SimSun",serif';
 const UI = '"Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif';
 const ROMAN = 'Baskerville,"Times New Roman",serif';
@@ -127,7 +127,7 @@ function lines(ctx, title, font, width, limit = Infinity, id) {
     const row = [];
     while (chars.length && (!row.length || fits(row.join("") + chars[0]))) row.push(chars.shift());
     if (chars.length && rows.length + 1 === limit) {
-      const end = "… #" + id;
+      const end = fits("… #" + id) ? "… #" + id : "#" + id;
       while (row.length && !fits(row.join("") + end)) row.pop();
       rows.push(row.join("").trimEnd() + end);
       break;
@@ -179,7 +179,12 @@ function header(ctx, board, count, qr, measure = false) {
   const metaY = y + titleHeight + noteHeight + 117;
   text(ctx, kind, EDGE, metaY, "600 30px " + UI, RED);
   const offset = EDGE + ctx.measureText(kind).width;
-  text(ctx, "·   " + count + " 款", offset + 20, metaY, "30px " + UI, SUB);
+  const total = "·   " + count + " 款";
+  text(ctx, total, offset + 20, metaY, "30px " + UI, SUB);
+  if (board.reviews) {
+    const afterCount = offset + 20 + ctx.measureText(total).width;
+    text(ctx, "★ 作者评分", afterCount + 26, metaY, "26px " + UI, GOLD);
+  }
   if (hasCloud) {
     cloud(ctx, EDGE + 18, metaY + 54, 35);
     text(ctx, "云评 · 只看过规则，没实际玩过", EDGE + 53, metaY + 54, "26px " + UI, INKS[4]);
@@ -226,7 +231,7 @@ function layout(board, count, width) {
   const side = count > 60 ? 0 : tier ? 152 : columns >= 4 ? 190 : 246;
   const fontSize = side ? (tier ? 27 : 30) : columns === 2 ? 29 : columns === 3 ? 25 : 21;
   const leading = Math.round(fontSize * 1.24);
-  const rowHeight = side ? side + 2 * leading + 38 : columns >= 7 ? 33 : 2 * leading + 12;
+  const rowHeight = side ? side + (board.reviews ? 3 : 2) * leading + 38 : columns >= 7 ? 33 : 2 * leading + 12;
   const start = tier ? EDGE + 163 : EDGE;
   const cell = (width - EDGE - start) / columns;
   const blocks = board.groups.map(group => {
@@ -273,6 +278,7 @@ function body(ctx, top, board, games, plan, withCovers) {
   const {columns, side, fontSize, leading, rowHeight, start, cell, blocks} = plan;
   const tier = board.type === "tier";
   const font = "500 " + fontSize + "px " + UI;
+  const scoreFont = "600 " + (side ? 30 : columns >= 7 ? 18 : fontSize - 2) + "px " + UI;
   const slots = [];
   const mini = !side && withCovers ? Math.min(rowHeight - 8, 64) : 0;
   const inset = mini ? mini + 8 : 0;
@@ -291,12 +297,23 @@ function body(ctx, top, board, games, plan, withCovers) {
       const row = y + 17 + Math.floor(i / columns) * rowHeight;
       const mark = marked.has(id);
       const indent = mark && !side && !mini ? 31 : 0;
-      const label = lines(ctx, title, font, cell - 28 - inset - indent, !side && columns >= 7 ? 1 : 2, id);
+      const rating = board.reviews?.[id]?.rating;
+      const score = rating === undefined ? "" : "★ " + rating;
+      let room = cell - 28 - inset - indent;
+      if (score && !side) {
+        text(ctx, score, x + cell - 16, row + rowHeight / 2, scoreFont, GOLD, "right");
+        room -= ctx.measureText(score).width + 8;
+      }
+      const label = lines(ctx, title, font, room, !side && columns >= 7 ? 1 : 2, id);
       const src = withCovers && game?.cover;
       if (side) {
         slots.push({id, title, src, x:x + cell / 2, y:row + 13, side, mark});
-        label.forEach((str, line) => text(ctx, str, x + cell / 2, row + side + 30 + (line + 0.5) * leading,
+        // Keep scores on one baseline even when a neighboring title wraps.
+        const firstLine = row + side + 30 + leading * 0.5;
+        const labelY = firstLine + (board.reviews && label.length === 1 ? leading / 2 : 0);
+        label.forEach((str, line) => text(ctx, str, x + cell / 2, labelY + line * leading,
           font, INK, "center"));
+        if (score) text(ctx, score, x + cell / 2, firstLine + 2 * leading, scoreFont, GOLD, "center");
       } else {
         if (i >= columns) rule(ctx, x + 12, row, cell - 28);
         if (mini) slots.push({id, title, src, x:x + 12 + mini / 2, y:row + (rowHeight - mini) / 2,

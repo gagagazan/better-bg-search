@@ -5,20 +5,23 @@ export const pageSize = 24;
 const fields = ["minPlayers", "maxPlayers", "minTime", "time", "weight", "weightVotes",
   "recommended", "best", "category", "mechanic"];
 
-// Keep the catalog columnar. Only the current page travels to the UI as objects.
+// Keep the catalog columnar. Only a page or a single shelf travels to the UI.
 export function prepare(data) {
   if (data.extra) {
     const {rows} = data.extra;
-    if (rows.length > 65535 || fields.some(key => data.extra[key]?.length !== rows.length))
-      throw new Error("扩展详情列长度不符");
-    const slot = new Uint16Array(data.id.length);
+    if (fields.some(key => data.extra[key]?.length !== rows.length))
+      throw new Error("补充详情列长度不符");
+    const slot = rows.length > 65535 ? new Uint32Array(data.id.length) : new Uint16Array(data.id.length);
+    const counts = [0, 0, 0];
     for (let j = 0; j < rows.length; j++) {
       const i = rows[j];
-      if (!Number.isInteger(i) || data.expansion[i] !== 1 || (j && rows[j-1] >= i))
-        throw new Error("扩展详情与目录不符");
+      if (!Number.isInteger(i) || i < 0 || i >= data.id.length || (j && rows[j-1] >= i))
+        throw new Error("补充详情与目录不符");
+      counts[data.expansion[i] ?? 2]++;
       slot[i] = j + 1;
     }
     data.slot = slot;
+    data.detailTypes = counts;
   }
   const lower = data.name.map(name => /[^\x00-\x7f]/.test(name) ? fold(name) : name.toLowerCase());
   const search = lower.slice();
@@ -59,6 +62,7 @@ export class Search {
     this.missing = new Set(meta.missingDetails);
     this.top = prepare({...top, missing:this.missing});
     this.meta = meta;
+    this.restDetailTypes = meta.restDetailTypes ?? [0, meta.restDetails ?? 0, 0];
     this.waitingForBoxes = !!meta.separateBoxes;
     if (this.waitingForBoxes && meta.boxes > meta.restBoxes) this.top.box = null;
     this.dictionary = dictionary(terms);
@@ -66,9 +70,11 @@ export class Search {
   }
 
   complete(rest) {
-    if ((rest.extra?.rows.length ?? 0) !== (this.meta.restDetails ?? 0))
-      throw new Error("扩展详情条数不符");
-    this.rest = prepare(rest);
+    const data = prepare(rest);
+    if ((rest.extra?.rows.length ?? 0) !== (this.meta.restDetails ?? 0) ||
+        this.restDetailTypes.some((count,i) => count !== (data.detailTypes?.[i] ?? 0)))
+      throw new Error("补充详情条数不符");
+    this.rest = data;
     if (this.meta.separateBoxes && this.meta.restBoxes) this.rest.box = this.restBoxes ?? null;
     this.masks = new Masks(this.rest);
     this.orders.clear();
@@ -106,21 +112,6 @@ export class Search {
     if (this.rest) this.rest.box = tail;
     this.waitingForBoxes = false;
     this.cache = null;
-  }
-
-  setPersonal(entries) {
-    const personal = new Map(), raw = new Map();
-    for (const [id, labels] of entries) for (const label of labels) {
-      let ids = raw.get(label);
-      if (!ids) {
-        const key = fold(label);
-        ids = personal.get(key) ?? new Set();
-        personal.set(key, ids);
-        raw.set(label, ids);
-      }
-      ids.add(id);
-    }
-    this.setPersonalIndex(personal);
   }
 
   setPersonalIndex(personal) {
@@ -162,16 +153,16 @@ export class Search {
     let scanRest = query.needsCatalog || (this.meta.restBoxes && query.matchBox);
     let tailUnknown = 0, eligible = 0;
     // A definite verdict with all detail fields unknown cannot change when
-    // filling in those fields. In particular !x stays on the top-only path.
+    // filling in those fields. Only wait for types with relevant detail rows.
     if (!scanRest) {
       this.meta.restTypes.forEach((count, i) => {
         if (!count) return;
         const result = query.test(types, i);
         if (result) extra += count;
         else if (result == null) tailUnknown += count;
-        if (i === 1 && this.meta.restDetails) {
+        if (this.restDetailTypes[i]) {
           if (result == null) scanRest = true;
-          else if (result) eligible = this.meta.restDetails;
+          else if (result) eligible += this.restDetailTypes[i];
         }
       });
     }
@@ -263,14 +254,24 @@ export class Search {
       let skip = Math.floor(Math.random() * (randomCount - (omit >= 0 ? 1 : 0)));
       // An unfiltered tail in rank order is implicit, not materialized in hits.
       const implicit = count > hits.length ? this.rest?.extra?.rows : null;
+      // The shelf cap applies only to the neighbouring boxes. Even a game
+      // beyond the first 55 can win, and the previous draw can stay on display.
+      const neighbours = Math.min(55, randomCount - 1);
+      let winner;
       for (let n = 0; n < hits.length + (implicit?.length ?? 0); n++) {
         const i = hits[n] ?? this.meta.top + implicit[n - hits.length];
         const inTop = i < this.meta.top, j = inTop ? i : i - this.meta.top;
-        if (i === omit || (inTop ? this.missing.has(j) : !this.rest.slot?.[j]) || skip-- > 0) continue;
+        if (inTop ? this.missing.has(j) : !this.rest.slot?.[j]) continue;
         const data = inTop ? this.top : this.rest;
-        rows.push({...project(data, j, query), pack:this.pack(data, j)});
-        break;
+        if (!winner && i !== omit && skip-- === 0) {
+          winner = {...project(data, j, query), pack:this.pack(data, j)};
+        } else if (rows.length < neighbours) {
+          const {id, name, display, year, box, waitingForBoxes} = project(data, j, query);
+          rows.push({id, name, display, year, box, waitingForBoxes});
+        }
+        if (winner && rows.length === neighbours) break;
       }
+      rows.unshift(winner);
     }
     for (let n = start; !random && n < end; n++) {
       // With rank order and an unfiltered tail its row number is the offset.

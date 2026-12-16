@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {compactSpacing, filterTerm, fold, joinTagPhrases, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {compactSpacing, filterTerm, fold, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -27,8 +27,8 @@ function equivalent(raw) {
   if (/^!(x|exp)$/i.test(raw)) return "!扩展";
   let negative = raw.startsWith("!");
   let word = filterTerm(negative ? raw.slice(1) : raw);
-  const mine = word.match(/^(?:@|个人标签(:|!=))(.+)$/);
-  if (mine) return (negative !== (mine[1] === "!=") ? "!@" : "@") + fold(mine[2].replace(/^"(.*)"$/, "$1"));
+  const mine = word.match(/^(?:@|清单(:|!=))(.+)$/);
+  if (mine) return (negative !== (mine[1] === "!=") ? "!@" : "@") + fold(listName(mine[2]));
   // The same exclusion can be typed as m!=Name or !m:Name. Keep the scope
   // and switch polarity only for the field's operator, never inside a title.
   const field = word.includes("!=") && word.match(fieldPattern);
@@ -213,7 +213,7 @@ function fragment(text, caret, terms) {
   return {from, to, word};
 }
 
-// A bare @ can match thousands of tags. Only format the handful of rows the
+// A bare @ can match thousands of lists. Only format the handful of rows the
 // user actually sees. Keep completion offsets specific to this edit.
 class PersonalChoice {
   constructor(entry, prefix, from, to) {
@@ -226,7 +226,7 @@ class PersonalChoice {
     const token = personalWord(this.entry.title);
     return this.prefix ? this.prefix + token.slice(1) : token;
   }
-  get hint() { return "个人标签 · " + number(this.entry.count) + " 款"; }
+  get hint() { return "清单 · " + number(this.entry.count) + " 款"; }
 }
 
 export function suggestions(text, terms, caret = text.length, browse = false, personal = []) {
@@ -241,7 +241,7 @@ export function suggestions(text, terms, caret = text.length, browse = false, pe
   }
   if (mine) {
     const term = word.startsWith("@") ? word.slice(1) : field[3];
-    appendPersonal(fold(term.replace(/^"|"$/g, "")));
+    appendPersonal(fold(term.replace(/^"|"$/g, "").replaceAll('""','"')));
     return choices.length === 1 && choices[0].value === word ? [] : choices;
   }
   // A colon followed by a space is part of some labels, e.g. Auction: Dutch.
@@ -260,7 +260,7 @@ export function suggestions(text, terms, caret = text.length, browse = false, pe
         hint:description + (size ? " · " + size + " 个" : "")});
     }
     if (!needle) {
-      if (personal.length) choices.push({from, to, value:"@", browse:true, hint:"个人标签 · " + number(personal.length) + " 个"});
+      if (personal.length) choices.push({from, to, value:"@", browse:true, hint:"我的清单 · " + number(personal.length) + " 份"});
       return choices;
     }
     if (personal.length) appendPersonal(needle);
