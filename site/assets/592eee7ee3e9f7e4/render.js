@@ -117,11 +117,10 @@ export function coverage(meta, result, filtered, demo = false) {
       </details>` : ""}
     </section>`;
   }
-  const date = (name, value, note) => value ?
-    `<div><dt>${name}</dt><dd><time>${escape(value)}</time></dd><dd class="note">${note}</dd></div>` : "";
-  const dates = date("索引更新", meta.indexDate, "检索文件生成日期") +
-    (meta.rankDate ? date("排名快照", meta.rankDate, "榜单对应日期") :
-      date("排名归档", meta.archiveDate, "仅表示文件保存日期"));
+  const date = (name, value) => value ?
+    `<div><dt>${name}</dt><dd><time>${escape(value)}</time></dd></div>` : "";
+  const dates = date("索引更新", meta.indexDate) +
+    (meta.rankDate ? date("排名快照", meta.rankDate) : date("排名归档", meta.archiveDate));
   return summary + `<section>
     <h3>目录收录</h3>
     <dl class="inventory">
