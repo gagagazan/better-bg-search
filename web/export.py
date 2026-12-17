@@ -9,6 +9,7 @@ import re
 import sqlite3
 import xml.etree.ElementTree as ET
 
+from pipeline.details import credits, ROLES
 from pipeline.expansions import snapshot_path
 from pipeline.versions import measurements, version_sources
 
@@ -109,7 +110,9 @@ def build_catalog(db, maximum, boxes, titles):
                 part[key][i] = row[key + "_rank"]
         if row["stone"]:
             part["stone"][i] = row["stone"]
-        if game_id in titles and titles[game_id] != row["name"]:
+        # The original and localized spelling may both be traditional Chinese.
+        # Compare them after the builder simplifies the heading.
+        if game_id in titles:
             part["display"][i] = titles[game_id]
         if game_id in names:
             part["alias"][i] = sorted(names[game_id])
@@ -193,6 +196,73 @@ def add_supplement(db, core, tail, terms, loaded, *, expansions_only):
     return len(games)
 
 
+def pack_credits(core, tail, sources, caches):
+    """Align credits with the top rows and packed tail, leaving the search files unchanged."""
+    games = core["id"] + [tail["id"][i] for i in tail.get("extra", {}).get("rows", [])]
+    positions = {game: i for i, game in enumerate(games)}
+    names, keys = [], {}
+    columns = {role: [None] * len(games) for role in ROLES.values()}
+
+    def append(game, role, person, name):
+        if (person, name) not in keys:
+            keys[person, name] = len(names)
+            names.append((person, name))
+        column, pos = columns[role], positions[game]
+        if column[pos] is None:
+            column[pos] = []
+        column[pos].append(keys[person, name])
+
+    legacy = set()
+    for db in sources:
+        if db is None:
+            continue
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='game_credits'").fetchone():
+            legacy.update(game for game, in db.execute("SELECT id FROM details"))
+            continue
+        for row in db.execute("SELECT game_id,role,person_id,name FROM game_credits ORDER BY game_id,role,position"):
+            append(*row)
+
+    # Snapshots made before credits were stored can reuse the original Thing
+    # cache. Never include a game outside the selected snapshots or read an
+    # edition as a game. Short reads avoid holding up a running collector.
+    for path in dict.fromkeys(caches):
+        if not legacy:
+            break
+        if not path.is_file():
+            continue
+        with database(path) as db:
+            ids = sorted(legacy)
+            for start in range(0, len(ids), 400):
+                batch = ids[start:start + 400]
+                query = "SELECT game_id,xml FROM cached_details WHERE game_id IN (" + ",".join("?" * len(batch)) + ") ORDER BY game_id"
+                for game, xml in db.execute(query, batch).fetchall():
+                    item = ET.fromstring(xml)
+                    if item.tag != "item" or item.get("id") != str(game):
+                        raise ValueError(f"署名缓存与 BGG {game} 不符")
+                    for entry in credits(item):
+                        append(game, *entry)
+                    legacy.remove(game)
+    return {"names": names, **columns}
+
+
+def split_credits(people, top):
+    """Keep a single dictionary, putting names used in the top rows first."""
+    names = people["names"]
+    first = {i for role in ROLES.values() for row in people[role][:top] if row for i in row}
+    # Don't add a request for small catalogs where the front already contains
+    # most of the dictionary. Both parts use the same global person offsets.
+    if not first or len(first) * 2 >= len(names):
+        return None, people
+    order = sorted(first) + [i for i in range(len(names)) if i not in first]
+    positions = {old: new for new, old in enumerate(order)}
+    front = {"names": [names[i] for i in order[:len(first)]]}
+    rest = {"names": [names[i] for i in order[len(first):]]}
+    for role in ROLES.values():
+        rows = [[positions[i] for i in row] if row else None for row in people[role]]
+        front[role], rest[role] = rows[:top], rows[top:]
+    return front, rest
+
+
 def deduplicate_names(part):
     # The worker searches display titles as well. Ship each spelling once.
     for i, names in list(part["alias"].items()):
@@ -268,6 +338,7 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--supplement", type=Path)
+    parser.add_argument("--credit-state", type=Path, action="append", default=[])
     parser.add_argument("--versions", type=Path, action="append")
     parser.add_argument("--preview-covers", action="store_true")
     parser.add_argument("--sample", type=Path)
@@ -276,6 +347,7 @@ def main():
     out.mkdir(exist_ok=True, parents=True)
     expansions = 0
     image_meta = {}
+    credit_meta = {}
     if args.sample:
         source = {}
         core, tail, terms = export_sample(args.sample), table(), {}
@@ -294,6 +366,8 @@ def main():
         versions = args.versions or version_sources(root)
         sha = (source.get("source") or {}).get("input_sha256")
         supplement = args.supplement or (snapshot_path(root, sha) if sha else None)
+        if any(not path.is_file() for path in args.credit_state):
+            parser.error("找不到指定的署名缓存")
         if args.supplement and not args.supplement.is_file():
             parser.error("找不到指定的补充快照")
         with (ExitStack() as stack, database(root / artifacts["catalog"]["sqlite"]["file"]) as catalog,
@@ -322,6 +396,14 @@ def main():
             # A row with missing votes still has details. Keep just the holes
             # in the ranked segment, independent of which fields are populated.
             missing = [i for i, game in enumerate(core["id"]) if game not in loaded]
+            people = pack_credits(core, tail, [detail_db, extra_db],
+                                  [*args.credit_state, root / "state.sqlite", root / "bgg-expansions/state.sqlite"])
+            if people["names"]:
+                front, rest = split_credits(people, len(core["id"]))
+                if front:
+                    dump(out / "credits-front.json", front)
+                dump(out / "credits.json", rest)
+                credit_meta["credits"] = {role: sum(map(bool, people[role])) for role in ROLES.values()}
         deduplicate_names(core)
         deduplicate_names(tail)
         if len(core["id"]) + len(tail["id"]) != artifacts["catalog"]["rows"] or details != artifacts["details"]["rows"]:
@@ -353,7 +435,7 @@ def main():
     dump(out / "terms.json", terms)
     rest_kinds = [tail["expansion"][i] for i in tail.get("extra", {}).get("rows", [])]
     dump(out / "meta.json", {
-        **update_dates(source), **image_meta,
+        **update_dates(source), **image_meta, **credit_meta,
         "total": len(core["id"]) + len(tail["id"]), "top": len(core["id"]),
         "details": len(core["id"]) - len(missing) + len(rest_kinds), "expansionDetails": expansions,
         "restDetails": len(rest_kinds),

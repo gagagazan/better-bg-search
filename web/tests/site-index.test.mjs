@@ -43,6 +43,46 @@ test("site rebuild imports only verified index parts, never the previous scripts
   assert.deepEqual(await readFile(join(out,"top.json")),await readFile(join(site,urls.top)));
 });
 
+test("optional credits remain paired with their metadata and game slots on an interface rebuild", async t => {
+  const {site,urls,meta,restore} = await release(t);
+  const data = JSON.stringify({names:[[6,"Test Name"]],designer:[[0]],artist:[null]});
+  urls.credits = "./data/credits." + hash(data) + ".json";
+  await writeFile(join(site,urls.credits),data);
+  await assert.rejects(restore(),/同源/);
+  meta.credits = {designer:1,artist:0};
+  const out = await restore();
+  assert.equal(await readFile(join(out,"credits.json"),"utf8"),data);
+  meta.credits.artist = 1;
+  await assert.rejects(restore(),/署名/);
+  delete urls.credits;
+  await assert.rejects(restore(),/同源/);
+});
+
+test("a rebuild validates both name segments, including shared people", async t => {
+  const {site,urls,meta,restore} = await release(t);
+  Object.assign(meta, {details:2,expansionDetails:1,restDetails:1,
+    restDetailTypes:[0,1,0],credits:{designer:2,artist:1}});
+  const extra = {rows:[0]};
+  for (const key of ["minPlayers","maxPlayers","minTime","time","weight","weightVotes",
+                     "recommended","best","category","mechanic"]) extra[key] = [null];
+  const rest = JSON.parse(await readFile(join(site,urls.rest)));
+  async function part(key,value) {
+    const data = JSON.stringify(value);
+    urls[key] = "./data/" + key + "." + hash(data) + ".json";
+    await writeFile(join(site,urls[key]),data);
+  }
+  await part("rest",{...rest,extra});
+  await part("credits-front",{names:[[6,"One"]],designer:[[0]],artist:[null]});
+  await part("credits",{names:[[7,"Two"]],designer:[[0]],artist:[[1]]});
+  const out = await restore();
+  for (const key of ["credits","credits-front"])
+    assert.deepEqual(await readFile(join(out,key + ".json")),await readFile(join(site,urls[key])));
+  await part("credits-front",{names:[[6,"One"]],designer:[[1]],artist:[null]});
+  await assert.rejects(restore(),/署名索引/);
+  delete urls["credits-front"];
+  await assert.rejects(restore(),/署名索引/);
+});
+
 test("release rejects preview data, wrong counts, absent parts, unsafe paths, symlinks and changed bytes", async t => {
   const {site,urls,meta,restore} = await release(t);
   await assert.rejects(restore({previewHost:"localhost"}),/同源/);

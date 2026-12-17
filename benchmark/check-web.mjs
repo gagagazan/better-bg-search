@@ -52,7 +52,7 @@ if (meta.expansionDetails || process.env.BBGS_SUPPLEMENT) {
   }
 }
 const from = " FROM games g LEFT JOIN details d USING(id)";
-const pair = kind => `(CASE WHEN EXISTS (
+const pair = kind => `(CASE WHEN d.min_players>2 OR d.max_players<2 THEN 0 WHEN EXISTS (
     SELECT 1 FROM player_ranges p WHERE p.game_id=g.id AND kind='${kind}'
       AND min_players<=2 AND (max_players IS NULL OR max_players>=2)) THEN 1
     WHEN EXISTS (SELECT 1 FROM player_ranges p WHERE p.game_id=g.id AND kind='${kind}') THEN 0 END)`;
@@ -129,8 +129,8 @@ try {
   console.log(tagRows.length, "个标签已核对英文名、类型、ID 和命中数，", aliasCount, "个别名均可检索和补全");
   if (manifest.catalog_schema_version >= 3) {
     const expected = new Map(db.prepare(
-      "SELECT id,g.name AS original_name,n.name AS display_name FROM games g JOIN localized_names n ON n.bgg_id=g.id WHERE n.name<>g.name"
-    ).all().map(r=>[r.id,r]));
+      "SELECT id,g.name AS original_name,n.name AS display_name FROM games g JOIN localized_names n ON n.bgg_id=g.id"
+    ).all().filter(r=>simplifiedTitle(r.display_name)!==r.original_name).map(r=>[r.id,r]));
     const links = new Map(db.prepare("SELECT bgg_id,gstone_id FROM gstone_links")
       .all().map(r=>[r.bgg_id,r.gstone_id]));
     for (const key of ["top", "rest"]) {

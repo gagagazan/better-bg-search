@@ -1,3 +1,4 @@
+import {reconcile} from "./drafts.js";
 import {changeBoard, commentLimit, countGames, createBoard, descriptionLimit, groupOf, listPalette, move, names,
   ratingSteps, textLength, tiers, tierLabels, withReview} from "./collection.js";
 import {escape, icon, number} from "./render.js";
@@ -186,7 +187,6 @@ function picker(target, boards, render, choose) {
 // they showed. An intervening change in another tab must not be overwritten.
 export function forms({db, sheet, guard, done, select, rememberChoice, open, show, backup}) {
   function nameForm(type, board, game, afterCreate) {
-    const before = db.data;
     const list = type === "list";
     const box = sheet((board ? list ? "编辑" : "重命名" : "新建") + names[type],
       '<form><label for="board-name">名称</label><input id="board-name" required maxlength="320" autocomplete="off" placeholder="' +
@@ -208,7 +208,11 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
     const labels = setupLabels(box);
     box.querySelector("form").onsubmit = guard(async () => {
       const meta = list ? {description:intro.value,color:color()} : board ? {} : {labels:labels()};
-      const draft = board ? {...board,title:input.value,...meta} : createBoard(type,input.value,game ? [game] : [],meta);
+      const before = db.data;
+      const latest = board && before.boards.find(b => b.id === board.id);
+      const draft = board ? reconcile(box.querySelector("form"),board,latest,{title:input.value,...meta},before,
+        () => nameForm(type,latest)) : createBoard(type,input.value,game ? [game] : [],meta);
+      if (!draft) return;
       const next = changeBoard(before,draft);
       const changed = next.boards.find(item => item.id === draft.id);
       await db.save(next,before);
@@ -223,7 +227,6 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
   }
 
   function editLabels(board, index = 0) {
-    const before = db.data;
     const box = sheet("编辑档名",'<form><div class="label-head"><span>每档最多 10 字，留空用默认名称</span>' +
       '<button type="button" data-reset-labels>恢复默认</button></div>' + labelFields() + submit("保存") + '</form>');
     const labels = setupLabels(box,board);
@@ -235,7 +238,10 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
       }
     };
     box.querySelector("form").onsubmit = guard(async () => {
-      await db.save(changeBoard(before,{...board,labels:labels()}),before);
+      const before = db.data, latest = before.boards.find(b => b.id === board.id);
+      const draft = reconcile(box.querySelector("form"),board,latest,{labels:labels()},before,() => editLabels(latest,index));
+      if (!draft) return;
+      await db.save(changeBoard(before,draft),before);
       done("档名已更新",before);
     });
     fields[index].focus();
@@ -292,11 +298,15 @@ export function forms({db, sheet, guard, done, select, rememberChoice, open, sho
       '<div class="game-links"><button data-info>查看详情</button><button data-organize>管理清单与榜单</button>' +
         '<button class="danger" data-remove>移出' + names[board.type] + '</button></div>');
     if (!tier) {
-      const read = setupReview(box,board.reviews?.[id]);
+      const base = board.reviews?.[id] ?? {};
+      const read = setupReview(box,base);
       box.querySelector(".review-form").onsubmit = guard(async () => {
-        const next = changeBoard(before,withReview(board,id,read()));
-        await db.save(next,before);
-        done("已保存",before);
+        const snapshot = db.data, latest = snapshot.boards.find(b => b.id === board.id);
+        const review = latest && groupOf(latest,id) !== -1 ? latest.reviews?.[id] ?? {} : null;
+        const draft = reconcile(box.querySelector("form"),base,review,read(),snapshot,() => game(latest,id,title));
+        if (!draft) return;
+        await db.save(changeBoard(snapshot,withReview(latest,id,draft)),snapshot);
+        done("已保存",snapshot);
       });
     }
     const cloud = box.querySelector("[data-cloud]");

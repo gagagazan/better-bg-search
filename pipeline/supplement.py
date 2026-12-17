@@ -1,13 +1,17 @@
 """Freeze completed details from independent collection runs without modifying them."""
 import argparse
+from collections import ChainMap
 from collections.abc import Mapping
 from contextlib import ExitStack, closing
+import gzip
 import json
 from pathlib import Path
 import sqlite3
 import tempfile
+import xml.etree.ElementTree as ET
 
-from pipeline import collect, expansions
+from benchmark.data import positive
+from pipeline import collect, expansions, versions
 
 
 class CachedGames(Mapping):
@@ -49,7 +53,34 @@ class CachedGames(Mapping):
         return db.execute("SELECT xml FROM cached_details WHERE game_id=?", (game,)).fetchone()[0]
 
 
-def freeze(manifest, states, output):
+def read_fallbacks(paths, known, covered):
+    """Reuse archived Thing responses only for IDs outside the selected snapshots."""
+    games = {}
+    for path in paths:
+        raw = path.read_bytes()
+        if path.suffix == ".gz":
+            raw = gzip.decompress(raw)
+        root = ET.fromstring(raw)
+        if root.tag != "items" or root.find("error") is not None or root.find("item") is None:
+            raise ValueError(f"无效的 BGG 详情归档 {path}")
+        if root.find("item/versions") is not None:
+            versions.version_ids(raw, known)
+        for item in root.findall("item"):
+            game = positive(item.get("id"))
+            if game not in known or item.get("type") not in ("boardgame", "boardgameexpansion"):
+                raise ValueError(f"详情归档含目录外的游戏或非游戏条目 {path}")
+            if game in covered:
+                continue
+            if game in games:
+                raise ValueError(f"详情归档中有重复的 BGG ID {game}")
+            if (item.find("name[@type='primary']") is None or item.find("minplayers") is None or
+                    item.find("playingtime") is None):
+                raise ValueError(f"缺少游戏详情，不能使用归档 BGG {game}")
+            games[game] = ET.tostring(item, encoding="utf-8")
+    return games
+
+
+def freeze(manifest, states, output, *, fallback_xml=()):
     manifest = manifest.resolve()
     root = manifest.parents[2] if manifest.name == "manifest.json" else manifest.parent
     info = json.loads(manifest.read_text())
@@ -76,22 +107,27 @@ def freeze(manifest, states, output):
             previous = read(base)
             if any(game not in payloads for game, in previous.execute("SELECT id FROM details")):
                 raise ValueError("缺少已有的扩展详情，请同时指定原扩展采集库")
+        extra = read_fallbacks(fallback_xml, catalog, included | payloads.keys()) if fallback_xml else {}
+        merged = ChainMap(extra, payloads) if extra else payloads
         with tempfile.TemporaryDirectory(dir=output.parent) as directory:
             temp = Path(directory) / "details.sqlite"
             with closing(sqlite3.connect(temp)) as db:
                 db.execute("PRAGMA foreign_keys=ON")
-                expansions.build_index(db, payloads, sha, payloads.latest, cover_links=True)
+                expansions.build_index(db, merged, sha, payloads.latest, cover_links=True,
+                                       optional_versions=extra)
                 db.commit()
                 if db.execute("PRAGMA quick_check").fetchone() != ("ok",):
                     raise ValueError("补充索引未通过完整性检查")
             output.hardlink_to(temp)
-    return len(payloads)
+    return len(merged)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", required=True, type=Path)
     parser.add_argument("--state", required=True, action="append", type=Path)
+    parser.add_argument("--fallback-xml", type=Path, nargs="+", action="extend", default=[],
+                        help="仅用已有 BGG Thing XML 或 XML.GZ 填补空缺，保留未请求的字段为空")
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    print(freeze(args.manifest, args.state, args.out), "款补充详情", args.out)
+    print(freeze(args.manifest, args.state, args.out, fallback_xml=args.fallback_xml), "款补充详情", args.out)

@@ -27,6 +27,8 @@ async function open(options = {}) {
     assert.equal(await page.locator("#columns").count(), +(key === "B"));
     assert.equal(await page.locator("#reader").count(), +(key === "D"));
     assert.equal(await page.locator(".rail").count(), +(key === "E"));
+    assert.ok(await page.isVisible("#search #help"));
+    assert.equal(await page.locator("#filters [data-filter]:visible").count(), 5);
     assert.equal(await page.locator("#theme-css").evaluate(el => el.sheet.cssRules.length > 0), key !== "A");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   };
@@ -56,6 +58,16 @@ async function switching() {
   assert.equal(original.input, "rp2 60m !x");
   assert.equal(original.page, "2");
   assert.equal(original.order, "评分从高到低");
+  // Browsing shortcuts must not restart the query or lose the current page.
+  await page.focus("#exclude");
+  await page.keyboard.press("Shift+Slash");
+  assert.ok(await page.isVisible("#guide"));
+  await page.keyboard.press("Escape");
+  assert.ok(await page.locator("#exclude:focus").count());
+  await page.dispatchEvent("#exclude", "keydown", {key:"？"});
+  assert.ok(await page.isVisible("#guide"));
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await state(page), original);
   const worker = page.workers()[0];
   const card = await page.locator("#results article").first().elementHandle();
   const downloads = [...files];
@@ -65,6 +77,8 @@ async function switching() {
   for (const key of "BCDEACDBE") {
     await pick(key);
     await check(key, "dark");
+    assert.deepEqual(await page.locator("#filters [data-active]").evaluateAll(
+      buttons => buttons.map(button => button.dataset.filter)), ["players", "time"]);
     if (key === "C" || key === "E") {
       const game = page.locator("#results article").first();
       await game.hover();
@@ -123,6 +137,9 @@ async function switching() {
   assert.equal(await page.locator("#results article[aria-current]").count(), 0);
   await page.locator("#results h2 button").first().click();
   assert.ok(await page.isVisible("#detail .imprint"));
+  await page.keyboard.press("Shift+Slash");
+  assert.ok(!await page.isVisible("#guide"));
+  assert.ok(await page.isVisible("#detail"));
   await page.close();
 }
 

@@ -83,6 +83,39 @@ class ExpansionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "目录指纹"):
             supplement.freeze(manifest, [third / "state.sqlite"], self.root / "wrong.sqlite")
 
+    def test_archived_things_only_fill_gaps_and_missing_versions_stay_unknown(self):
+        with patch("sys.argv", ["update", *self.flags, "--source", "fixture"]), \
+             patch("pipeline.collect.request_batch", return_value=thing([1])):
+            self.assertEqual(update.main(), 0)
+        folder = self.root / "run"
+        with collect.state(folder) as db:
+            collect.prepare_round(db, "a", self.sha, [2, 3])
+            collect.save_response(db, "a", [2], extra([2]), with_versions=True)
+        raw, packed = self.root / "sample.xml", self.root / "separate.xml.gz"
+        raw.write_bytes(thing([1, 2, 3]).replace(b"statistics>", b"omitted>"))
+        packed.write_bytes(gzip.compress(extra([4])))
+        out = self.root / "all.sqlite"
+        self.assertEqual(supplement.freeze(self.root / "current.json", [folder / "state.sqlite"], out,
+                                           fallback_xml=[raw, packed]), 3)
+        with closing(sqlite3.connect(out)) as db:
+            self.assertEqual(db.execute("SELECT id,weight FROM details ORDER BY id").fetchall(),
+                             [(2, 2.75), (3, None), (4, 2.75)])
+            self.assertEqual(db.execute("SELECT game_id FROM boxes ORDER BY game_id").fetchall(), [(2,), (4,)])
+            self.assertEqual(db.execute("SELECT records FROM source").fetchone(), (3,))
+        with collect.state(folder) as db:
+            self.assertEqual(collect.pending_ids(db, "a"), [3])
+        with closing(sqlite3.connect(":memory:")) as db, self.assertRaisesRegex(ValueError, "缓存与请求"):
+            expansions.build_index(db, supplement.read_fallbacks([raw], {1, 2, 3}, {1, 2}), self.sha, 1)
+
+    def test_archive_rejects_conflicts_and_non_detail_files(self):
+        path = self.root / "sample.xml"
+        for bad in [b"<error/>", b"<items/>", thing([999]), thing([2, 2]),
+                    thing([2]).replace(b"minplayers", b"other"),
+                    extra([2]).replace(b"</versions>", b'<item id="1042"/></versions>')]:
+            path.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                supplement.read_fallbacks([path], {1, 2, 3}, {1})
+
     def test_resume_and_attach_to_the_matching_catalog_only(self):
         with patch("sys.argv", ["update", *self.flags, "--source", "fixture"]), \
              patch("pipeline.collect.request_batch", return_value=thing([1])):

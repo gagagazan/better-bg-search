@@ -1,13 +1,13 @@
-import {boxInfo, cards, coverage, details, escape, number} from "./render.js";
-import {insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleToken} from "./filters.js";
-import {normalizeSyntax} from "./query.js";
+import {boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
+import {filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleToken} from "./filters.js";
+import {personalWord, needsCredits, normalizeSyntax} from "./query.js";
 import {appearance, bookDetail} from "./appearance.js";
 import {attachLibrary} from "./library-bridge.js";
 
 const $ = selector => document.querySelector(selector);
 const html = document.documentElement;
 const config = $("#config");
-const {meta, urls, cardFiles, shelfFiles, coverBase, linkedCovers, previewHost} = config.data ?? JSON.parse(config.textContent);
+const {meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost} = config.data ?? JSON.parse(config.textContent);
 function searchWorker() {
   try {
     return new Worker(new URL("./worker.js", import.meta.url), {type:"module"});
@@ -22,11 +22,13 @@ function searchWorker() {
 const worker = searchWorker();
 const input = $("#query"), results = $("#results"), popup = $("#popup"), suggest = $("#suggestions");
 const randomButton = $("#random");
-let terms = {}, sequence = 0, current, composing = false, waitingForId, waitingForBoxes;
+let terms = {}, sequence = 0, current, composing = false, waitingForId, waitingForBoxes, waitingForCredits;
+let creditRequest = 0, pendingCredit;
 let state = readState();
 let selected = -1, options = [], firstShown = 0, shown = 0, anchor;
 let inFlight = 0, latest;
 const loading = new Set(), failures = new Set();
+let reportIndex;
 // Begin linked covers
 const packs = new Map();
 // End linked covers
@@ -39,7 +41,7 @@ const preview = !!urls["thumb-0"] && localPreviewHost;
 const hasCovers = preview || linkedCovers || !!coverBase;
 const defaultOrder = "rank";
 const library = attachLibrary({
-  worker, syncURL, toggleFilter, showDetail, showModal, coverURL, showCover, cardFiles, shelfRows, resumeSearch,
+  worker, update, toggleFilter, showDetail, showModal, coverURL, showCover, cardFiles, shelfRows, resumeSearch,
   shareHost:preview && previewHost,
   get query() { return state.q; },
   get failed() { return failures.has("top") || failures.has("worker"); },
@@ -61,6 +63,10 @@ function readState() {
   const page = Number(params.get("page"));
   return {q: normalizeSyntax(params.get("q") || ""), sort: orders.has(sort) ? sort : "rank",
     page: Number.isSafeInteger(page) && page > 0 ? page : 1};
+}
+
+function searchChanged(other) {
+  return other.q !== state.q || other.page !== state.page || other.sort !== state.sort;
 }
 
 function syncURL() {
@@ -88,6 +94,16 @@ function status(message = "", action = "") {
   }
 }
 function failure(part) {
+  reportIndex?.(part,false);
+  if (part === "credits") {
+    loading.delete(part);
+    failures.add(part);
+    if (waitingForCredits || pendingCredit) {
+      invalid("署名加载失败");
+      status("署名加载失败，仍可使用其他条件检索。", "retry");
+    }
+    return;
+  }
   if (part === "boxes") {
     loading.delete(part);
     failures.add(part);
@@ -141,7 +157,7 @@ function resumeSearch() {
   }
   if (!html.dataset.index && !failures.has("top")) load("top","low");
   if (deferredPrefetch && !readingShare()) {
-    load(deferredPrefetch,"low");
+    if (!failures.has(deferredPrefetch)) load(deferredPrefetch,"low");
     deferredPrefetch = undefined;
   }
 }
@@ -150,10 +166,17 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
   if (!urls[part] || loading.has(part)) return;
   loading.add(part);
   try {
-    const [bytes, labels] = await Promise.all([
-      fetchData(urls[part], priority)
+    const first = part === "credits" && urls["credits-front"];
+    const previewNames = first && html.dataset.index !== "full";
+    const [bytes, labels, front] = await Promise.all([
+      fetchData(urls[part], previewNames ? "low" : priority)
         .then(response => part === "top" ? response.arrayBuffer() : response.blob()),
       part === "top" ? loadTerms() : null,
+      first ? fetchData(first, "high").then(r => r.blob()).then(bytes => {
+        if (previewNames && !failures.has(part))
+          worker.postMessage({type:part, bytes, meta, partial:true});
+        return bytes;
+      }) : null,
     ]);
     if (labels) {
       // A shared link may contain an English tag before its dictionary loads.
@@ -162,11 +185,13 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
       if (document.activeElement === input && (input.value || !suggest.hidden)) completeText(true);
     }
     // Let the worker materialize the much larger tail buffer off the UI thread.
-    worker.postMessage({type:part, bytes, meta, terms:labels}, part === "top" ? [bytes] : []);
-    if (part !== "boxes" && !navigator.connection?.saveData) {
+    worker.postMessage({type:part, bytes, front, meta, terms:labels}, part === "top" ? [bytes] : []);
+    if ((part === "top" || part === "rest") && !navigator.connection?.saveData) {
       // A failed preview may only need the front of the catalog. Explicit
       // lookups still request the tail or dimensions when needed.
       const next = part === "top" && urls.rest ? "rest" : "boxes";
+      // An explicit size search may already be showing a retry button.
+      if (failures.has(next)) return;
       if (readingShare()) deferredPrefetch = next;
       else load(next,"low");
     }
@@ -176,20 +201,24 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
 }
 function retry() {
   if (failures.has("worker")) return location.reload();
+  const resumeNames = failures.has("credits") && !waitingForCredits;
   status("正在重新加载…");
   for (const part of failures) load(part);
   failures.clear();
   submit();
+  if (resumeNames) {
+    input.focus({preventScroll:true});
+    completeText();
+  }
 }
 
 // A user may open a game or start a size filter while the catalog is still
 // loading. Request dimensions immediately, then update only the open detail.
 async function hydrateBox(slot) {
-  const value = slot.querySelector("dd");
   if (failures.has("boxes")) {
     slot.hidden = false;
-    value.innerHTML = '<button type="button">加载失败，点此重试</button>';
-    value.firstChild.onclick = () => {
+    slot.innerHTML = '<button type="button">加载失败，点此重试</button>';
+    slot.firstChild.onclick = () => {
       if (waitingForBoxes) return retry();
       // An open detail only needs the sidecar. Resubmitting the query would
       // move the wide reader back to the first search result.
@@ -201,14 +230,51 @@ async function hydrateBox(slot) {
     if (slot.isConnected) slot.outerHTML = boxInfo(row);
   } else {
     slot.hidden = false;
-    value.textContent = "读取中…";
+    slot.textContent = "读取中…";
     load("boxes");
+  }
+}
+// The wide reader shows a game on first paint. Use a single small detail
+// pack here, never the complete search dictionary just to see one byline.
+const creditPacks = new Map();
+window.addEventListener("online", () => {
+  const deferred = $("#reader [data-offline-credits]");
+  if (deferred) hydrateCredits(deferred);
+});
+async function hydrateCredits(slot) {
+  const pack = +slot.dataset.creditPack, id = +slot.dataset.creditsFor;
+  delete slot.dataset.offlineCredits;
+  if (html.dataset.credits && (pack < Math.ceil(meta.top/500) || html.dataset.index === "full")) {
+    worker.postMessage({type:"creditDetail",id});
+    return;
+  }
+  // Switching to the wide reader implicitly opens the first result. Avoid a
+  // failed background request offline, but keep already loaded names usable.
+  if (!navigator.onLine && !creditPacks.has(pack) && slot.closest("#reader")) {
+    slot.dataset.offlineCredits = "";
+    return;
+  }
+  try {
+    if (!creditPacks.has(pack)) {
+      const url = creditFiles.prefix + pack + ".json";
+      creditPacks.set(pack, fetchData(url).then(response => response.json()));
+    }
+    const rows = await creditPacks.get(pack);
+    if (slot.isConnected) slot.outerHTML = creditInfo(rows[id]);
+  } catch {
+    creditPacks.delete(pack);
+    slot.hidden = false;
+    slot.className = "credit-row";
+    slot.innerHTML = '<dt>署名</dt><dd><button type="button">加载失败，点此重试</button></dd>';
+    slot.querySelector("button").onclick = () => hydrateCredits(slot);
   }
 }
 function decorate(scope) {
   library.decorate(scope);
   const slot = scope.querySelector("[data-box-for]");
   if (slot) hydrateBox(slot);
+  const people = creditFiles && scope.querySelector("[data-credits-for]");
+  if (people) hydrateCredits(people);
 }
 
 // Keep images outside the search path. Only ask for URLs when a cover is near the viewport.
@@ -261,6 +327,36 @@ function observeCovers() {
   if (hasCovers) for (const button of results.querySelectorAll("[data-pack]:not(.loaded)")) observer.observe(button);
 }
 
+const filterButtons = document.querySelectorAll("#filters [data-filter]");
+const compactFilters = matchMedia("(max-width: 960px)");
+compactFilters.addEventListener("change", () => {
+  if (current) markFilters(current.filterGroups,current.active);
+});
+function markFilters(groups = [], active = []) {
+  const info = groups.length ? summaries(state.q,terms,active) : {};
+  const complex = /[()|]/.test(state.q.replace(/"[^"]*"/g,""));
+  for (const button of filterButtons) {
+    const selected = groups.includes(button.dataset.filter);
+    const kind = button.dataset.filter;
+    let label = button.querySelector(".summary-label");
+    if (!label) {
+      label = document.createElement("span");
+      label.className = "summary-label";
+      label.dataset.title = button.childNodes[1].textContent;
+      button.childNodes[1].replaceWith(label);
+    }
+    const items = info[kind] || [];
+    const name = label.dataset.title;
+    const grouped = complex || !items.length;
+    const full = grouped ? state.q : items.map(item => item.full).join(" · ");
+    label.textContent = !selected ? name : grouped ? name+"·组合" : filterLabel(kind,items,compactFilters.matches);
+    button.title = selected ? name+" · "+full : name;
+    button.setAttribute("aria-label",button.title);
+    button.toggleAttribute("data-active",selected);
+    if (selected) button.setAttribute("aria-description","已筛选");
+    else button.removeAttribute("aria-description");
+  }
+}
 function controls() {
   if (input.value !== state.q && !composing) input.value = state.q;
   $("#clear").hidden = !state.q;
@@ -288,6 +384,7 @@ function submit(random = false, previousId) {
   // Keep just the newest input if the worker has not returned the previous result.
   const request = {...state, random, previousId, sequence:++sequence};
   waitingForBoxes = false;
+  waitingForCredits = false;
   if (inFlight && html.dataset.index) latest = request;
   else send(request);
   const initial = !state.q && state.page === 1 && state.sort === defaultOrder;
@@ -302,8 +399,23 @@ function submit(random = false, previousId) {
   randomButton.disabled = random || !!current || !initial || !meta.details;
   results.setAttribute("aria-busy", "true");
 }
+let rewritten;
+function applyRange(q) {
+  const original = state.q;
+  update(q);
+  rewritten = {original,q};
+}
 function update(q, typing = false) {
-  if (html.dataset.library === "shared") library.leaveShare();
+  rewritten = null;
+  if (location.hash.startsWith("#s=")) {
+    // Keep exactly one return point for exploration, even from a shared detail.
+    const method = history.state?.bbgsDetail ? "replaceState" : "pushState";
+    history[method](null,"",location.pathname+location.search);
+    library.leaveShare();
+    resumeSearch();
+  } else if (history.state?.bbgsDetail && !$("#detail").open) {
+    history.replaceState(null,"");
+  }
   const scroll = window.scrollY;
   state.q = q;
   state.page = 1;
@@ -316,6 +428,7 @@ function update(q, typing = false) {
 
 function invalid(message) {
   endDraw();
+  markFilters();
   html.removeAttribute("data-wait");
   results.setAttribute("aria-busy", "false");
   current = null;
@@ -323,7 +436,7 @@ function invalid(message) {
   if ($("#coverage").open) renderCounts();
   // While a list or tag is incomplete, let the previous cards remain behind the
   // picker. They must not be interactive or counted as matches for this query.
-  results.inert = !!(options[0]?.scope || options[0]?.entry) && !!results.firstElementChild;
+  results.inert = !!(options[0]?.scope || options[0]?.entry || pendingCredit) && !!results.firstElementChild;
   if (!results.inert) results.replaceChildren();
   $(".pager").hidden = true;
   $("#count").textContent = "条件待补全";
@@ -521,19 +634,23 @@ async function openDraw({rows, randomCount, sequence:ticket, previousId}) {
 
 function paint(data) {
   const {count, page, pages, rows, active, unknown, pending} = data;
+  if (!data.random) markFilters(data.filterGroups,active);
   waitingForBoxes = data.waitingForBoxes;
-  if (waitingForBoxes) {
+  waitingForCredits = data.waitingForCredits || data.partialCredits;
+  if (data.partialCredits && failures.has("credits")) return failure("credits");
+  if (waitingForBoxes || data.waitingForCredits) {
+    const part = waitingForCredits ? "credits" : "boxes";
     current = null;
     layout.sync();
     if ($("#coverage").open) renderCounts();
     results.replaceChildren();
     $(".pager").hidden = true;
-    $("#count").textContent = "正在读取尺寸…";
+    $("#count").textContent = waitingForCredits ? "正在读取署名…" : "正在读取尺寸…";
     html.dataset.wait = "";
-    $("#progress").textContent = "正在读取包装尺寸…";
-    if (failures.has("boxes")) return failure("boxes");
+    $("#progress").textContent = waitingForCredits ? "正在读取设计师和艺术家…" : "正在读取包装尺寸…";
+    if (failures.has(part)) return failure(part);
     status();
-    load("boxes");
+    load(part);
     return;
   }
   if (pending && !failures.has("rest")) load("rest");
@@ -543,6 +660,7 @@ function paint(data) {
     else if (!pending) endDraw();
     if (!drawIntent) randomButton.disabled = pending || !rows.length;
     results.setAttribute("aria-busy", String(pending));
+  if (!pending) restorePoint();
     return;
   }
   results.inert = false;
@@ -579,8 +697,32 @@ function paint(data) {
   $(".pager").hidden = pages <= 1 || pending;
   if (failures.has("rest")) failure("rest");
   else if (pending) status("正在检索其余目录…");
-  else if (!count) status("没有找到符合条件的桌游，试试减少一个条件。", "clear");
+  else if (!count) {
+    const ranges = rangeSuggestions(state.q);
+    status(ranges.length ? "试试把区间改写成以下条件" : "没有找到符合条件的桌游，试试减少一个条件。", "clear");
+    function offer(label,q,range = false) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.onclick = () => range ? applyRange(q) : update(q);
+      $("#notice").append(button);
+    }
+    for (const option of ranges) offer(option.hint,insertSuggestion(state.q,option).text,true);
+    const selected = selectedFilters(state.q,terms);
+    for (const entry of library.labels) {
+      const word = personalWord(entry.title);
+      if (entry.count && selected.size > 1 && selected.has("@"+entry.words[0])) offer("只看这份清单 · "+entry.title,word);
+    }
+  }
   else status();
+  if (!pending && rewritten?.q === state.q) {
+    const notice = $("#notice");
+    if (count) status("已应用区间条件");
+    const undo = document.createElement("button");
+    const {original} = rewritten;
+    undo.textContent = "恢复原输入";
+    undo.onclick = () => update(original);
+    notice.append(undo);
+  }
   if (waitingForId != null) {
     const row = rows.find(row => row.id === waitingForId);
     if (row && !layout.select(results.querySelector('[data-id="' + row.id + '"]'))) showDetail(row);
@@ -596,7 +738,19 @@ function paint(data) {
 
 worker.onmessage = ({data}) => {
   if (data.type === "resolved") return library.resolved(data);
+  if (data.type === "creditOptions") return showCreditOptions(data);
+  if (data.type === "creditDetail") {
+    for (const slot of document.querySelectorAll('[data-credits-for="' + data.id + '"]'))
+      slot.outerHTML = creditInfo(data.credits);
+    return;
+  }
   if (data.type === "ready") {
+    reportIndex?.(data.part,true);
+    if (data.part === "credits") {
+      html.dataset.credits = "ready";
+      if (pendingCredit) requestCredits();
+      return;
+    }
     if (data.part === "boxes") {
       html.dataset.boxes = "ready";
       picker?.refreshBoxes();
@@ -604,6 +758,7 @@ worker.onmessage = ({data}) => {
       return;
     }
     html.dataset.index = data.part === "rest" || !urls.rest ? "full" : "top";
+    if (data.part === "top" && pendingCredit) requestCredits();
     // A warm worker can beat a cold shelf request. Reuse the full local pool.
     if (html.dataset.index === "full") drawIntent?.controller?.abort();
     library.ready();
@@ -667,7 +822,22 @@ function showModal(dialog) {
   dialog.focus({preventScroll:true});
 }
 
-function showDetail(row, reroll = false) {
+let restoring = 0, closingDetail;
+const detailDialog = $("#detail");
+detailDialog.addEventListener("close", () => {
+  if (!detailDialog.open && history.state?.bbgsDetail) {
+    closingDetail = {id:history.state.bbgsDetail, ...state};
+    history.back();
+  }
+});
+function showDetail(row, reroll = false, fromHistory = false) {
+  if (!fromHistory) {
+    const point = {bbgsScroll:window.scrollY,bbgsFocus:row.id};
+    if (!history.state?.bbgsDetail) {
+      history.replaceState(point,"");
+      history.pushState({...point,bbgsDetail:row.id},"");
+    } else history.replaceState({...point,bbgsDetail:row.id},"");
+  }
   const dialog = $("#detail");
   const book = html.dataset.variant === "A";
   const picture = hasCovers && row.pack != null;
@@ -730,6 +900,7 @@ function showCoverage(event) {
 }
 
 const moreCodes = $("#codes details");
+if (!urls.credits) for (const row of document.querySelectorAll("[data-byline]")) row.remove();
 moreCodes.ontoggle = () => {
   if (moreCodes.open) moreCodes.scrollIntoView({block:"start"});
 };
@@ -772,11 +943,9 @@ function showMenu(button) {
   if (anchor === button) return hideMenu();
   hideOptions();
   const kind = button.dataset.filter;
-  if (!popup.contains(button)) {
-    hideMenu();
-    anchor = button;
-    anchor.setAttribute("aria-expanded", "true");
-  }
+  hideMenu();
+  anchor = button;
+  anchor.setAttribute("aria-expanded", "true");
   popup.dataset.kind = kind;
   popup.innerHTML = menu(kind, state, terms, current?.active || []);
   popup.hidden = false;
@@ -792,10 +961,13 @@ function showMenu(button) {
   } else popup.querySelector("button")?.focus({preventScroll:true});
 }
 function hideOptions() {
+  pendingCredit = null;
   selected = -1;
   firstShown = shown = 0;
   options = [];
   suggest.hidden = true;
+  $("#collapse-options").hidden = true;
+  $("#site").style.removeProperty("--options-space");
   suggest.replaceChildren();
   if (results.inert) {
     results.inert = false;
@@ -816,7 +988,7 @@ function optionRows(start, end, grouped = false) {
   let html = "";
   for (let i = start; i < end; i++) {
     if (grouped && i % 12 === 0) html += '<div role="presentation" class="term-group">';
-    const {value, hint, tag, needle, browse, scope} = options[i];
+    const {value, hint, tag, needle, browse, scope, person} = options[i];
     let body;
     if (tag) {
       const kind = tag.kind === "mechanic" ? "机制" : "类别";
@@ -824,6 +996,13 @@ function optionRows(start, end, grouped = false) {
         '<span lang="en">' + highlighted(tag.english, needle) + '</span></span>' +
         (scope === tag.kind ? "" : '<span class="term-kind">' + kind + '</span>') +
         '<small class="term-count">' + number(tag.count) + ' 款</small>';
+    } else if (options[i].alias) {
+      const {role,id,name,alias} = options[i].alias;
+      const count = aliasCounts?.[role+id];
+      body = '<b>'+escape(alias+" · "+name)+'</b><small>'+hint+(count?" · "+number(count)+" 款":"")+'</small>';
+    } else if (person) {
+      body = '<b>' + highlighted(person.name+(person.alias?" · "+person.alias:""),needle) + '</b><small>' +
+        (person.id ? "#" + person.id + " · " : "") + number(person.count) + ' 款</small>';
     } else {
       body = '<b>' + escape(value) + '</b><small>' + escape(hint) + (browse ? " ›" : "") + '</small>';
     }
@@ -835,7 +1014,7 @@ function optionRows(start, end, grouped = false) {
   return html;
 }
 
-// Personal libraries can contain thousands of names. Only those lists need paging.
+// Keep large lists and name suggestions small in the DOM.
 function extendOptions(backwards = false) {
   const start = backwards ? Math.max(0,firstShown - 12) : shown;
   const end = backwards ? firstShown : Math.min(shown + 12,options.length);
@@ -855,19 +1034,27 @@ suggest.onscroll = () => {
   else if (shown < options.length && suggest.scrollTop + suggest.clientHeight >= suggest.scrollHeight - 100) extendOptions();
 };
 function fitSuggestions() {
-  if (!suggest.hidden) suggest.style.setProperty("--available", Math.max(112, (window.visualViewport?.height ?? innerHeight) - 126) + "px");
+  if (suggest.hidden) return;
+  const height = window.visualViewport?.height ?? innerHeight;
+  suggest.style.setProperty("--available", Math.max(80, Math.min(height*.36,height-210))+"px");
+  $("#site").style.setProperty("--options-space",suggest.offsetHeight+8+"px");
 }
 window.visualViewport?.addEventListener("resize", fitSuggestions);
+if (window.ResizeObserver) new ResizeObserver(fitSuggestions).observe(suggest);
+else window.addEventListener("resize",fitSuggestions);
+$("#collapse-options").onclick = () => { hideOptions(); input.focus({preventScroll:true}); };
 const tagMenus = new Map();
 function showOptions(start) {
   firstShown = shown = start;
   const tags = options.filter(option => option.tag).length;
   const {scope,needle} = options[0];
   const label = {mechanic:"机制",category:"类别"}[scope] || "标签";
+  const person = options[0].person;
   // Cache only the two unfiltered, immutable dictionaries. Matching words
   // and replacement offsets still come from the current query.
   const cacheable = !needle && tags === options.length && (scope === "mechanic" || scope === "category");
-  suggest.innerHTML = tags ? '<div class="suggest-head" aria-hidden="true"><span>' + tags + ' 个' + label +
+  suggest.innerHTML = tags || person ? '<div class="suggest-head" aria-hidden="true"><span>' +
+    (person ? (scope === "artist" ? "艺术家" : "设计师") : tags + ' 个' + label) +
     '</span><span class="desktop-tip">↑ ↓ 选择　回车填入</span><span>收录款数</span></div>' : "";
   if (!tags || options.some(x => x.entry)) return extendOptions();
   let list = cacheable && tagMenus.get(scope);
@@ -882,30 +1069,62 @@ function showOptions(start) {
   firstShown = 0;
   shown = options.length;
 }
-function completeText(browse = false) {
-  if (composing || input.selectionStart !== input.selectionEnd || document.activeElement !== input) return hideOptions();
-  options = suggestions(input.value, terms, input.selectionStart, browse, library.labels);
+function showChoices(choices) {
+  options = choices;
   if (!options.length) return hideOptions();
   selected = -1;
   input.removeAttribute("aria-activedescendant");
   showOptions(0);
   suggest.hidden = false;
+  $("#collapse-options").hidden = false;
   fitSuggestions();
   suggest.scrollTop = 0;
   input.setAttribute("aria-expanded", "true");
+}
+function requestCredits() {
+  if (!html.dataset.index) return;
+  if (failures.has("credits")) return failure("credits");
+  if (!html.dataset.credits) return load("credits");
+  const {role,needle,request} = pendingCredit;
+  worker.postMessage({type:"suggestCredits",role,needle,request});
+}
+function showCreditOptions({request,choices}) {
+  if (request !== pendingCredit?.request) return;
+  const {from,to,prefix,needle,role,continuation} = pendingCredit;
+  pendingCredit = null;
+  if (document.activeElement !== input || composing) return hideOptions();
+  // A word after a surname may start a new tag or field, e.g. d:Knizia 工.
+  if (!choices.length && continuation)
+    return showChoices(suggestions(input.value,terms,input.selectionStart,false,library.labels,true,false));
+  if (choices.length === 1 && choices[0].token === needle) return hideOptions();
+  showChoices(choices.map(person => ({from,to,scope:role,value:prefix+person.token,person,
+    needle:needle.replace(/^"|"$/g,"").toLowerCase()})));
+}
+function completeText(browse = false) {
+  if (composing || input.selectionStart !== input.selectionEnd || document.activeElement !== input) return hideOptions();
+  const choices = suggestions(input.value, terms, input.selectionStart, browse, library.labels, !!urls.credits)
+    .filter(({alias}) => !alias || aliasCounts?.[alias.role+alias.id]);
+  pendingCredit = null;
+  if (!choices[0]?.role) return showChoices(choices.length ? choices : rangeSuggestions(input.value));
+  hideOptions();
+  pendingCredit = {...choices[0],request:++creditRequest};
+  requestCredits();
 }
 function choose(index) {
   const option = options[index];
   if (!option) return;
   const {text, caret} = insertSuggestion(input.value, option);
-  update(text);
+  if (option.range) applyRange(text);
+  else update(text);
   input.focus({preventScroll:true});
   input.setSelectionRange(caret, caret);
   if (option.browse) completeText();
 }
 function chooseTag(button, negative) {
-  const id = button.dataset.tag;
+  const {tag:id,credit} = button.dataset;
   $("#detail").close();
+  if (location.hash.startsWith("#s=")) state.q = "";
+  if (credit) return toggleFilter((negative ? "!" : "") + credit);
   update(terms[id] ? toggleTag(state.q, id, terms, negative)
     : toggleToken(state.q, (negative ? "!" : "") + button.textContent.trim()));
 }
@@ -986,21 +1205,31 @@ $("#search").onsubmit = event => {
     if (current && !randomButton.disabled) drawHint(current);
   }
 };
+let outsidePress = false;
 $("#search").addEventListener("focusout", event => {
+  if (outsidePress) return;
   if (!$("#search").contains(event.relatedTarget)) hideOptions();
 });
-suggest.onpointerdown = event => event.preventDefault();
+// Preserve the input focus without cancelling the tap itself in mobile WebKit.
+suggest.onmousedown = event => event.preventDefault();
 document.addEventListener("keydown", event => {
   hideDrawHint();
-  if (event.isComposing || composing || $("dialog[open]") || event.target.closest("#library")) return;
+  if (event.defaultPrevented || event.isComposing || composing || $("dialog[open]")) return;
+  const help = event.key === "?" || event.key === "？";
+  if (!help && event.target.closest("#library")) return;
   if (event.key === "Escape") {
     if (anchor) anchor.focus();
     else if (suggest.hidden) input.blur();
     hideMenu();
     hideOptions();
+    return;
   }
-  if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && event.target.tagName !== "INPUT") {
-    event.preventDefault();
+  if ((!help && event.key !== "/") || event.ctrlKey || event.metaKey || event.altKey) return;
+  // Text fields handle punctuation themselves, including the search box's lone "?".
+  if (event.target.isContentEditable || event.target.matches("input:not([type=checkbox]),textarea,select")) return;
+  event.preventDefault();
+  if (help) showGuide();
+  else {
     hideMenu();
     input.focus();
   }
@@ -1008,10 +1237,18 @@ document.addEventListener("keydown", event => {
 document.addEventListener("pointerdown", event => {
   hideDrawHint();
   if (!popup.contains(event.target) && !event.target.closest("[data-filter]")) hideMenu();
-  if (!$("#search").contains(event.target)) hideOptions();
+  outsidePress = !suggest.hidden && !$("#search").contains(event.target);
 });
+document.addEventListener("pointercancel", () => { outsidePress = false; });
+document.addEventListener("pointerup", () => {
+  if (outsidePress) setTimeout(() => { outsidePress = false; },0);
+});
+document.addEventListener("click", event => {
+  outsidePress = false;
+  if (!suggest.hidden && !$("#search").contains(event.target)) hideOptions();
+},true);
 document.addEventListener("contextmenu", event => {
-  const tag = event.target.closest("[data-tag]");
+  const tag = event.target.closest("[data-tag],[data-credit]");
   if (tag) { event.preventDefault(); chooseTag(tag, true); }
 });
 document.addEventListener("click", event => {
@@ -1034,7 +1271,8 @@ document.addEventListener("click", event => {
   }
   const data = button.dataset;
   if (data.filter) return showMenu(button);
-  if (data.tag) return chooseTag(button, false);
+  if (data.tag || data.credit) return chooseTag(button, false);
+  if (data.removeCondition) return toggleFilter(data.removeCondition);
   if (data.word) return toggleFilter(data.word, data.group);
   if (data.sort) { state.sort = data.sort; return update(state.q); }
   if (data.hint != null) return choose(+data.hint);
@@ -1101,9 +1339,65 @@ $("#privacy-backup").onclick = () => {
 $("#next").onclick = () => changePage(state.page + 1);
 $("#prev").onclick = () => changePage(state.page - 1);
 $("#jump").onsubmit = event => { event.preventDefault(); changePage(+$("#jump input").value); };
-window.addEventListener("hashchange", () => {
+// A detail and its parent share the same URL. A fragment traversal may
+// also fire hashchange after popstate; handle each navigation just once.
+let traversed, returnPoint;
+function restorePoint() {
+  if (!returnPoint || returnPoint.bbgsDetail) return;
+  const {bbgsScroll,bbgsFocus} = returnPoint;
+  returnPoint = null;
+  const target = document.querySelector('[data-game="'+bbgsFocus+'"], [data-id="'+bbgsFocus+'"] [data-open]');
+  target?.focus({preventScroll:true});
+  window.scrollTo(0,bbgsScroll);
+}
+async function navigate() {
+  const ticket = ++restoring;
+  rewritten = null;
+  const point = history.state;
   endDraw();
-  if (!library.route()) { state = readState(); submit(); }
+  hideOptions();
+  hideMenu();
+  returnPoint = point?.bbgsFocus ? point : null;
+  if (!point?.bbgsDetail) detailDialog.close();
+  const sharing = location.hash.startsWith("#s=");
+  if (sharing && html.dataset.library === "shared" && point?.bbgsFocus) restorePoint();
+  else {
+    const route = library.route();
+    // The catalogue behind a share belongs to its URL too. Invalidate any
+    // pending search on entry, before the reader can close the shared panel.
+    const next = readState();
+    const changed = searchChanged(next);
+    if (changed || (!route && !current)) {
+      state = next;
+      waitingForId = null;
+      submit();
+    }
+    if (route) await route;
+    if (ticket === restoring && !changed) restorePoint();
+  }
+  if (point?.bbgsDetail && ticket === restoring) {
+    const id = point.bbgsDetail;
+    const row = current?.rows.find(r => r.id === id) || (await library.resolve([id],true))[0];
+    if (row && ticket === restoring && history.state?.bbgsDetail === id) showDetail(row,false,true);
+  }
+}
+window.addEventListener("popstate", () => {
+  traversed = location.href;
+  const closed = closingDetail;
+  closingDetail = null;
+  // history.back() is asynchronous. Only the return to this detail's parent
+  // may race a new search. Keep the newer input, including focus and caret.
+  if (closed && !detailDialog.open && history.state?.bbgsFocus === closed.id &&
+      !history.state.bbgsDetail && searchChanged(closed)) {
+    if (location.hash.startsWith("#s=")) history.pushState(null,"",location.pathname+location.search);
+    syncURL();
+    return;
+  }
+  navigate();
+});
+window.addEventListener("hashchange", event => {
+  if (event.newURL !== traversed) navigate();
+  traversed = null;
 });
 window.addEventListener("resize", () => {
   if (!popup.contains(document.activeElement)) hideMenu();
@@ -1112,12 +1406,29 @@ window.addEventListener("resize", () => {
 if (input.value && document.activeElement === input) state.q = correctInput();
 submit();
 const openingShare = library.route();
+if (history.state?.bbgsDetail) Promise.resolve(openingShare).then(async () => {
+  const id = history.state?.bbgsDetail;
+  if (!id) return;
+  const [row] = await library.resolve([id],true);
+  if (row && history.state?.bbgsDetail === id) showDetail(row,false,true);
+});
 if (openingShare) {
   $("#progress").textContent = "正在打开分享…";
   openingShare.then(() => {
     $("#progress").textContent = "正在读取检索条件…";
     if (!cardFiles || html.dataset.library !== "shared" || !readingShare()) resumeSearch();
   });
-} else load("top");
+} else {
+  load("top");
+  if (urls.credits && state.q && needsCredits(state.q)) load("credits");
+}
 if (queuedTap && !location.hash && !state.q && !randomButton.disabled) startDraw();
 if (!html.hasAttribute("data-wait")) observeCovers();
+
+// WebMCP moved from navigator to document during the browser trials.
+if (window.top === window && window.isSecureContext) {
+  const context = document.modelContext ?? navigator.modelContext;
+  if (context?.registerTool) import("./webmcp.js").then(({register}) => {
+    reportIndex = register(context,{worker,load,failures,urls});
+  }).catch(() => { /* An unavailable browser trial must not affect search. */ });
+}

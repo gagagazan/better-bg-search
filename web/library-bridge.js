@@ -146,8 +146,13 @@ export function attachLibrary(app) {
 
   function release() {
     if (location.hash.startsWith("#s=")) {
-      history.replaceState(null,"",location.pathname + location.search);
-      app.syncURL();
+      const home = location.pathname + location.search;
+      const nav = window.navigation;
+      const previous = nav?.entries().find(entry => entry.index === nav.currentEntry?.index - 1);
+      // Reuse a known same-document home. Never back out of a direct link.
+      if (previous?.sameDocument && previous.url === location.origin + home && !previous.getState()?.bbgsDetail)
+        history.back();
+      else history.replaceState(null,"",home);
     }
     app.resumeSearch();
   }

@@ -44,7 +44,7 @@
 [data-variant=B] .numbers .absent {display:block;color:var(--muted)}
 [data-variant=B] .grade {font-size:16px;font-weight:600}
 [data-variant=B] .topics {color:var(--sub);font-size:14px}
-[data-variant=B] .topics .tag {font-size:inherit;flex-shrink:1;display:block;min-width:0;text-overflow:ellipsis;overflow:hidden}
+[data-variant=B] .topics .tag {flex-shrink:1;display:block;min-width:0;text-overflow:ellipsis;overflow:hidden}
 @media (min-width:1161px) and (hover:hover) {
   [data-variant=B] .record>.links {
     display:flex;grid-area:name;gap:18px;font-size:12px;justify-self:start;transform:translateY(20px);
@@ -69,7 +69,6 @@
 }
 @media (max-width:900px) {
   [data-variant=B] .symbol {font-size:29px}
-  [data-variant=B] .criteria {height:49px}
   [data-variant=B] :is(.record,#columns) {grid-template-columns:6.5% 49px minmax(0,1fr) 9% 9% 14% 9% 7% 0;padding-inline:2px;font-size:14px}
   [data-variant=B] .titles {display:block;padding-right:12px}
   [data-variant=B] .byline {font-size:12px}

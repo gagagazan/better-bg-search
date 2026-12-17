@@ -6,18 +6,23 @@ import {parseArgs} from "node:util";
 import {brotliCompressSync, constants} from "node:zlib";
 import {hash} from "./serve.mjs";
 import {Search} from "./engine.js";
+import {creditAliases, creditHints} from "./query.js";
+import {Credits} from "./credits.js";
 import {pairs, simplified, simplifiedTitle} from "./han.js";
 import {cards, number} from "./render.js";
 import {restoreIndex} from "./site-index.mjs";
+import {trialTags} from "./origin-trials.mjs";
 
 const {values: args} = parseArgs({options: {
   manifest: {type:"string"}, versions: {type:"string", multiple:true},
   sample: {type:"string"}, preview: {type:"boolean"}, "preview-host": {type:"string"},
   "data-url": {type:"string"}, "cover-url": {type:"string"},
   "linked-covers": {type:"boolean"}, "from-site": {type:"string"}, supplement: {type:"string"},
+  "credit-state": {type:"string", multiple:true},
+  "webmcp-tokens": {type:"string"},
 }});
-if (args["from-site"] && Object.keys(args).some(key => key !== "from-site"))
-  throw new Error("--from-site 只能单独使用");
+if (args["from-site"] && Object.keys(args).some(key => !["from-site","webmcp-tokens"].includes(key)))
+  throw new Error("--from-site 只能搭配 --webmcp-tokens 使用");
 if (args["linked-covers"] && (args.preview || args.sample || args["cover-url"]))
   throw new Error("--linked-covers 只能用于真实目录，且不能搭配其他封面来源");
 function assetBase(value) {
@@ -41,11 +46,12 @@ const read = async key => JSON.parse(await readFile(join(exported, key + ".json"
 // Share URLs only contain IDs. Resolve the visible tiles directly, without
 // downloading the search columns, and without one request per identifiable ID.
 // Regenerate from the verified site inputs even on a UI-only rebuild.
-async function entryFiles(dir, index, urls) {
+async function entryFiles(dir, index, urls, credits) {
   const {meta,top,rest} = index;
   const buckets = Array.from({length:Math.ceil(meta.total / 360)},() => ({}));
   const shelves = Array.from({length:Math.max(1,Math.floor(meta.details/80))},() => []);
   const eligible = [];
+  const byPack = credits && Array.from({length:Math.ceil(meta.top/500) + Math.ceil((meta.restDetails || 0)/500)}, () => ({}));
   function add(data, i) {
     const id = data.id[i];
     const pack = index.pack(data,i);
@@ -54,6 +60,10 @@ async function entryFiles(dir, index, urls) {
     if (pack != null) card.push(pack);
     buckets[id % buckets.length][id] = card;
     if (data === top ? !index.missing.has(i) : data.slot?.[i]) {
+      if (credits) {
+        const names = credits.detail(data === top ? i : meta.top + data.slot[i] - 1);
+        if (names[0] || names[1]) byPack[pack][id] = names;
+      }
       card[4] = eligible.length % shelves.length;
       eligible.push(id);
     }
@@ -75,7 +85,8 @@ async function entryFiles(dir, index, urls) {
     row.thumb = buckets[row.id % buckets.length][row.id][3];
     shelves[i % shelves.length].push(row);
   });
-  return {cardFiles,shelfFiles:await writeParts(dir,"shelf",shelves)};
+  return {cardFiles, shelfFiles:await writeParts(dir,"shelf",shelves),
+    creditFiles:byPack && await writeParts(dir,"people",byPack)};
 }
 
 async function writeParts(dir, name, parts) {
@@ -106,6 +117,7 @@ try {
   else execFileSync("python3", ["-B", "-m", "web.export", exported,
     ...(args.preview || args["linked-covers"] ? ["--preview-covers"] : []),
     ...(args.supplement ? ["--supplement", args.supplement] : []),
+    ...(args["credit-state"] ?? []).flatMap(path => ["--credit-state", path]),
     ...(args.manifest ? ["--manifest", args.manifest] : []),
     ...(args.sample ? ["--sample", args.sample] : []),
     ...(args.versions ?? []).flatMap(path => ["--versions", path]),
@@ -133,12 +145,13 @@ try {
         let changed = false;
         for (const [i, title] of Object.entries(part.display)) {
           const display = simplifiedTitle(title);
-          if (display === title) continue;
-          part.display[i] = display;
+          if (display === part.name[i]) delete part.display[i];
+          else if (display !== title) part.display[i] = display;
+          else continue;
           changed = true;
           // Character variants share a search key. Keep a separate alias only
           // when shortening the heading actually removes searchable text.
-          if (simplified(title) !== display) (part.alias[i] ??= []).push(title);
+          if (title !== part.name[i] && simplified(title) !== display) (part.alias[i] ??= []).push(title);
         }
         if (changed) {
           bytes = Buffer.from(JSON.stringify(part));
@@ -164,7 +177,11 @@ try {
   const initial = index.page({});
   if (tail) index.complete(tail);
   if (urls.boxes) index.setBoxes(await read("boxes"));
-  const {cardFiles,shelfFiles} = await entryFiles(dataDir,index,urls);
+  const credits = urls.credits && new Credits(await read("credits"),meta,
+    {front:urls["credits-front"] && await read("credits-front")});
+  if (credits) for (const {name} of credits.entries)
+    for (const char of name.match(/\p{Script=Han}/gu) ?? []) used.add(char);
+  const {cardFiles,shelfFiles,creditFiles} = await entryFiles(dataDir,index,urls,credits);
   // Keep the variants of any character the user can find, in either direction.
   const query = await source("query.js");
   for (const c of query.match(/\p{Script=Han}/gu)) used.add(c);
@@ -185,9 +202,9 @@ try {
   if (!collection.includes(marker)) throw new Error("未找到清单的简繁转换表");
   assets["collection.js"] = Buffer.from(collection.replace(marker,
     () => "export const labelPairs = " + JSON.stringify(labelPairs.join("")) + ";"));
-  for (const file of ["worker.js","engine.js","masks.js","render.js","filters.js",
+  for (const file of ["worker.js","engine.js","masks.js","render.js","filters.js","credits.js","webmcp.js","agent-catalog.js",
     "draw-box.js","draw-controls.js","draw-geometry.js","draw-scene.js","draw-surface.js",
-    "library-forms.js","library-controls.js","transfer.js","sheet-actions.js","list-table.js","xlsx.js","table-zip.js",
+    "drafts.js","library-forms.js","library-controls.js","transfer.js","sheet-actions.js","list-table.js","xlsx.js","table-zip.js",
     "share.js","share-image.js","share-qr.js"]) {
     assets[file] = await readFile(new URL(file, import.meta.url));
   }
@@ -232,8 +249,14 @@ try {
   const previewHost = args["preview-host"];
   if (previewHost && (!args.preview || !/^192\.168\.\d+\.\d+$/.test(previewHost)))
     throw new Error("仅本地预览可指定局域网分享地址");
-  const config = JSON.stringify({meta, urls, cardFiles, shelfFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
+  const aliasCounts = {};
+  if (credits) for (const [role,id] of [...creditAliases,...creditHints]) {
+    const count = credits.entries.find(entry => entry.id === id)?.[role];
+    if (count) aliasCounts[role + id] = count;
+  }
+  const config = JSON.stringify({meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
   const blocks = {
+    trials: await trialTags(args["webmcp-tokens"],args["from-site"]),
     repository: "https://github.com/gagagazan/better-bg-search",
     style: await source("style.css") + await source("themes/A.css"),
     icons: await source("icons.svg"), config, prefix, initial: cards(initial.rows.slice(0,12), terms, [], covers),
@@ -255,7 +278,8 @@ try {
   await writeFile(join(".benchmark", "web-" + (args.sample ? "sample" : args.preview ? "preview" : "dist") + ".json"),
     JSON.stringify({meta, sizes, urls}, null, 2));
   console.log(output, meta.total + " 条 · " + meta.details + " 条详情 · " + meta.boxes + " 款有包装尺寸");
-  for (const key of ["top", "terms", "rest", "boxes"]) if (sizes[key]) console.log(key, sizes[key].compressed, "B Brotli");
+  for (const key of ["top", "terms", "rest", "boxes", "credits-front", "credits"])
+    if (sizes[key]) console.log(key, sizes[key].compressed, "B Brotli");
   if (external) console.log("R2 文件位于 " + dataDir + "，上传时设 Content-Encoding 为 br");
 } finally {
   await rm(tmp, {force:true, recursive:true});

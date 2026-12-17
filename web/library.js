@@ -329,8 +329,8 @@ export function mountLibrary(app) {
       '<div class="shelf-foot">' +
         (shared ? '<span>' + number(total) + ' 款 · 点游戏查看详情</span>' :
           '<button data-action="pick">' + icon("plus") + '添加游戏</button>' +
-          (board && !tier ? '<button data-filter-mine="' + escape(board.title) + '" title="检索清单「' + escape(board.title) +
-            '」">' + icon("search") + '检索清单</button>' : "") +
+          (board && !tier ? '<button data-action="only-list">只看这份清单</button><button data-filter-mine="' + escape(board.title) + '" title="检索清单「' + escape(board.title) +
+            '」">' + icon("search") + '在当前结果中筛选</button>' : "") +
           (total ? '<button data-action="convert">' + (tier ? "转为清单" : "转为夯拉榜待排") + icon("right") + '</button>' :
             tier ? '<span class="how">' + (mobile.matches ? "点封面调整档位" : "拖动游戏或点封面调整档位") + '</span>' : "")) +
       '</div>';
@@ -411,6 +411,10 @@ export function mountLibrary(app) {
     const board = current();
     if (action === "close" || action === "back") return close();
     if (nextTab) return open(nextTab);
+    if (action === "only-list") {
+      close(false);
+      return app.update(personalWord(board.title));
+    }
     if (filterMine) return filter(filterMine,false,true);
     if (reveal != null) {
       visible.set(+reveal,(visible.get(+reveal) || 80) + 80);
@@ -596,7 +600,7 @@ export function mountLibrary(app) {
     }
     if (!shared) draw();
     if (external) {
-      if (dialog.open) dialog.close();
+      if (dialog.open && !dialog.querySelector("form")) dialog.close();
       flash("本机资料已在另一个页面更新");
     }
   }

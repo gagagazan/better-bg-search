@@ -1,0 +1,63 @@
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from pipeline.details import build_details
+from web.export import pack_credits, split_credits
+
+
+def game(game_id):
+    return f"""<item type="boardgame" id="{game_id}">
+        <link type="boardgamedesigner" id="19" value="Loïc Smith"/>
+        <link type="boardgameartist" id="19" value="Loïc Smith"/>
+        <link type="boardgamedesigner" id="6" value="June &amp; Bill"/>
+        <link type="boardgamedesigner" id="19" value="Loïc Smith"/>
+        <link type="boardgamedesigner" id="3" value="(Uncredited)"/>
+        <link type="boardgameartist" id="147669" value="(Public Domain)"/>
+        <link type="boardgameartist" id="bad" value="Invalid"/>
+        <link type="boardgameartist" id="11" value="  "/>
+        <link type="boardgamepublisher" id="90" value="Publisher"/>
+        <versions><item type="boardgameversion" id="123">
+            <link type="boardgameartist" id="42" value="Edition artist"/>
+        </item></versions>
+    </item>"""
+
+
+class CreditTests(unittest.TestCase):
+    def test_split_shares_people_across_roles_and_retains_missing_rows(self):
+        people = dict(names=[(1, "A"), (2, "B"), (3, "C"), (4, "D"), (5, "E")],
+                      designer=[[4, 2], None, [3], [1]], artist=[[2], None, [4, 0], None])
+        first, rest = split_credits(people, 2)
+        self.assertEqual(first, dict(names=[(3, "C"), (5, "E")],
+                                     designer=[[1, 0], None], artist=[[0], None]))
+        self.assertEqual(rest, dict(names=[(1, "A"), (2, "B"), (4, "D")],
+                                    designer=[[4], [3]], artist=[[1, 2], None]))
+        self.assertEqual(split_credits(people, 3), (None, people))
+        self.assertEqual(split_credits(people, 0), (None, people))
+
+    def test_packed_roles_and_legacy_cache_only_for_selected_games(self):
+        core = {"id": [11, 13]}
+        tail = {"id": [21, 22, 23], "extra": {"rows": [1, 2]}}
+        with tempfile.TemporaryDirectory() as temp, closing(sqlite3.connect(":memory:")) as top, \
+                closing(sqlite3.connect(":memory:")) as old:
+            stats = build_details(top, {11: game(11)})
+            self.assertEqual(stats["coverage"]["designer"], 1)
+            self.assertEqual(stats["coverage"]["artist"], 1)
+            old.executescript("CREATE TABLE details (id INTEGER); INSERT INTO details VALUES (22), (23)")
+            cache = Path(temp) / "state.sqlite"
+            with closing(sqlite3.connect(cache)) as db:
+                db.execute("CREATE TABLE cached_details(game_id INTEGER PRIMARY KEY,xml TEXT)")
+                db.executemany("INSERT INTO cached_details VALUES (?,?)",
+                               [(11, "already in snapshot"), (13, "outside scope"), (21, "unselected"), (22, game(22))])
+                db.commit()
+            data = pack_credits(core, tail, [top, old], [cache])
+            self.assertEqual(data, {"names": [(19, "Loïc Smith"), (6, "June & Bill")],
+                                    "designer": [[0, 1], None, [0, 1], None],
+                                    "artist": [[0], None, [0], None]})
+            with closing(sqlite3.connect(cache)) as db:
+                db.execute("UPDATE cached_details SET xml=? WHERE game_id=22", (game(21),))
+                db.commit()
+            with self.assertRaisesRegex(ValueError, "BGG 22"):
+                pack_credits(core, tail, [top, old], [cache])

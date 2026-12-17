@@ -7,6 +7,7 @@ import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {parseArgs} from "node:util";
 import {Search} from "../web/engine.js";
+import {Credits} from "../web/credits.js";
 import {serve} from "../web/serve.mjs";
 
 const {values: {check, build}} = parseArgs({options: {check: {type:"boolean"}, build: {type:"boolean"}}});
@@ -32,8 +33,10 @@ async function prepareDemo() {
     }
   }
   const render = (await readFile(join(folder, "render.js"), "utf8"))
+    .replace(/^const bgg = .+$/m, "")
     .replace(/function links\(row\) \{[\s\S]*?\n\}/, 'function links() { return ""; }')
-    .replace(/<dd><a [^>]+boardgameversion\/[^>]+>[^<]+<\/a><\/dd>/, '<dd>${box}</dd>');
+    .replace(/<dd class="sleeves">.*?<\/dd>/, "")
+    .replace(/<a [^>]+boardgameversion\/[^>]+>[^<]+<\/a>/, '${box}');
   const library = (await readFile(join(folder, "library.js"), "utf8"))
     .replace(/ \+\s*'<div class="actions"><a href="https:\/\/boardgamegeek\.com\/boardgame\/'[\s\S]*?'<\/a><\/div>'/, "");
   const index = (await readFile(join(folder, "index.html"), "utf8"))
@@ -42,6 +45,7 @@ async function prepareDemo() {
       'style="text-align:center;padding:.55rem .75rem;font-size:.875rem;background:var(--accent);color:var(--paper)">' +
       '<strong>演示版</strong> · 游戏、排名、尺寸和评分均为虚构数据</div>');
   assert.match(index, /data-bbgs-demo/);
+  assert.doesNotMatch(render, /\bbgg\(|\/sleeves|BGG 卡套/);
   for (const text of [index, render, library])
     assert.doesNotMatch(text, /boardgamegeek\.com\/boardgame|gstonegames\.com/);
   await writeFile(join(folder, "render.js"), render);
@@ -65,6 +69,9 @@ try {
   const search = new Search(await part("top"), meta, await part("terms"));
   search.complete(await part("rest"));
   search.setBoxes(await part("boxes"));
+  search.setCredits(new Credits(await part("credits"),meta));
+  assert.equal(search.page({q:"设计师:Wallace"}).count, 15);
+  assert.equal(search.page({q:"a:Loic"}).count, 10);
   assert.equal(search.page({}).count, 34);
   assert.equal(search.page({q:"扩展"}).count, 2);
   const result = search.page({q:"rp2 60m !x"});
@@ -79,6 +86,11 @@ try {
   assert.equal(search.page({q:"扩展 有详情"}).randomCount, 2);
   assert.equal(search.page({q:"扩展 rp2"}).unknown, 1);
   assert.equal(search.page({q:"扩展 rp2 长<=20"}).rows[0].display, "潮汐磨坊：东风");
+  for (const q of ["天灯", "天燈", '"Sky Lanterns: Moon"']) {
+    const row = search.page({q}).rows[0];
+    assert.equal(row.name, "天燈：月華");
+    assert.equal(row.display, "天灯：月华");
+  }
   console.log("虚构样本 · " + meta.total + " 款桌游 · " + meta.details + " 款有详情 · " + meta.boxes + " 款有包装尺寸");
   console.log("推荐双人、最长 60 分钟、排除扩展 · " + result.count + " 款符合 · " + result.unknown + " 款资料不足");
   if (build) {

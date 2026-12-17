@@ -3,6 +3,7 @@
 <html lang="zh-CN" data-variant="A">
 <head>
   <meta charset="utf-8">
+  {{trials}}
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <title>BBGS · 更好的桌游检索</title>
@@ -83,17 +84,18 @@
         <form id="search" role="search" autocomplete="off">
           <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
           <input id="query" name="q" type="text" maxlength="1024" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false"
-            autocapitalize="off" aria-label="搜索桌游、标签或条件" placeholder="搜索桌游、标签或条件"
-            role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="suggestions">
+            autocapitalize="off" aria-label="搜索桌游、标签或条件" placeholder="搜索桌游或输入条件"
+            role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="suggestions" aria-keyshortcuts="/">
           <kbd aria-hidden="true">/</kbd>
           <button type="button" id="clear" title="清空检索" aria-label="清空检索" hidden><svg class="icon"><use href="#i-close"/></svg></button>
+          <button type="button" id="help" aria-haspopup="dialog" aria-controls="guide" aria-keyshortcuts="? ？" title="检索语法 · 按 ? 或 ？"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg>检索语法</button>
           <button type="button" id="saved" aria-label="常用检索" title="保存或使用常用检索" aria-haspopup="dialog" aria-controls="saved-dialog"><svg class="icon" aria-hidden="true"><use href="#i-star"/></svg><span>常用检索</span></button>
+          <button type="button" id="collapse-options" hidden aria-label="收起补全">收起</button>
           <div id="suggestions" role="listbox" aria-label="检索补全" hidden></div>
         </form>
         <div class="utilities">
           <button id="random" aria-label="随机一款" aria-haspopup="dialog" disabled><svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg><span>随机一款</span></button>
           <button id="mine" aria-label="我的桌游" title="我的桌游 · 清单、夯拉榜和备份" aria-controls="library" aria-expanded="false"><svg class="icon"><use href="#i-bookmark"/></svg><span>我的桌游</span></button>
-          <button id="help" aria-label="检索语法" title="检索语法 · 在搜索框输入 ? 或 ？"><svg class="icon"><use href="#i-help"/></svg><span>检索语法</span></button>
           <div id="appearance">
             <button id="picker" aria-label="切换主题" aria-expanded="false" aria-controls="variants" title="切换主题">
               <svg class="icon" aria-hidden="true"><use href="#i-palette"/></svg><span>主题</span><svg class="icon arrow" aria-hidden="true"><use href="#i-down"/></svg>
@@ -112,14 +114,15 @@
       </div>
       <div class="criteria">
         <div id="filters">
-          <button data-filter="players"><svg class="icon"><use href="#i-players"/></svg>人数<svg class="icon arrow"><use href="#i-down"/></svg></button>
-          <button data-filter="time"><svg class="icon"><use href="#i-clock"/></svg>时长<svg class="icon arrow"><use href="#i-down"/></svg></button>
-          <button data-filter="weight"><svg class="icon"><use href="#i-weight"/></svg>重度<svg class="icon arrow"><use href="#i-down"/></svg></button>
-          <button data-filter="mechanic"><svg class="icon"><use href="#i-layers"/></svg>机制<svg class="icon arrow"><use href="#i-down"/></svg></button>
-          <button data-filter="category"><svg class="icon"><use href="#i-tag"/></svg>类别<svg class="icon arrow"><use href="#i-down"/></svg></button>
+          <div class="filter-buttons" role="group" aria-label="筛选桌游">
+            <button data-filter="players" aria-expanded="false" aria-controls="popup"><svg class="icon"><use href="#i-players"/></svg>人数<svg class="icon arrow"><use href="#i-down"/></svg></button>
+            <button data-filter="time" aria-expanded="false" aria-controls="popup"><svg class="icon"><use href="#i-clock"/></svg>时长<svg class="icon arrow"><use href="#i-down"/></svg></button>
+            <button data-filter="weight" aria-expanded="false" aria-controls="popup"><svg class="icon"><use href="#i-weight"/></svg>重度<svg class="icon arrow"><use href="#i-down"/></svg></button>
+            <button data-filter="mechanic" aria-expanded="false" aria-controls="popup"><svg class="icon"><use href="#i-layers"/></svg>机制<svg class="icon arrow"><use href="#i-down"/></svg></button>
+            <button data-filter="category" aria-expanded="false" aria-controls="popup"><svg class="icon"><use href="#i-tag"/></svg>类别<svg class="icon arrow"><use href="#i-down"/></svg></button>
+          </div>
           <label class="exclude"><input type="checkbox" id="exclude">排除扩展</label>
         </div>
-        <button data-filter="mobile" id="compact"><svg class="icon"><use href="#i-filter"/></svg>筛选</button>
         <div class="summary">
           <button id="count" title="查看数据范围" aria-haspopup="dialog" aria-controls="coverage" aria-live="polite">共 <b>{{count}}</b> 款</button>
           <button id="order" data-filter="sort" aria-label="切换排序"><span>BGG 排名</span><svg class="icon arrow"><use href="#i-down"/></svg></button>
@@ -201,7 +204,8 @@
         <p class="note">简写和中文都能用，点一行试试。</p>
         <div class="quick-list">
           <button data-example><code>p2</code><span>人数:2</span><small>规则支持双人</small></button>
-          <button data-example><code>rp2</code><span>推荐人数:2</span><small>社区推荐双人</small></button>
+          <button data-example><code>两个人 半小时</code><span>p2 30m</span><small>支持双人，最长半小时</small></button>
+          <button data-example><code>rp2</code><span>推荐人数:2</span><small>社区推荐双人，排除规则不支持的游戏</small></button>
           <button data-example><code>bp2</code><span>最佳人数:2</span><small>社区票选双人最佳</small></button>
           <button data-example><code>60m</code><span>最长时长&lt;=60</span><small>等同于 t&lt;=60</small></button>
           <button data-example><code>!x</code><span>排除扩展</span><small>只看本体</small></button>
@@ -219,6 +223,9 @@
             <button data-example><code>maxp:4</code><span>最多人数:4</span><small>人数上限为 4</small></button>
             <button data-example><code>m:推理</code><span>机制:推理</span><small>按玩法筛选</small></button>
             <button data-example><code>c:动物</code><span>类别:动物</span><small>按题材或类型筛选</small></button>
+            <button data-example data-byline><code>复杂哥 颜欧图</code><span>设计师与艺术家</span><small>也可输入乌老师、文森特，缩写 RK 请点选</small></button>
+            <button data-example data-byline><code>d:Wallace</code><span>设计师:Wallace</span><small>输入姓或名补全</small></button>
+            <button data-example data-byline><code>a:Loic</code><span>艺术家:Loic</span><small>可省略重音符号</small></button>
             <button data-example><code>n:伯明翰</code><span>名称:伯明翰</span><small>包含原名和别名</small></button>
             <button data-example><code>o:Brass</code><span>原名:Brass</span><small>只查 BGG 原名</small></button>
             <button data-example><code>id:13</code><span>编号:13</span><small>按 BGG ID 查找</small></button>
@@ -244,10 +251,9 @@
           <button data-example><span>机制</span>怎么玩<code>机制:手牌管理</code></button>
           <button data-example><span>类别</span>题材或类型<code>类别:动物</code></button>
         </div>
-        <p class="note">搜「推理」时，机制或类别匹配都算。搜「股票」「持股」或 Stock Holding 都能找到同一机制。</p>
         <h3>我的清单</h3>
         <p class="note">输入 <code>@</code> 选择清单。用 <code>@想玩 !@已玩</code> 找出想玩但还没玩过的游戏。再加 <code>rp2 60m</code>，只看推荐双人、最长一小时的游戏。</p>
-        <div class="syntax-note"><span>点标签加入条件<span class="desktop-tip">，右键排除</span></span><span class="desktop-tip"><kbd>/</kbd> 聚焦搜索框</span></div>
+        <div class="syntax-note"><span>点标签加入条件<span class="desktop-tip">，右键排除</span></span><span class="desktop-tip"><kbd>/</kbd> 聚焦搜索框　<kbd>?</kbd> 打开帮助</span></div>
       </section>
     </div>
   </dialog>

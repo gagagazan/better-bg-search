@@ -152,7 +152,7 @@ def publish(args, db, rows, targets, catalog_sha, naming, pending):
               "input_sha256": catalog_sha}
     cache_revisions = [(game_id, cached[game_id][0]) for game_id in targets if game_id in cached]
     fingerprint = hashlib.sha256(json.dumps(
-        [CATALOG_SCHEMA_VERSION, args.run, source, cache_revisions, names, naming,
+        [CATALOG_SCHEMA_VERSION, details.DETAIL_SCHEMA_VERSION, args.run, source, cache_revisions, names, naming,
          gstone_links, localized, missing, pending, collection],
         ensure_ascii=False, sort_keys=True,
     ).encode()).hexdigest()
@@ -184,7 +184,7 @@ def publish(args, db, rows, targets, catalog_sha, naming, pending):
                 artifact[kind]["file"] = str(final / artifact[kind]["file"])
         manifest = {
             "schema_version": 1, "run": args.run, "fingerprint": fingerprint,
-            "catalog_schema_version": CATALOG_SCHEMA_VERSION,
+            "catalog_schema_version": CATALOG_SCHEMA_VERSION, "detail_schema_version": details.DETAIL_SCHEMA_VERSION,
             "built_at": utc(time.time()), "source": source, "detail_version": DETAIL_VERSION,
             "artifacts": artifacts, "collection": collection,
             "detail_filter": {"maximum_rank": catalog.TOP_RANK, "is_expansion": 0},

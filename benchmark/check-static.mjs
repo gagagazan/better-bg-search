@@ -69,11 +69,15 @@ try {
   assert.doesNotMatch(headers,/^\/assets\/\*/m);
   assert.doesNotMatch(await readFile(join(root,"404.html"),"utf8"),/<script/i);
   assert.deepEqual((await readdir(root)).sort(),["404.html","_headers","assets","index.html","llms.txt"]);
-  const parts = ["top","rest","terms",...(meta.boxes ? ["boxes"] : [])].sort();
+  const parts = ["top","rest","terms",...(meta.boxes ? ["boxes"] : []),
+    ...(meta.credits ? ["credits"] : []),...(urls["credits-front"] ? ["credits-front"] : [])].sort();
   assert.deepEqual(Object.keys(urls).sort(),parts);
-  const {cardFiles,shelfFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
-  assert.equal((await readdir(bucket)).length, parts.length + cardFiles.count + shelfFiles.count);
-  for (const [name,{count,prefix}] of [["cards",cardFiles],["shelf",shelfFiles]]) {
+  const {cardFiles,shelfFiles,creditFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
+  assert.equal(!!creditFiles,!!meta.credits);
+  assert.equal((await readdir(bucket)).length, parts.length + cardFiles.count + shelfFiles.count + (creditFiles?.count || 0));
+  const groups = [["cards",cardFiles],["shelf",shelfFiles]];
+  if (creditFiles) groups.push(["people",creditFiles]);
+  for (const [name,{count,prefix}] of groups) {
     const raw = [];
     for (let i = 0; i < count; i++) {
       const url = prefix + i + ".json";
@@ -118,7 +122,8 @@ try {
   const doc = await page.goto(origin+"/#q=rp2+60m+%21x");
   await page.waitForSelector('html[data-index=full] #results[aria-busy=false]');
   if (urls.boxes) await page.waitForSelector('html[data-boxes=ready]');
-  assert.deepEqual(calls.sort(),Object.values(urls).sort());
+  const common = Object.values(urls).filter(url => url !== urls.credits && url !== urls["credits-front"]).sort();
+  assert.deepEqual(calls.sort(),common);
   assert.ok(await page.locator(".record").count() > 0);
   const hint = page.locator('head link[rel~="describedby"]');
   assert.equal(await hint.evaluate(link=>link.href),origin+"/llms.txt");
@@ -159,7 +164,7 @@ try {
   await page.press("#query","Enter");
   await page.waitForFunction(()=>document.querySelector("#count b")?.textContent==="1");
   assert.equal(await page.locator(".record").count(),1);
-  assert.deepEqual(calls.sort(),Object.values(urls).sort());
+  assert.deepEqual(calls.sort(),common);
   assert.deepEqual(errors,[]);
   console.log("分离构建通过，" + calls.length + " 个跨域压缩文件各读取一次，清单检索没有额外请求。");
   // Simulate a licensed cross-origin cover on R2. Failure on the first
@@ -190,6 +195,42 @@ try {
   await guest.waitForSelector('#library [data-game]:not([data-resolving]) .book-pic.loaded img');
   assert.ok(calls.some(url=>url.startsWith(cardFiles.prefix)));
   await guest.close();
+  if (creditFiles) {
+    const part = key => JSON.parse(brotliDecompressSync(files.get(urls[key])));
+    const credits = part(urls["credits-front"] ? "credits-front" : "credits");
+    const row = credits.designer.findIndex((people,i) => people || credits.artist[i]);
+    const data = part(row < meta.top ? "top" : "rest");
+    const id = data.id[row < meta.top ? row : data.extra.rows[row - meta.top]];
+    const names = await ctx.newPage();
+    names.on("pageerror",e=>errors.push(e.message));
+    await names.goto(origin + "/#q=id:" + id);
+    await names.waitForSelector("html[data-index=full] #results[aria-busy=false]");
+    await names.locator(".record h2 button").tap();
+    await names.waitForSelector("#detail [data-credit]");
+    assert.match(await names.locator('#detail .packaging a[href$="/sleeves"]').getAttribute("href"),
+      new RegExp("^https://boardgamegeek\\.com/boardgame/" + id + "/[^/]+/sleeves$"));
+    assert.ok(calls.some(url => url.startsWith(creditFiles.prefix)));
+    assert.ok(!calls.includes(urls.credits));
+    assert.ok(!calls.includes(urls["credits-front"]));
+    await names.locator("#detail [data-credit]").first().tap();
+    await names.waitForSelector("html[data-credits=ready] #results[aria-busy=false] .record");
+    assert.equal(calls.filter(url => url === urls.credits).length, 1);
+
+    // A bare field can ask for completions before it makes a valid query.
+    // A failed download in that state must also be retryable.
+    await names.route(urls.credits, route => route.fulfill({status:503,
+      headers:{"Access-Control-Allow-Origin":origin},body:"busy"}), {times:1});
+    await names.goto(origin + "/?retry");
+    await names.waitForSelector("html[data-index=full] #results[aria-busy=false]");
+    const prefix = credits.designer[row] ? "d:" : "a:";
+    await names.fill("#query", prefix);
+    await names.getByRole("button",{name:"重新加载",exact:true}).tap();
+    await names.locator("#suggestions button").first().tap();
+    await names.waitForSelector("html[data-credits=ready] #results[aria-busy=false] .record");
+    assert.ok((await names.inputValue("#query")).startsWith(prefix));
+    assert.equal(calls.filter(url => url === urls.credits).length, 2);
+    await names.close();
+  }
   assert.deepEqual(errors,[]);
   console.log("同一份清单跨域封面首次失败可保存，重试补齐，分享链接不变。");
 } finally {

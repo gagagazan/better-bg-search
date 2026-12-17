@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {Search} from "../engine.js";
 import {dictionary, compile, fold, normalizeSyntax, personalWord} from "../query.js";
-import {insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
+import {filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
 import {boxInfo, cards, coverage, details, reader} from "../render.js";
 
@@ -176,8 +176,8 @@ test("personal completion handles punctuation, negation and typed field names", 
   assert.equal(toggleToken("(@已玩|@想玩) !x","@想玩"),"(@已玩|@想玩) !x @想玩");
 });
 
-test("player ranges are independent of printed support, disjoint and open ranges work", () => {
-  assert.deepEqual(find("推荐人数:10")[0], [21]);
+test("printed limits constrain community ranges", () => {
+  assert.deepEqual(find("推荐人数:10")[0], []);
   assert.deepEqual(find("人数:2")[0], [20,21]);
   assert.deepEqual(find("最佳双人")[0], [21]);
   assert.deepEqual(find("最多人数>=4 重度<3")[0],[20,22]);
@@ -348,13 +348,26 @@ test("complete English tag names can be pasted without quoting or splitting the 
   }
 });
 
-test("desktop and mobile filters distinguish the rules from player votes", () => {
-  for (const kind of ["players","mobile"]) {
-    const html = menu(kind,{q:"rp2"},terms,[]);
-    assert.match(html,/支持人数<\/dt><dd>游戏规则允许的人数范围/);
-    assert.match(html,/推荐 \/ 最佳人数<\/dt><dd>由 BGG 玩家投票选出/);
-    assert.match(html,/data-word="推荐人数:2"[^>]+aria-pressed="true"/);
-  }
+test("the player filter distinguishes the rules from player votes", () => {
+  const html = menu("players",{q:"rp2"},terms,[]);
+  assert.match(html,/支持人数<\/dt><dd>游戏规则允许的人数范围/);
+  assert.match(html,/推荐 \/ 最佳人数<\/dt><dd>由 BGG 玩家投票选出/);
+  assert.match(html,/data-word="推荐人数:2"[^>]+aria-pressed="true"/);
+});
+
+test("the filter bar follows the parsed query, including aliases and scoped or grouped tags", () => {
+  const search = new Search(top,meta,terms);
+  search.complete(rest);
+  const check = (q,...groups) => assert.deepEqual(search.page({q}).filterGroups.sort(),groups.sort(),q);
+  check("rp2 60m !x","players","time");
+  check("推荐人数：２，时长≤６０，！扩展","players","time");
+  check("minp:2 maxp:5 mt>=15 w<3.5","players","time","weight");
+  check('n:"rp2 60m 合作" !x');
+  check("协作","mechanic");
+  check("!c:推理","category");
+  check("推理","category","mechanic");
+  check("(m:推理|合作) bp2","players","mechanic");
+  check("");
 });
 
 test("coverage uses the current index totals without assuming a collection order", () => {
@@ -601,7 +614,7 @@ test("book and side pane share bilingual terms, links and the selected edition",
 });
 
 test("box dimensions round only the visible text to the nearest half cm", () => {
-  assert.equal(boxInfo({id:1}),"");
+  assert.equal(boxInfo({id:1}),'<dd class="box-size">—</dd>');
   assert.match(boxInfo({id:1,waitingForBoxes:true}),/data-box-for="1" hidden/);
   const view = boxInfo({box:[77,29.749,29.75,8.25]});
   assert.ok(view.includes('title="BGG 版本 #77 · 长 × 宽 × 高 29.749 × 29.75 × 8.25 cm"'));
@@ -843,4 +856,46 @@ test("edition filters refine only uncertain rows, even without gameplay details"
   index.setBoxes(boxes);
   assert.deepEqual(ids("!有详情 长<=10"),[]);
   assert.deepEqual(ids("!(扩展|长<=10)"),[132]);
+});
+
+test("spoken conditions agree with the compact filters and intervals require confirmation", () => {
+  for (const [phrase,key] of [["两个人 半小时","p2 30m"],["兩個人 一小時以內","p2 60m"],
+      ["不超过90分钟","90m"],["推荐三个人","rp3"],["!两个人","!p2"]]) {
+    assert.deepEqual(find(phrase),find(key));
+    assert.deepEqual(selectedFilters(phrase),selectedFilters(key));
+  }
+  assert.deepEqual(find('"两个人"')[0],[]);
+  const q = "合作 2-4人 30-60分钟";
+  const options = rangeSuggestions(q);
+  assert.equal(options.length,3);
+  assert.equal(insertSuggestion(q,options[2]).text,"合作 p2 p4 mt>=30 t<=60");
+  assert.equal(rangeSuggestions('@"我的 2-4人 备用"').length,0);
+  assert.deepEqual(summaries("rp5 bp4 45m",terms).players.map(x=>x.label),["荐5","佳4"]);
+  assert.deepEqual(summaries("(rp5|bp4)",terms),{});
+});
+
+test("interval separators stay local to unquoted ranges, with independently removable limits", () => {
+  for (const separator of ["-","－","–","—","~","～","到","至"]) {
+    const text = "2"+separator+"4人 30"+separator+"60分钟";
+    assert.equal(rangeSuggestions('"'+text+'"').length,0);
+    const options = rangeSuggestions(text);
+    assert.equal(insertSuggestion(text,options[2]).text,"p2 p4 mt>=30 t<=60");
+  }
+  for (const q of ["mt>=30 t<=60","时长<=60 最短时长>=30","60m minplaytime>=30"]) {
+    const {time} = summaries(q,terms);
+    assert.equal(filterLabel("time",time,false),"30–60 分钟");
+    assert.equal(filterLabel("time",time,true),"30–60分");
+    assert.equal(time.length,2);
+    for (const item of time) assert.equal(selectedFilters(toggleToken(q,item.raw)).size,1);
+  }
+  assert.equal(filterLabel("time",summaries("mt>=30",terms).time,false),"最短≥30 分钟");
+  assert.equal(filterLabel("players",summaries("两个人",terms).players,false),"支持 2 人");
+  assert.equal(filterLabel("players",summaries("rp5 bp4",terms).players,false),"推荐 5 · 最佳 4");
+});
+
+test("an open poll stays open when no upper rule bound is known", () => {
+  const data = {...top,maxPlayers:[5,null,6,null]};
+  const index = new Search(data,meta,terms);
+  assert.deepEqual(index.page({q:"rp10"}).rows.map(r=>r.id),[21]);
+  assert.deepEqual(find("!rp10")[0],[20,21,22]);
 });

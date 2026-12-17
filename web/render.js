@@ -1,3 +1,5 @@
+import {creditWord} from "./query.js";
+
 const entities = {"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"};
 export const escape = value => String(value).replace(/[&<>"']/g, symbol => entities[symbol]);
 const formatter = new Intl.NumberFormat("en-US");
@@ -14,10 +16,11 @@ const ranges = values => {
   return text.join("、") + " 人";
 };
 
+const link = (url, title) => '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' +
+  title + icon("ext") + '</a>';
+const bgg = id => "https://boardgamegeek.com/boardgame/" + id;
 function links(row) {
-  const link = (url, title) => '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' +
-    title + icon("ext") + '</a>';
-  return '<div class="links">' + link("https://boardgamegeek.com/boardgame/" + row.id, "BGG") +
+  return '<div class="links">' + link(bgg(row.id), "BGG") +
     (row.stone ? link("https://www.gstonegames.com/game/info-" + row.stone + ".html", "集石") : "") + '</div>';
 }
 
@@ -145,13 +148,39 @@ function metrics(row, pane = false) {
   const rating = `<button type="button" class="score-help" popovertarget="${help}" aria-label="什么是贝叶斯评分">贝叶斯评分<span aria-hidden="true">?</span></button>
     <span class="score-note" popover id="${help}">BGG 用这个分数排名。评分人数少时，分数会向中间值靠拢，避免几票高分就冲上榜首。评分人数越多，它通常就越接近玩家平均分。</span>`;
   const support = pair("支持人数", row.maxPlayers || row.minPlayers ? range(row.minPlayers, row.maxPlayers) + " 人" : "暂无数据");
-  const votes = pair("推荐人数", ranges(row.recommended)) + pair("最佳人数", ranges(row.best));
+  const poll = (label,values) => {
+    const conflict = values?.some((n,i) => i%2 === 0 ?
+      row.minPlayers != null && n < row.minPlayers :
+      row.maxPlayers != null && (n == null || n > row.maxPlayers));
+    return pair(label,ranges(values)+(conflict ? "（投票范围超出规则，检索以规则为限）" : ""));
+  };
+  const votes = poll("推荐人数",row.recommended) + poll("最佳人数",row.best);
   const time = pair(pane ? "游戏时长" : "时长", row.time || row.minTime ? range(row.minTime, row.time) + " 分钟" : "暂无数据");
   const weight = pair("重度", row.weight ? decimal(row.weight) + (pane ? "" : " / 5") : "暂无数据");
   return pair("综合排名", row.rank ? "#" + number(row.rank) : "未排名") +
     pair("BGG 评分", decimal(row.average)) + pair("评分人数", number(row.votes ?? 0)) +
     (pane ? votes + weight + support + time : support + votes + time + weight) +
-    pair(rating, decimal(row.geek)) + boxInfo(row);
+    pair(rating, decimal(row.geek)) + packaging(row) + (row.pack == null ? "" :
+      '<div hidden data-credits-for="' + row.id + '" data-credit-pack="' + row.pack + '"></div>');
+}
+
+export function creditInfo(credits) {
+  if (!credits) return "";
+  return credits.map((names,i) => {
+    if (!names?.length) return "";
+    const role = i ? "艺术家" : "设计师";
+    const button = entry => {
+      const [name,id] = Array.isArray(entry) ? entry : [entry];
+      const word = (i ? "a:" : "d:") + creditWord(name,id);
+      return '<button type="button" data-credit="' + escape(word) + '" title="' + role +
+        (id ? " #" + id : "") + ' · 点击筛选，右键排除">' + escape(name) + '</button>';
+    };
+    const namesHTML = items => items.map((entry,j) => j + 1 === items.length ?
+      button(entry) : '<span class="credit-name">' + button(entry) + '、</span>').join("");
+    const more = names.length > 4 ? '<details><summary><span>另 ' + (names.length - 4) +
+      ' 位</span><span>收起</span></summary>' + namesHTML(names.slice(4)) + '</details>' : "";
+    return '<div class="credit-row"><dt>' + role + '</dt><dd>' + namesHTML(names.slice(0,4)) + more + '</dd></div>';
+  }).join("");
 }
 
 function tags(row, terms, active, pane = false) {
@@ -165,16 +194,24 @@ function tags(row, terms, active, pane = false) {
   return group("category", "类别") + group("mechanic", "机制");
 }
 
+function packaging(row) {
+  const slug = row.name.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase()
+    .replace(/['’]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"") || "x";
+  return '<div class="packaging"><dt>包装尺寸</dt>' + boxInfo(row) +
+    '<dd class="sleeves">' + link(bgg(row.id) + "/" + slug + "/sleeves", "BGG 卡套") + '</dd></div>';
+}
+
+// Replacing only the measurement keeps the sleeve link usable during retries.
 export function boxInfo(row) {
   if (row?.waitingForBoxes)
-    return '<div class="box-size" data-box-for="' + row.id + '" hidden><dt>包装尺寸</dt><dd></dd></div>';
-  if (!row?.box) return "";
+    return '<dd class="box-size" data-box-for="' + row.id + '" hidden></dd>';
+  if (!row?.box) return '<dd class="box-size">—</dd>';
   const [id,...axes] = row.box;
   // Keep the matched edition and search precision. Very thin boxes are never zero.
   const box = axes.map(n => Math.round(n * 2) / 2 || "&lt;0.5").join(" × ") + " cm";
   const title = "BGG 版本 #" + id + " · 长 × 宽 × 高 " + axes.join(" × ") + " cm";
-  return `<div class="box-size"><dt>包装尺寸</dt><dd><a rel="noopener noreferrer" target="_blank"
-    href="https://boardgamegeek.com/boardgameversion/${id}" title="${title}">${box}${icon("ext")}</a></dd></div>`;
+  return `<dd class="box-size"><a rel="noopener noreferrer" target="_blank"
+    href="https://boardgamegeek.com/boardgameversion/${id}" title="${title}">${box}${icon("ext")}</a></dd>`;
 }
 const copyName = name => '<button type="button" class="copy-name" title="单击复制" aria-description="单击复制">' + escape(name) + '</button>';
 const imprint = row => (row.year || "年份未知") + (row.expansion ? " · 扩展" : " · 本体") + " · BGG #" + row.id;

@@ -12,6 +12,7 @@ const fields = {
   players: "人数|玩家|支持人数|可玩人数|p", recommended: "推荐人数|推荐|建议人数|rec|rp|tj",
   best: "最佳人数|最佳|最优人数|bp|zj", expansion: "扩展|扩展包|exp|x", name: "名称|名字|游戏名|标题|n",
   original: "原名|英文名|o", category: "类别|分类|题材|主题|c", mechanic: "机制|玩法|m", tag: "标签",
+  designer: "设计师|设计|作者|游戏设计师|author|d", artist: "艺术家|美术师|美术|插画师|画师|插画|illustrator|a",
   personal: "清单|清单名|list|个人标签|我的标签|我的|my",
   length: "长|长度|盒长", width: "宽|宽度|盒宽", height: "高|高度|厚度|厚|深|盒高|depth",
   abstracts: "抽象排名", cgs: "集换排名", childrensgames: "儿童排名", familygames: "家庭排名",
@@ -25,6 +26,11 @@ export function tagField(field) {
   const key = keys.get(fold(field));
   return key === "mechanic" || key === "category" || key === "tag" ? key : null;
 }
+export function creditField(field) {
+  const key = keys.get(fold(field));
+  return key === "designer" || key === "artist" ? key : null;
+}
+export const creditWord = (name, id) => id ? "#" + id : '"' + name.replace(/["“”「」『』＂]/g,'""') + '"';
 const detailKeys = new Set(["weight", "weightVotes", "minPlayers", "maxPlayers", "time", "minTime"]);
 const dimensions = ["", "length", "width", "height"];
 const ops = {
@@ -67,6 +73,35 @@ export function normalizeSyntax(text) {
     return c === "《" ? "<" : c === "》" ? ">" : plain(c, i, text);
   });
 }
+// Curated community names. Only unique Chinese aliases opt into bare searches.
+// IDs, not transliterations, identify the person in the BGG credits index.
+export const creditHints = [
+  ["artist",11507,"Klemens Franz",["乌老师的御用画师"]],
+  ["artist",64844,"Ian O'Toole",["复杂哥御用画师"]],
+];
+export const creditAliases = [
+  ["designer",10,"Uwe Rosenberg",["乌老师","乌玫瑰山"]],
+  ["designer",12396,"Vital Lacerda",["复杂哥"]],
+  ["designer",1533,"Eric M. Lang",["狼老师"]],
+  ["designer",141,"Friedemann Friese",["绿毛哥","绿毛"]],
+  ["artist",64844,"Ian O'Toole",["颜欧图"]],
+  ["artist",12130,"Vincent Dutrait",["文森特"]],
+  ["designer",2,"Reiner Knizia",["RK","倪睿南","RK老师"]],
+  ["designer",14,"Richard Garfield",["理查德·加菲尔德","理查德加菲尔德"]],
+  ["designer",11825,"Michael Menzel",["迈克尔·门泽尔","迈克尔门泽尔"]],
+  ["artist",11825,"Michael Menzel",["迈克尔·门泽尔","迈克尔门泽尔"]],
+  ["designer",789,"Vlaada Chvátil",["VC"]],
+  ["designer",48762,"KayaK",["K神"]],
+  ["artist",48762,"KayaK",["K神"]],
+  ["artist",70533,"Mihajlo Dimitrievski",["The Mico"]],
+];
+const bareAliases = new Map();
+for (const [role,id,,aliases] of creditAliases) for (const alias of aliases) {
+  if (/^[\p{Script=Han}·]+$/u.test(alias))
+    bareAliases.set(alias,bareAliases.has(alias) ? null : role + ":#" + id);
+}
+const bareCredit = word => bareAliases.get(/[\u3400-\u9fff]/.test(word) ? simplified(word) : word);
+
 const cnNumbers = {单: 1, 一: 1, 双: 2, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10};
 const invert = value => value == null ? null : !value;
 export const fold = text => simplified(text.toLowerCase().replace(marked, plain));
@@ -78,15 +113,19 @@ export const listName = value => value.replace(/^"(.*)"$/, "$1").replaceAll('""'
 export const personalField = field => keys.get(fold(field)) === "personal";
 
 // Both the UI filters and the parser must recognize the same conditions.
-const compactKeys = {players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长",
+const compactKeys = {players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长", minTime:"最短时长",
   weight:"重度", mechanic:"机制", category:"类别", expansion:"扩展", personal:"清单"};
 export function filterTerm(raw) {
   const word = raw.replace(/^(rp|bp|p|rec|best|tj|zj)(\d+)$/i, "$1:$2");
   // Fold only possible standalone shortcuts. Preserve names, quoted values
   // and field scopes such as c:擴展 when falling through to the dictionary.
-  const shortcut = /[擴體礎遊戲薦單雙兩鐘內]/.test(word) && /^[\d\u3400-\u9fff]+$/.test(word) ? simplified(word) : word;
-  const short = shortcut.match(/^(推荐|最佳|支持)?(\d+|[单一双两二三四五六七八九十])人$/);
+  const shortcut = /[擴體礎遊戲薦單雙兩鐘內個時過]/.test(word) && /^[\d\u3400-\u9fff]+$/.test(word) ? simplified(word) : word;
+  const short = shortcut.match(/^(推荐|最佳|支持)?(\d+|[单一双两二三四五六七八九十])个?人$/);
   if (short) return (short[1] === "支持" ? "" : short[1] ?? "") + "人数:" + (cnNumbers[short[2]] ?? short[2]);
+  if (/^(?:不超过)?半小时(?:以?内)?$/.test(shortcut)) return "时长<=30";
+  const duration = shortcut.match(/^(不超过)?(\d+|[一两二三四五六七八九十])(小时|分钟)(以?内)?$/);
+  if (duration && (duration[1] || duration[3] === "小时" || duration[4]))
+    return "时长<=" + (cnNumbers[duration[2]] ?? Number(duration[2])) * (duration[3] === "小时" ? 60 : 1);
   if (/^(扩展包?|expansion)$/i.test(shortcut)) return "扩展:1";
   if (["排除扩展", "本体", "基础游戏", "非扩展"].includes(shortcut)) return "扩展:0";
   if (/^\d+(?:分(?:钟)?(?:内|以内)|m|min)$/i.test(shortcut)) return "时长<=" + parseInt(word, 10);
@@ -95,7 +134,7 @@ export function filterTerm(raw) {
   const key = keys.get(fold(field[1]));
   if (!compactKeys[key]) return word;
   const op = field[2] === "=" || field[2] === "==" ? ":" : field[2];
-  const value = key === "time" ? field[3].replace(/(分|分钟|min|m)$/i, "") : field[3];
+  const value = key === "time" || key === "minTime" ? field[3].replace(/(分|分钟|min|m)$/i, "") : field[3];
   return compactKeys[key] + op + value;
 }
 
@@ -161,6 +200,19 @@ function tokenize(query, terms) {
   return joinTagPhrases(tokens, terms);
 }
 
+// Cold links can fetch the name index alongside the first results. Use the
+// same tokens as the worker so a quoted title or list name never opts in.
+export function needsCredits(query) {
+  try {
+    return tokenize(query, {}).some(token => {
+      const field = token.match(/^([^:!=<>]+)(?:!=|==|:|=).+/);
+      return field ? creditField(field[1]) : bareCredit(token);
+    });
+  } catch {
+    return false;
+  }
+}
+
 function combine(parts, isOr) {
   if (parts.length === 1) return parts[0];
   const predicate = (data, i, box) => {
@@ -195,10 +247,11 @@ function includesPlayer(ranges, count) {
   return false;
 }
 
-export function compile(query, {terms, lookup, personal}) {
+export function compile(query, {terms, lookup, personal, credits}) {
   const tokens = tokenize(query, terms);
-  const active = new Set();
-  let at = 0, usesBox = false, needsCatalog = false, scope;
+  const pendingName = credits && tokens.length > 1 && !credits.joinNames(tokens);
+  const active = new Set(), filterGroups = new Set();
+  let at = 0, usesBox = false, usesCredits = false, needsCatalog = false, scope;
   const nameTest = (text, original = false) => {
     scope = "catalog";
     const field = original ? "lower" : "search";
@@ -209,7 +262,10 @@ export function compile(query, {terms, lookup, personal}) {
     const ids = [...(lookup.get(fold(text)) || [])].filter(id =>
       type === "tag" || type === terms[id].kind);
     if (!ids.length) throw new Error("未找到标签「" + text + "」");
-    for (const id of ids) active.add(id);
+    for (const id of ids) {
+      active.add(id);
+      filterGroups.add(terms[id].kind);
+    }
     return combine(ids.map(id => {
       const key = terms[id].kind;
       return (data, i) => data[key]?.[i]?.includes(id) ?? null;
@@ -219,7 +275,7 @@ export function compile(query, {terms, lookup, personal}) {
   function atom(word) {
     if (word.startsWith('"') && word.endsWith('"')) return nameTest(word.slice(1, -1));
     if (word[0] === "@") word = "清单:" + word.slice(1);
-    word = filterTerm(word)
+    word = bareCredit(word) || filterTerm(word)
       .replace(/^前(\d+)名?$/, "排名<=$1").replace(/^#(\d+)$/, "排名:$1");
     if (word === "有排名" || word === "未排名" || word === "有集石" || word === "有详情" || word === "有詳情") {
       scope = "catalog";
@@ -237,8 +293,16 @@ export function compile(query, {terms, lookup, personal}) {
     }
     const op = [":", "=="].includes(match[2]) ? "=" : match[2];
     const value = match[3].replace(/^"(.*)"$/, "$1");
+    if (key === "personal" && personal === null)
+      throw new Error("只能检索公开目录，不能通过工具查询本机清单。");
     if (!value && key === "personal")
       throw new Error(personal?.size ? "请输入清单名，或从下拉菜单中选择。" : "还没有清单，可以在「我的桌游」里新建。");
+    if (key === "designer" || key === "artist") {
+      if (op !== "=" && op !== "!=") throw new Error("姓名请用 : 或 !=");
+      if (!value) throw new Error("请输入姓名，或从下拉菜单中选择。");
+      usesCredits = true;
+      return credits ? credits.predicate(key,match[3],op === "!=") : () => null;
+    }
     if (!value) throw new Error("请补充「" + match[1] + "」的值");
     if (key === "personal") {
       if (op !== "=" && op !== "!=") throw new Error("清单请用 @、: 或 !=");
@@ -264,18 +328,21 @@ export function compile(query, {terms, lookup, personal}) {
       return (_data, _i, box) => box?.[axis] == null ? null : compare(box[axis], number);
     }
     if (["players", "recommended", "best"].includes(key)) {
+      filterGroups.add("players");
       if (!Number.isInteger(number) || number < 1 || (op !== "=" && op !== "!="))
         throw new Error("人数请用正整数，例如 rp2 表示推荐双人");
       return (data, i) => {
         let result;
-        if (key === "players") {
-          const low = data.minPlayers?.[i], high = data.maxPlayers?.[i];
-          if ((low != null && number < low) || (high != null && number > high)) result = false;
-          else result = low == null || high == null ? null : true;
-        } else result = includesPlayer(data[key]?.[i], number);
+        const low = data.minPlayers?.[i], high = data.maxPlayers?.[i];
+        if ((low != null && number < low) || (high != null && number > high)) result = false;
+        else if (key === "players") result = low == null || high == null ? null : true;
+        else result = includesPlayer(data[key]?.[i], number);
         return op === "=" ? result : invert(result);
       };
     }
+    if (key === "minPlayers" || key === "maxPlayers") filterGroups.add("players");
+    if (key === "minTime" || key === "time") filterGroups.add("time");
+    if (key === "weight") filterGroups.add("weight");
     if (key === "expansion") scope = "expansion";
     else if (!detailKeys.has(key)) scope = "catalog";
     return (data, i) => {
@@ -332,6 +399,6 @@ export function compile(query, {terms, lookup, personal}) {
     return verdict;
   }
   if (usesBox) testBox.unboxed = predicate;
-  return {test: usesBox ? testBox : predicate, needsCatalog, active,
+  return {test: usesBox ? testBox : predicate, needsCatalog, usesCredits, pendingName, active, filterGroups,
     matchBox: usesBox ? (data, i) => data.box[i]?.find(box => predicate(data, i, box)) : null};
 }

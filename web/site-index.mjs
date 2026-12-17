@@ -4,8 +4,9 @@ import {lstat, mkdir, readFile, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {hash} from "./serve.mjs";
 import {Search} from "./engine.js";
+import {Credits} from "./credits.js";
 
-const part = /^(?:top|terms|rest|boxes|(?:thumb|large)-\d+|print-(?:\d+|rest))$/;
+const part = /^(?:top|terms|rest|boxes|credits(?:-front)?|(?:thumb|large)-\d+|print-(?:\d+|rest))$/;
 const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
 
 export async function restoreIndex(site, output) {
@@ -19,11 +20,15 @@ export async function restoreIndex(site, output) {
       ![meta.total,meta.top,meta.details,meta.boxes].every(nonnegative) ||
       !meta.top || meta.top > meta.total || meta.details > meta.total || meta.boxes > meta.total ||
       !!meta.boxes !== !!meta.separateBoxes || !!meta.boxes !== !!urls.boxes ||
+      !!meta.credits !== !!urls.credits ||
+      (urls["credits-front"] && !urls.credits) ||
       (meta.total > meta.top) !== !!urls.rest)
     throw new Error("只支持完整的同源正式索引");
   const required = new Set(["top","terms"]);
   if (meta.total > meta.top) required.add("rest");
   if (meta.boxes) required.add("boxes");
+  if (meta.credits) required.add("credits");
+  if (urls["credits-front"]) required.add("credits-front");
   await mkdir(output);
   const parts = {};
   for (const [key,url] of Object.entries(urls)) {
@@ -43,6 +48,7 @@ export async function restoreIndex(site, output) {
   const index = new Search(parts.top,meta,parts.terms);
   if (parts.rest) index.complete(parts.rest);
   if (parts.boxes) index.setBoxes(parts.boxes);
+  if (parts.credits) index.setCredits(new Credits(parts.credits,meta,{front:parts["credits-front"]}));
   if (index.page({q:"有详情"}).count !== meta.details) throw new Error("玩法详情数不符");
   if (index.page({q:"扩展 有详情"}).count !== meta.expansionDetails) throw new Error("扩展详情数不符");
   await writeFile(join(output,"meta.json"),JSON.stringify(meta));

@@ -53,6 +53,9 @@ async function checkBox(scope, index) {
   const {id, milliCm} = sizes[index];
   const link = scope.locator("dl .box-size a");
   await link.waitFor();
+  const sleeve = scope.locator('.packaging .sleeves a[href$="/sleeves"]');
+  assert.equal(await sleeve.textContent(),"BGG 卡套");
+  assert.equal(await scope.locator('.links a[href$="/sleeves"]').count(),0);
   assert.equal(await link.getAttribute("href"),"https://boardgamegeek.com/boardgameversion/" + id);
   assert.equal(await link.textContent(),milliCm.map(n => n < 250 ? "<0.5" :
     Math.floor((n + 250) / 500) / 2).join(" × ") + " cm");
@@ -86,6 +89,9 @@ async function run(variant,mobile) {
     assert.equal(initial.ids.length,10);
     await choose(game);
     await scope.locator('[data-box-for="' + top.id[game] + '"]').waitFor();
+    const sleeve = scope.locator('.packaging a[href$="/sleeves"]');
+    assert.ok(await sleeve.isVisible());
+    const sleeveURL = await sleeve.getAttribute("href");
     const names = [top.display[game],top.name[game]];
     const buttons = scope.locator(".copy-name");
     assert.deepEqual(await buttons.allTextContents(),names);
@@ -123,10 +129,13 @@ async function run(variant,mobile) {
     gate.resolve();
     const retry = scope.locator(".box-size button");
     await retry.waitFor();
+    assert.ok(await sleeve.isVisible());
+    assert.equal(await sleeve.getAttribute("href"),sleeveURL);
     await click(retry);
     await page.waitForSelector('html[data-boxes="ready"]');
     await ready(page);
     await checkBox(scope,game);
+    assert.equal(await sleeve.getAttribute("href"),sleeveURL);
     assert.equal(requests,2);
     assert.deepEqual(await buttons.allTextContents(),names);
     assert.deepEqual(await snapshot(page),initial);

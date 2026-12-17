@@ -30,6 +30,8 @@ python3 -B -m pipeline.supplement --manifest .data/current.json \
 npm run build -- --supplement .data/release/merged.sqlite
 ~~~
 
+手头有早期保存的 BGG Thing 响应时，可在第一条命令中加上 `--fallback-xml archive/*.xml recovered.xml.gz`。这些文件只用来补齐目录中仍缺少详情的游戏。早期未请求的重度和版本尺寸保留为空，采集进度不变。
+
 只想用主快照和默认的扩展快照时，直接运行 `npm run build` 即可。需要使用已有的封面链接并已取得许可时，可在构建参数中加上 `--linked-covers`。
 
 ## 可选中文名和外链映射

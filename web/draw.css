@@ -128,7 +128,9 @@
   #draw .draw-browse-copy h2 {font-size:23px}
   #draw:is([data-phase=browse],[data-phase=returning]) .draw-caption {justify-content:center;gap:24px}
   #draw:is([data-phase=browse],[data-phase=returning]) .draw-another {grid-column:1/-1}
-  #draw .draw-caption {padding:21px 21px 22px;display:flex;flex-direction:column;align-items:stretch;gap:17px}
+  /* space-between absorbs spare height. Leave room for two title lines plus
+     an original title without moving the redraw button. */
+  #draw .draw-caption {padding:21px 21px 22px;display:flex;flex-direction:column;align-items:stretch;gap:7px}
   #draw .draw-copy h2 {font-size:26px}
   #draw .draw-copy .spec {font-size:13px;margin-top:10px}
   #draw .draw-copy .spec span+span:before {margin-inline:.42em}

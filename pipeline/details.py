@@ -6,6 +6,9 @@ import xml.etree.ElementTree as ET
 from benchmark.data import SUMMARY_LABELS, integer, parse_detail, positive, summarize
 
 
+DETAIL_SCHEMA_VERSION = 2
+ROLES = {"boardgamedesigner": "designer", "boardgameartist": "artist"}
+
 SCHEMA = """
 CREATE TABLE details (
     id INTEGER PRIMARY KEY,
@@ -43,12 +46,36 @@ CREATE TABLE game_terms (
     FOREIGN KEY (kind, term_id) REFERENCES terms(kind, id)
 ) WITHOUT ROWID;
 CREATE INDEX game_terms_search ON game_terms(kind, term_id, game_id);
+CREATE TABLE game_credits (
+    game_id INTEGER NOT NULL REFERENCES details(id),
+    role TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    person_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (game_id, role, position)
+) WITHOUT ROWID;
 """
 
 
 def value(item, path):
     node = item.find(path)
     return node.get("value") if node is not None else None
+
+
+def credits(item):
+    """Keep BGG's game-level order. Edition artists belong to individual versions."""
+    seen = set()
+    for link in item.findall("link"):
+        role = ROLES.get(link.get("type"))
+        if not role:
+            continue
+        person = positive(link.get("id"))
+        name = (link.get("value") or "").strip()
+        if not person or not name or name.casefold() in {"(uncredited)", "(public domain)"}:
+            continue
+        if (role, person) not in seen:
+            seen.add((role, person))
+            yield role, person, name
 
 
 def read_summary(item, kind):
@@ -76,6 +103,7 @@ def ranges(summary, kind):
 
 
 def build_details(db, payloads):
+    db.execute(f"PRAGMA user_version = {DETAIL_SCHEMA_VERSION}")
     db.executescript(SCHEMA)
     reference = {}
     terms = {}
@@ -104,6 +132,9 @@ def build_details(db, payloads):
         aliases = {entry.get("value") for entry in item.findall("name[@type='alternate']")}
         db.executemany("INSERT INTO aliases VALUES (?, ?)",
                        ((game_id, alias) for alias in sorted(a for a in aliases if a and a != name)))
+        db.executemany("INSERT INTO game_credits VALUES (?, ?, ?, ?, ?)",
+                       ((game_id, role, pos, person, label)
+                        for pos, (role, person, label) in enumerate(credits(item))))
         for kind, summary in summaries.items():
             db.executemany("INSERT INTO player_ranges VALUES (?, ?, ?, ?, ?)",
                            ((game_id, kind, position, low, high)
@@ -160,4 +191,7 @@ def verify_filters(db, reference):
     for kind in ("category", "mechanic"):
         coverage[kind] = db.execute("SELECT count(DISTINCT game_id) FROM game_terms WHERE kind=?",
                                     (kind,)).fetchone()[0]
+    for role in ROLES.values():
+        coverage[role] = db.execute("SELECT count(DISTINCT game_id) FROM game_credits WHERE role=?",
+                                    (role,)).fetchone()[0]
     return {"coverage": coverage, "filters": filters}

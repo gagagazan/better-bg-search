@@ -1,3 +1,4 @@
+import {reconcile} from "./drafts.js";
 import {deleteSearch, saveSearch} from "./collection.js";
 import {orders} from "./filters.js";
 import {compile, dictionary} from "./query.js";
@@ -64,11 +65,11 @@ export function openSearches(dialog, db, {q, sort, terms, apply, focus}) {
     if (saved && !message) body.querySelector(".search-feedback").textContent = "当前检索已保存";
   }
 
-  async function commit(change, message) {
+  async function commit(change, message, snapshot = before) {
     if (pending) return;
     pending = true;
     try {
-      await db.save(change(), before);
+      await db.save(change(), snapshot);
       if (signal.aborted || !dialog.open) return;
       editing = action = null;
       render(message);
@@ -90,8 +91,13 @@ export function openSearches(dialog, db, {q, sort, terms, apply, focus}) {
     const form = event.target;
     const title = form.elements.title.value.trim();
     const item = form.closest("li") ? editing : null;
-    commit(() => saveSearch(before, item ? {...item,title} : {title:title || undefined,q,sort}),
-      item ? "已更新名称" : "已保存");
+    const snapshot = db.data;
+    const latest = item && snapshot.searches.find(row => row.id === item.id);
+    const draft = item ? reconcile(form,item,latest,{title},snapshot,() => {
+      editing = action = null;
+      render("已载入新版");
+    }) : {title:title || undefined,q,sort};
+    if (draft) commit(() => saveSearch(snapshot,draft), item ? "已更新名称" : "已保存",snapshot);
   }, {signal});
   body.addEventListener("click", event => {
     const button = event.target.closest("[data-action]");
@@ -116,11 +122,13 @@ export function openSearches(dialog, db, {q, sort, terms, apply, focus}) {
   }, {signal});
   const stop = db.listen(external => {
     if (!external || !dialog.open) return;
-    const draft = body.querySelector(".search-current input")?.value;
+    if (action === "rename" || body.querySelector(".search-current input")?.value) {
+      body.querySelector(".search-feedback").textContent = "其他页面已更新资料，当前输入已保留。";
+      return;
+    }
     editing = action = null;
     render("其他页面已更新资料。");
-    const input = body.querySelector(".search-current input");
-    if (input && draft) input.value = draft;
+
   });
   dialog.addEventListener("close", () => {
     stop();

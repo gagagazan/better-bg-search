@@ -59,6 +59,7 @@ export function reference(top, rest, played) {
         if (exclude && part.expansion[i] === 1) continue;
         const max = columns.time?.[slot], ranges = votes?.[slot];
         if (max != null && max > time) continue;
+        if (columns.minPlayers?.[slot] > 2 || (columns.maxPlayers?.[slot] ?? Infinity) < 2) continue;
         if (ranges && !ranges.some((lo,j) => j % 2 === 0 && lo <= 2 && (ranges[j+1] ?? Infinity) >= 2)) continue;
         if (max == null || !ranges || (exclude && part.expansion[i] == null)) {
           unknown++;

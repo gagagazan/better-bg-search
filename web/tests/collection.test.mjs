@@ -384,3 +384,13 @@ test("corrupted or invalid backups are rejected as a whole", () => {
     {boards:[{...b,groups:[[0]]}]},{boards:[{...b,color:"green\" onclick"}]},
   ]) assert.throws(()=>parseBackup(JSON.stringify({...base,...extra})));
 });
+
+import {mergeDraft} from "../drafts.js";
+test("drafts preserve remote edits, explicit zero and cleared ratings", () => {
+  assert.deepEqual(mergeDraft({},{rating:0},{rating:undefined,comment:"短评"}),
+    {changes:{comment:"短评"},conflicts:[]});
+  assert.deepEqual(mergeDraft({rating:0},{rating:7},{rating:undefined}),
+    {changes:{rating:undefined},conflicts:["rating"]});
+  assert.deepEqual(mergeDraft({title:"A"},{title:"B"},{title:"A",description:"新简介"}),
+    {changes:{description:"新简介"},conflicts:[]});
+});

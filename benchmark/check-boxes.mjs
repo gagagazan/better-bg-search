@@ -75,15 +75,22 @@ try {
 
   // The worker resumes a size query exactly once after an isolated failure.
   const failure = await open();
+  // Make the explicit request fail before the tail finishes. Finishing that
+  // background fetch must not trigger a second attempt behind the retry UI.
+  let releaseTail;
+  const tail = new Promise(resolve => { releaseTail = resolve; });
+  await failure.route("**/rest.*.json",async route => { await tail; await route.continue(); });
   let tries = 0;
   await failure.route("**/boxes.*.json",route=>++tries === 1 ? route.fulfill({status:503}) : route.continue());
   await failure.goto(url + "#q=" + encodeURIComponent(compact));
   await failure.waitForSelector("#notice button");
   assert.equal(await failure.locator("#count b").count(),0);
   assert.ok(await failure.isDisabled("#random"));
+  releaseTail();
   await query(failure,"rp2 60m !x");
   await ready(failure);
   assert.ok(await failure.locator(".record").count() > 0);
+  assert.equal(tries,1);
   await query(failure,compact);
   await failure.click("#notice button");
   await expectCompact(failure);

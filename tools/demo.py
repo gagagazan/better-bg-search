@@ -57,6 +57,10 @@ def fixture(folder):
             ET.SubElement(item, "name", type="alternate", value=zh)
             ET.SubElement(item, "link", type="boardgamecategory", id=str(category), value=subject)
             ET.SubElement(item, "link", type="boardgamemechanic", id=str(mechanic), value=play)
+            if i % 2 == 0:
+                ET.SubElement(item, "link", type="boardgamedesigner", id="9300001", value="River Wallace")
+            if i % 3 == 0:
+                ET.SubElement(item, "link", type="boardgameartist", id="9300002", value="Loïc Moon")
             maximum = (30, 45, 60, 90, 120)[i % 5]
             for key, value in (("minplayers", 1 + i % 2), ("maxplayers", 4 + i % 3),
                                ("playingtime", maximum), ("minplaytime", maximum // 2),
@@ -75,7 +79,8 @@ def fixture(folder):
                 box = ET.SubElement(versions, "item", id=str(9_200_000 + i))
                 for key, value in (("length", 7 + i % 7), ("width", 7 + i % 4), ("depth", 2 + i % 3)):
                     ET.SubElement(box, key, value=str(value))
-        for i, name in enumerate(["Tide Mill", "Sky Lanterns", "Tide Mill: East Wind", "Sky Lanterns: Moon"]):
+        # The last game has the same traditional spelling in both sources.
+        for i, name in enumerate(["Tide Mill", "Sky Lanterns", "Tide Mill: East Wind", "天燈：月華"]):
             writer.writerow(dict(id=9_300_000 + i, name=name, rank=0, is_expansion=int(i >= 2),
                                  yearpublished=2025, usersrated=11, average=7))
 
@@ -83,9 +88,11 @@ def fixture(folder):
     # and measured edition so the demo can exercise unknowns and negation.
     extra = ET.Element("items")
     ids = expansion_ids(read_catalog(ranking))
-    for index, (game, name) in enumerate(zip(ids, ("潮汐磨坊：东风", "天灯：月华"), strict=True)):
+    for index, (game, name) in enumerate(zip(ids, ("潮汐磨坊：东风", "天燈：月華"), strict=True)):
         item = ET.SubElement(extra, "item", id=str(game), type="boardgameexpansion")
         ET.SubElement(item, "name", type="alternate", value=name)
+        if index:
+            ET.SubElement(item, "name", type="alternate", value="Sky Lanterns: Moon")
         ET.SubElement(item, "link", type="boardgamecategory", id="1042", value="Expansion for Base-game")
         ET.SubElement(item, "link", type="boardgamemechanic", id="2023", value="Cooperative Game")
         for key, value in (("minplayers", "2"), ("maxplayers", "5"), ("minplaytime", "30"), ("maxplaytime", "60")):

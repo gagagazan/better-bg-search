@@ -1,7 +1,7 @@
 import {Search} from "./engine.js";
 import {addPairs} from "./query.js";
 
-let engine, queued, personal;
+let engine, queued, personal, pendingCredits;
 function unpack(bytes, count) {
   const data = JSON.parse(new TextDecoder().decode(bytes));
   if (data.id?.length !== count || data.name?.length !== count) throw new Error("索引条数不符");
@@ -12,7 +12,29 @@ function unpack(bytes, count) {
 // browser forbids Worker creation. Never register a window message handler.
 if (typeof document === "undefined") self.onmessage = receive;
 export async function receive({data,target}) {
+  // Keep agent replies off the search channel. They must not replace the
+  // user's pending query or alter the visible page, even for concurrent calls.
+  if (data.type === "agent") {
+    try {
+      const {queryCatalog} = await import("./agent-catalog.js");
+      data.port.postMessage(queryCatalog(engine,data.job));
+    } catch (error) {
+      data.port.postMessage({error:error.message});
+    } finally {
+      data.port.close();
+    }
+    return;
+  }
   try {
+    if (data.type === "creditDetail") {
+      target.postMessage({type:"creditDetail", id:data.id, credits:engine.creditDetail(data.id)});
+      return;
+    }
+    if (data.type === "suggestCredits") {
+      const choices = engine?.dictionary.credits?.suggest(data.role, data.needle) ?? [];
+      target.postMessage({type:"creditOptions", request:data.request, choices});
+      return;
+    }
     if (data.type === "personal") {
       if (data.pairs) addPairs(data.pairs);
       personal = new Map(data.index.map(([label, ids]) => [label,new Set(ids)]));
@@ -34,7 +56,23 @@ export async function receive({data,target}) {
     } else if (data.type === "boxes") {
       engine.setBoxes(JSON.parse(new TextDecoder().decode(await data.bytes.arrayBuffer())));
       target.postMessage({type: "ready", part: "boxes"});
+    } else if (data.type === "credits") {
+      const [{Credits}, text, front] = await Promise.all([
+        import("./credits.js"), data.bytes.text(), data.front?.text(),
+      ]);
+      // Blob reads can finish in either order. Never replace a complete index
+      // with the optional first batch on a fast connection or a cache hit.
+      if (data.partial && (pendingCredits || engine?.dictionary.credits)) return;
+      pendingCredits = new Credits(JSON.parse(text), data.meta,
+        {front:front && JSON.parse(front), partial:data.partial});
     } else queued = data;
+    // The smaller dictionary can finish first on a direct link. Announce
+    // readiness only when the worker can answer queries and completions.
+    if (pendingCredits && engine) {
+      engine.setCredits(pendingCredits);
+      pendingCredits = null;
+      if (!engine.dictionary.credits.partial) target.postMessage({type:"ready", part:"credits"});
+    }
   } catch (error) {
     target.postMessage({type: "failed", part: data.type, error: error.message});
     return;

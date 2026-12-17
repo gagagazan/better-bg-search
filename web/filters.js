@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {compactSpacing, filterTerm, fold, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {compactSpacing, creditAliases, creditHints, creditField, filterTerm, fold, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -29,6 +29,9 @@ function equivalent(raw) {
   let word = filterTerm(negative ? raw.slice(1) : raw);
   const mine = word.match(/^(?:@|清单(:|!=))(.+)$/);
   if (mine) return (negative !== (mine[1] === "!=") ? "!@" : "@") + fold(listName(mine[2]));
+  const named = word.match(fieldPattern);
+  const role = named && creditField(named[1]);
+  if (role) return (negative !== (named[2] === "!=") ? "!" : "") + role + ":" + fold(named[3]);
   // The same exclusion can be typed as m!=Name or !m:Name. Keep the scope
   // and switch polarity only for the field's operator, never inside a title.
   const field = word.includes("!=") && word.match(fieldPattern);
@@ -141,20 +144,80 @@ export function tagList(kind, terms, active, needle = "") {
   return html || (options.length ? "没有匹配的标签" : "正在读取标签…");
 }
 
+export function summaries(q, terms, active = []) {
+  const parts = standalone(q,terms), result = {};
+  function add(kind, raw, label, full = label, bound) {
+    (result[kind] ??= []).push({raw,label,full,bound});
+  }
+  for (const {raw,key} of parts) {
+    const match = key.match(/^(!?)(推荐人数|最佳人数|人数|最短时长|时长|重度)(:|<=|>=|<|>|!=)([\d.]+)$/);
+    if (!match) continue;
+    const [,not,name,op,value] = match;
+    const cmp = not + ({":":"","<=":"≤",">=":"≥","!=":"≠"}[op] ?? op);
+    if (name.endsWith("人数")) {
+      const short = {人数:"",推荐人数:"荐",最佳人数:"佳"}[name];
+      const title = {人数:"支持",推荐人数:"推荐",最佳人数:"最佳"}[name];
+      add("players",raw,short+cmp+value+(short?"":"人"),title+" "+cmp+value+(short?"":" 人"));
+    } else if (name === "重度") add("weight",raw,"重度"+cmp+value);
+    else {
+      const min = name === "最短时长";
+      const prefix = min ? "最短" : "";
+      const bound = !not && op === (min ? ">=" : "<=") ? {min,value} : undefined;
+      add("time",raw,prefix+cmp+value+"分",prefix+cmp+value+" 分钟",bound);
+    }
+  }
+  for (const id of active) {
+    const tag = tagIndex(terms).byId.get(String(id));
+    if (!tag) continue;
+    for (const part of parts) {
+      const key = part.key.replace(/^!/,"");
+      if (!key || selectedTag(tag,[part]) !== key) continue;
+      add(tag.kind,part.raw,(part.key.startsWith("!")?"排除":"")+tag.title);
+    }
+  }
+  return result;
+}
+
+// Keep lower and upper bounds separate for removal, even when displayed together.
+export function filterLabel(kind, items, compact) {
+  if (kind === "time" && items.length === 2) {
+    const low = items.find(item => item.bound?.min)?.bound;
+    const high = items.find(item => item.bound?.min === false)?.bound;
+    if (low && high && +low.value <= +high.value)
+      return low.value+"–"+high.value+(compact ? "分" : " 分钟");
+  }
+  if (items.length > 1 && kind !== "players" && kind !== "time") return labels[kind]+" "+items.length;
+  return items.map(item => compact ? item.label : item.full).join(compact ? "·" : " · ");
+}
+
+export function rangeSuggestions(text) {
+  const options = [];
+  for (const match of text.matchAll(/"[^"]*(?:"|$)|(?:^|\s)(\d+)[-－–—~～到至](\d+)(人|分钟)(?=\s|$)/g)) {
+    const [,lo,hi,unit] = match;
+    if (!unit || +lo < 1 || +hi <= +lo) continue;
+    const from = match.index + match[0].length - match[0].trim().length;
+    const player = unit === "人";
+    options.push({range:true,from,to:match.index+match[0].length,value:player ? "p"+lo+" p"+hi : "mt>="+lo+" t<="+hi,
+      hint:player ? "支持 "+lo+" 至 "+hi+" 人" : "最短 "+lo+" 分，最长 "+hi+" 分"});
+  }
+  if (options.length > 1) {
+    let value = text;
+    for (const option of [...options].reverse()) value = insertSuggestion(value,option).text;
+    options.push({range:true,from:0,to:text.length,value,hint:"应用全部区间"});
+  }
+  return options;
+}
+
 export function menu(kind, state, terms, active) {
-  const words = selectedFilters(state.q, terms);
   if (kind === "sort") return [...orders].map(([key, label]) =>
     '<button class="option" data-sort="' + key + '" aria-pressed="' + (key === state.sort) + '">' +
     label + (key === state.sort ? icon("check") : "") + '</button>').join("");
-  if (kind === "mobile") return '<div class="mobile-quick">' +
-    '<button data-word="!扩展" aria-pressed="' + words.has("!扩展") + '">排除扩展</button>' +
-    '<button data-filter="mechanic">机制' + icon("right") + '</button>' +
-    '<button data-filter="category">类别' + icon("right") + '</button></div>' +
-    ["players","time","weight"].map(key => choices(key, words)).join("");
-  if (kind in groups) return choices(kind, words);
+  const remove = (summaries(state.q,terms,active)[kind] || []).map(({raw,full}) =>
+    '<button class="option" data-remove-condition="'+escape(raw)+'">移除 '+escape(full)+' ×</button>').join("");
+  if (kind in groups) return remove + choices(kind, selectedFilters(state.q, terms));
   const explanation = kind === "mechanic" ? "怎么玩？看玩家做什么，比如手牌管理。" :
     "玩什么？看题材或类型，比如动物、经济。";
-  return '<p class="tag-hint">' + explanation + '</p><input id="find-tag" type="search" autocomplete="off" aria-label="查找标签" placeholder="查找' +
+  return remove + '<p class="tag-hint">' + explanation + '</p><input id="find-tag" type="search" autocomplete="off" aria-label="查找标签" placeholder="查找' +
     labels[kind] + '"><div class="all-tags" id="tag-options">' + tagList(kind, terms, active) + '</div>';
 }
 
@@ -190,7 +253,10 @@ function fragment(text, caret, terms) {
   // Also accept "机制 ： 工" (the query parser permits spaces around a colon).
   if (from && /\s/.test(text[from - 1])) {
     const before = text.slice(0, from).match(/([^\s():!|=<>"]+)\s*:\s+$/);
-    if (before && (tagField(before[1]) || personalField(before[1]))) { from -= before[0].length; word = before[1] + ":" + word; }
+    if (before && (tagField(before[1]) || personalField(before[1]) || creditField(before[1]))) {
+      from -= before[0].length;
+      word = before[1] + ":" + word;
+    }
     // Accept English prefixes including punctuation, e.g. "c:Children's G".
     // Walk back only as far as the longest English tag in this snapshot.
     if (/^[a-z/&]/i.test(word)) {
@@ -229,9 +295,21 @@ class PersonalChoice {
   get hint() { return "清单 · " + number(this.entry.count) + " 款"; }
 }
 
-export function suggestions(text, terms, caret = text.length, browse = false, personal = []) {
-  const {from, to, word} = fragment(text, caret, terms);
+export function suggestions(text, terms, caret = text.length, browse = false, personal = [], withCredits = false, extendName = true) {
+  let {from, to, word} = fragment(text, caret, terms);
+  let continuation = false;
+  if (withCredits && extendName && from && /^[\p{L}.'’-]+$/u.test(word)) {
+    // A user may type the start of a surname before choosing the full name.
+    const previous = text.slice(0,from).match(/([^\s():!|=<>"]+)(:|!=|==|=)[\p{L}.'’ -]+\s+$/u);
+    if (previous && creditField(previous[1])) {
+      continuation = true;
+      from -= previous[0].length;
+      word = text.slice(from,caret);
+    }
+  }
   const field = word.match(fieldPattern);
+  const role = withCredits && field && creditField(field[1]);
+  if (role) return [{from,to,role,prefix:field[1]+field[2],needle:field[3],continuation}];
   const scope = field && tagField(field[1]);
   const mine = word.startsWith("@") || (field && personalField(field[1]));
   const choices = [];
@@ -259,9 +337,26 @@ export function suggestions(text, terms, caret = text.length, browse = false, pe
       choices.push({from, to, value:(needle === short ? short : name) + ":", browse:true,
         hint:description + (size ? " · " + size + " 个" : "")});
     }
+    if (withCredits) {
+      for (const [kind,short,name] of [["designer","d","设计师"],["artist","a","艺术家"]]) {
+        if (!name.startsWith(needle) && !kind.startsWith(needle) && creditField(needle) !== kind) continue;
+        const value = (needle === short || needle === kind ? needle : name) + ":";
+        choices.push({from,to,value,browse:true,hint:value === name + ":" ? "按姓名筛选 · " + short + ":" : name});
+      }
+    }
     if (!needle) {
       if (personal.length) choices.push({from, to, value:"@", browse:true, hint:"我的清单 · " + number(personal.length) + " 份"});
       return choices;
+    }
+    if (withCredits) for (const [role,id,name,aliases] of creditAliases) {
+      const alias = aliases.find(a => fold(a) === needle) || aliases.find(a => fold(a).startsWith(needle));
+      if (!alias) continue;
+      choices.push({from,to,value:(role === "artist" ? "a:" : "d:")+"#"+id,
+        alias:{name,alias,role,id},hint:role === "artist" ? "艺术家" : "设计师"});
+    }
+    if (withCredits) for (const [,id,name,[phrase]] of creditHints) {
+      if (needle === fold(phrase)) choices.push({from,to,value:"a:#"+id,hint:"艺术家",
+        alias:{role:"artist",id,name,alias:phrase}});
     }
     if (personal.length) appendPersonal(needle);
     for (const key of inputs) {

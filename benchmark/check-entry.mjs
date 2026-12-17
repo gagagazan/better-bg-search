@@ -94,11 +94,12 @@ async function shared(type) {
     if (type === "list") assert.match(await page.innerText("#library .book-review"),/8\.5/);
     assert.equal(requests.some(path=>path.includes("#") || path.includes("?")),false);
     assert.ok(!requests.some(path=>path.endsWith("/vault.js")),"只读分享无须打开本地库");
-    assert.ok(!requests.some(path=>/\/(top|terms|rest|boxes)\./.test(path)),"手机只读分享无须下载检索目录");
+    assert.ok(!requests.some(path=>/\/(?:(top|terms|rest|boxes|credits(?:-front)?)\.|people-)/.test(path)),"手机只读分享无须下载检索目录或署名");
     release();
     await page.tap("#library [data-game]");
     await page.waitForSelector("#detail[open]");
     assert.equal(await page.textContent("#detail-title"),titles[0]);
+    assert.ok(!requests.some(path=>/\/credits(?:-front)?\./.test(path)),"只读详情无须下载完整署名索引");
     await page.tap("#detail .close");
     await page.tap('#library [data-action="copy"]');
     await page.waitForSelector("html[data-library=local] .switch-board");

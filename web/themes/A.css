@@ -144,7 +144,7 @@
   [data-variant=A] .numbers,[data-variant=A] .topics {font-size:13px}
 }
 @media (max-width:900px) {
-  :root[data-variant=A] {--head:186px}
+  :root[data-variant=A] {--head:220px}
   [data-variant=A] #home {grid-template-areas:"han symbol" "full full";align-items:baseline;gap:1px 10px}
   [data-variant=A] .han {font-size:32px}
   [data-variant=A] .symbol {font-size:21px}
@@ -152,10 +152,9 @@
   [data-variant=A] #query {font-size:17px}
   [data-variant=A] #search {gap:11px}
   [data-variant=A] #search>.icon {width:21px;height:21px}
-  [data-variant=A] .criteria {height:50px}
 }
 @media (max-width:610px) {
-  :root[data-variant=A] {--head:166px}
+  :root[data-variant=A] {--head:200px}
   [data-variant=A] .han {font-size:clamp(22px,6.3vw,31px);letter-spacing:-.05em;display:block}
   [data-variant=A] .symbol {font-size:17px}
   [data-variant=A] .full-name {font-size:14px}

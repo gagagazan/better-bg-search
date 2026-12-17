@@ -75,10 +75,25 @@ export class Search {
         this.restDetailTypes.some((count,i) => count !== (data.detailTypes?.[i] ?? 0)))
       throw new Error("补充详情条数不符");
     this.rest = data;
+    this.dictionary.credits?.attach(null, data.extra);
     if (this.meta.separateBoxes && this.meta.restBoxes) this.rest.box = this.restBoxes ?? null;
     this.masks = new Masks(this.rest);
     this.orders.clear();
     this.cache = null;
+  }
+
+  setCredits(credits) {
+    this.dictionary.credits = credits;
+    credits.attach(this.top, this.rest?.extra);
+    this.cache = null;
+  }
+
+  creditDetail(id) {
+    const credits = this.dictionary.credits;
+    const i = position(this.top,id);
+    if (i >= 0) return credits.detail(i);
+    const slot = this.rest?.slot?.[position(this.rest,id)];
+    return slot ? credits.detail(this.meta.top + slot - 1) : null;
   }
 
   setBoxes(columns) {
@@ -143,6 +158,10 @@ export class Search {
   search(text, sort) {
     if (this.cache?.text === text && this.cache.sort === sort) return this.cache;
     const query = compile(text, this.dictionary);
+    if (query.usesCredits && (!this.dictionary.credits || query.pendingName)) {
+      if (!this.meta.credits) throw new Error("这份索引暂未收录设计师和艺术家。");
+      return {waitingForCredits:true};
+    }
     if (query.matchBox && this.waitingForBoxes) return {waitingForBoxes:true};
     const hits = [];
     const topUnknown = scan(this.top, 0, query.test, hits);
@@ -166,7 +185,12 @@ export class Search {
         }
       });
     }
-    if (this.rest && (scanRest || (extra && (sort !== "rank" || extra !== this.rest.id.length)))) {
+    // Never cache a negative or a missing match from an incomplete name index.
+    const partialCredits = query.usesCredits && this.dictionary.credits.partial;
+    if (partialCredits) {
+      partial = true;
+      extra = eligible = 0;
+    } else if (this.rest && (scanRest || (extra && (sort !== "rank" || extra !== this.rest.id.length)))) {
       const result = this.masks.scan(query.test, this.meta.top, hits);
       unknown += result.unknown;
       eligible = result.detailed;
@@ -181,7 +205,7 @@ export class Search {
       this.order(hits, sort);
     }
     this.cache = {text, sort, hits, count: hits.length + extra, unknown, topCount, topUnknown,
-      randomCount, eligible, query, partial};
+      randomCount, eligible, query, partial, partialCredits};
     return this.cache;
   }
 
@@ -230,6 +254,9 @@ export class Search {
 
   page({q = "", sort = "rank", page = 1, random = false, previousId}) {
     const result = this.search(q,sort);
+    if (result.waitingForCredits || (result.partialCredits &&
+        (random || page !== 1 || sort !== "rank" || !result.topCount)))
+      return {pending:true, waitingForCredits:true, rows:[]};
     if (result.waitingForBoxes) return {pending:true, waitingForBoxes:true, rows:[]};
     const {hits, count, unknown, topCount, topUnknown, randomCount, query, partial} = result;
     const pages = Math.ceil(count / pageSize);
@@ -284,6 +311,7 @@ export class Search {
       row.pack = this.pack(data, j);
       rows.push(row);
     }
-    return {count, unknown, topCount, topUnknown, randomCount, pages, page: current, rows, pending, active: [...query.active]};
+    return {count, unknown, topCount, topUnknown, randomCount, pages, page: current, rows, pending,
+      partialCredits:result.partialCredits, active:[...query.active], filterGroups:[...query.filterGroups]};
   }
 }

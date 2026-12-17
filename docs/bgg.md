@@ -38,6 +38,7 @@ python3 -B -m pipeline.update "$catalog" \
 | 全目录 | [目录脚本](../pipeline/catalog.py) 从排名 CSV 读取 BGG ID、原名、年份、排名、均分、贝叶斯评分、评分人数、扩展标记和分类榜，其中排名 0 表示未上榜 |
 | 玩法详情 | [更新脚本](../pipeline/update.py) 选取综合排名 1–10,000 的本体，按 BGG ID 请求 [XML API2](https://boardgamegeek.com/wiki/page/BGG_XML_API2) 的 `thing?stats=1` |
 | 人数 | [详情解析](../pipeline/details.py) 用 `minplayers` 和 `maxplayers` 记录支持人数，推荐和最佳人数分别取自 BGG 玩家投票 `suggested_numplayers` 的两项摘要，缺少摘要时保持未知 |
+| 署名 | 只读游戏本身的 `boardgamedesigner` 和 `boardgameartist` 链接，保留人物编号、原名和角色。单个发行版本的艺术家不并入游戏署名 |
 
 ## 4. 补充尺寸、扩展并构建预览
 
@@ -58,6 +59,8 @@ python3 -B -m pipeline.expansions "$catalog" \
 脚本从同一份排名文件里选出最多 10,000 款标为扩展的游戏，按未舍入的玩家均分从高到低排。同分时先取出版年份较新的，再按 BGG ID 升序取。没有最低评分人数要求，未评分的排在有评分的后面。这个顺序只决定采集范围，页面仍然显示 BGG 给出的原始排名。
 
 扩展的玩法和版本随同一批请求取回。脚本在 `.data/bgg-expansions/` 单独保存进度，全部收齐后才生成快照。构建时会核对排名文件的指纹，换榜后要重新运行扩展脚本。
+
+新快照直接保存署名。旧快照可复用本地 `state.sqlite` 和 `bgg-expansions/state.sqlite` 中原有的 XML。补充快照的原始缓存放在其他目录时，可以给构建命令追加 `--credit-state 路径/state.sqlite`，有多份就重复传入。构建只读取快照包含的 BGG ID，无需重新请求。详情中的卡套入口直接打开 BGG 网页。
 
 采集完成后，在本地构建并启动预览。
 

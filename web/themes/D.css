@@ -89,7 +89,6 @@
 @media (max-width:900px) {
   [data-variant=D] main.frame {padding-inline:0}
   [data-variant=D] .symbol {font-size:28px}
-  [data-variant=D] .criteria {height:49px}
   [data-variant=D] .record {padding-inline:var(--edge);min-height:82px;scroll-margin-top:var(--head)}
   [data-variant=D] .record:after {content:"";height:7px;width:7px;border:solid var(--muted);border-width:1.3px 1.3px 0 0;transform:rotate(45deg);grid-area:arrow}
   [data-variant=D] .record {grid-template-columns:max-content 52px minmax(0,1fr) auto 12px;

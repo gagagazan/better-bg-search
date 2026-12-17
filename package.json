@@ -20,7 +20,7 @@
     "check:web": "npm run build && node benchmark/check-web.mjs",
     "check:themes": "npm run build && node benchmark/check-themes.mjs",
     "check:layout": "npm run build && node benchmark/check-layout.mjs",
-    "check:library": "npm run build && node benchmark/check-entry.mjs && node benchmark/check-library.mjs && node benchmark/check-local.mjs && node benchmark/personal-web.mjs --smoke --delay-vault",
+    "check:library": "npm run build && node benchmark/check-entry.mjs && node benchmark/check-journeys.mjs && node benchmark/check-library.mjs && node benchmark/check-local.mjs && node benchmark/personal-web.mjs --smoke --delay-vault",
     "check:boxes": "npm run build && node benchmark/check-boxes.mjs",
     "check:details": "npm run build && node benchmark/check-details.mjs",
     "check:draw": "npm run build && node --test benchmark/draw-*.test.mjs",
