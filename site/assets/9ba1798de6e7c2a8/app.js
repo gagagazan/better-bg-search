@@ -903,9 +903,7 @@ function paint(data) {
   html.removeAttribute("data-wait");
   randomButton.disabled = !!drawIntent || !data.randomCount || pending;
   drawHint(data);
-  $("#count").innerHTML = (pending ? "已找到 " : "共 ") + "<b>" + number(count) + "</b> 款" +
-    (unknown ? '<span class="missing"> · ' + number(unknown) + ' 款资料不足</span>' : "");
-  $("#count").title = "查看数据范围" + (unknown ? " · " + number(unknown) + " 款资料不足" : "");
+  $("#count").innerHTML = (pending ? "已找到 " : "共 ") + "<b>" + number(count) + "</b> 款";
   if (!pending && state.page !== page) {
     state.page = page;
     syncURL();
@@ -951,6 +949,7 @@ function paint(data) {
     waitingForId = null;
   }
   results.setAttribute("aria-busy", String(pending));
+  results.dataset.unknown = unknown;
   results.dataset.sequence = data.sequence;
   if (drawIntent?.waitForTop && !pending) {
     if (data.randomCount) submit(true,drawIntent.previousId);
