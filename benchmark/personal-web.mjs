@@ -15,7 +15,7 @@ const {values:args} = parseArgs({options:{
 }});
 const changes = args.smoke ? 6 : 100;
 const {meta,urls,sizes} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
-for (const path of Object.values(urls)) assert.match(path,/^\.\/data\/(top|rest|terms|boxes)\.[a-f0-9]+\.json$/);
+for (const path of Object.values(urls)) assert.match(path,/^\.\/data\/(top|rest|terms|boxes|credits(?:-front)?)\.[a-f0-9]+\.json$/);
 const data = key => JSON.parse(readFileSync(join("dist",urls[key])));
 const top = data("top"), rest = data("rest");
 assert.equal(top.id.length,meta.top);
@@ -66,7 +66,7 @@ function install() {
       if (probe.tick !== tick || list.dataset.sequence !== seq || list.getAttribute("aria-busy") !== "false") return;
       const elapsed = performance.now()-from;
       probe.result = {tick,elapsed,q:document.querySelector("#query").value,
-        count:number("#count b"),unknown:number("#count .missing"),
+        count:number("#count b"),unknown:Number(list.dataset.unknown),
         ids:Array.from(list.children,node => Number(node.dataset.id))};
     }));
   }).observe(document,{subtree:true,attributes:true,attributeFilter:["data-sequence"]});

@@ -154,11 +154,11 @@
   [data-variant=A] #search>.icon {width:21px;height:21px}
 }
 @media (max-width:610px) {
-  :root[data-variant=A] {--head:200px}
+  :root[data-variant=A] {--head:184px}
+  [data-variant=A] .mast {grid-template-rows:1fr 44px}
   [data-variant=A] .han {font-size:clamp(22px,6.3vw,31px);letter-spacing:-.05em;display:block}
   [data-variant=A] .symbol {font-size:17px}
-  [data-variant=A] .full-name {font-size:14px}
-  [data-variant=A] #home {column-gap:7px}
+  [data-variant=A] #home {grid-template-areas:"han symbol";column-gap:7px}
   [data-variant=A] .record {
     --size:clamp(80px,23.5vw,118px);--sp:14px;grid-template-columns:var(--size) minmax(0,1fr) auto;
     grid-template-areas:"pic name score" "pic info info" "pic tags tags";padding:19px 0;

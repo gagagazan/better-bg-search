@@ -681,9 +681,7 @@ function paint(data) {
     requestAnimationFrame(() => { if (!$("dialog[open]")) randomButton.click(); });
   }
   // End local preview
-  $("#count").innerHTML = (pending ? "已找到 " : "共 ") + "<b>" + number(count) + "</b> 款" +
-    (unknown ? '<span class="missing"> · ' + number(unknown) + ' 款资料不足</span>' : "");
-  $("#count").title = "查看数据范围" + (unknown ? " · " + number(unknown) + " 款资料不足" : "");
+  $("#count").innerHTML = (pending ? "已找到 " : "共 ") + "<b>" + number(count) + "</b> 款";
   if (!pending && state.page !== page) {
     state.page = page;
     syncURL();
@@ -729,6 +727,7 @@ function paint(data) {
     waitingForId = null;
   }
   results.setAttribute("aria-busy", String(pending));
+  results.dataset.unknown = unknown;
   results.dataset.sequence = data.sequence;
   if (drawIntent?.waitForTop && !pending) {
     if (data.randomCount) submit(true,drawIntent.previousId);

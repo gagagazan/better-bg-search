@@ -29,7 +29,7 @@ export function install() {
     afterPaint(() => {
       const elapsed = performance.now() - time;
       window.probe.result = {seq, elapsed, count:Number(document.querySelector("#count b").textContent.replaceAll(",", "")),
-        unknown:Number(document.querySelector("#count .missing")?.textContent.replace(/\D/g,"") || 0),
+        unknown:Number(list.dataset.unknown),
         ids:[...list.children].slice(0,20).map(node => +node.dataset.id)};
     });
   }).observe(document, {childList:true, attributes:true, subtree:true});

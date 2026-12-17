@@ -27,6 +27,9 @@ async function open(options = {}) {
     assert.equal(await page.locator("#columns").count(), +(key === "B"));
     assert.equal(await page.locator("#reader").count(), +(key === "D"));
     assert.equal(await page.locator(".rail").count(), +(key === "E"));
+    assert.ok(await page.isVisible("#home .han"));
+    assert.ok(await page.isVisible("#home .symbol"));
+    assert.equal(await page.isVisible("#home .full-name"), page.viewportSize().width > 610);
     assert.ok(await page.isVisible("#search #help"));
     assert.equal(await page.locator("#filters [data-filter]:visible").count(), 5);
     assert.equal(await page.locator("#theme-css").evaluate(el => el.sheet.cssRules.length > 0), key !== "A");

@@ -50,8 +50,12 @@ async function query(page, text) {
 const ready = page => page.waitForSelector('#results[aria-busy=false][data-sequence]',{state:"attached"});
 async function expectCompact(page) {
   await ready(page);
-  assert.equal(await page.textContent("#count b"),short.length.toLocaleString("en-US"));
-  assert.match(await page.textContent("#count"),new RegExp((meta.total-meta.boxes).toLocaleString("en-US") + " 款资料不足"));
+  assert.equal(await page.textContent("#count"),"共 " + short.length.toLocaleString("en-US") + " 款");
+  assert.equal(await page.getAttribute("#count","title"),"查看数据范围");
+  await page.click("#count");
+  assert.equal(await page.textContent("#counts .totals div:last-child dt"),"资料不足");
+  assert.equal(await page.textContent("#counts .totals div:last-child dd"),(meta.total-meta.boxes).toLocaleString("en-US"));
+  await page.click("#coverage .close");
   assert.deepEqual(await page.locator(".record").evaluateAll(nodes=>nodes.map(r=>+r.dataset.id)),short.slice(0,24));
 }
 try {

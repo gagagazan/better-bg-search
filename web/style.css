@@ -70,7 +70,6 @@ kbd {display:inline-grid;place-items:center;min-width:23px;height:24px;border:1p
 .exclude input:checked {background:var(--accent);border-color:var(--accent)}
 .exclude input:checked:after {content:"";width:7px;height:4px;border:solid var(--surface);border-width:0 0 1.7px 1.7px;transform:translateY(-1px) rotate(-48deg)}
 #count {color:var(--muted);gap:4px;font-variant-numeric:tabular-nums}
-.missing {font-size:13px}
 #progress,[data-wait] #results,[data-wait] .pager {display:none}
 [data-wait] #progress {display:block;text-align:center;color:var(--muted);padding:12vh 0}
 #notice:not([hidden]) {display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:14px;
@@ -141,7 +140,6 @@ dialog,#popup,#suggestions {background:var(--surface);color:var(--text);border:1
 }
 #find-tag {width:100%;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:8px 12px;margin-bottom:12px;font-size:16px}
 #tag-options {overflow:auto;max-height:48dvh;overscroll-behavior:contain;padding:2px}
-.tag-hint {margin:0 0 11px;color:var(--sub);font-size:14px}
 .players-hint {display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:baseline;font-size:12px}
 .players-hint dt {margin:0;color:var(--text);font-size:inherit;font-weight:500}
 .players-hint dd {color:var(--sub);font-weight:400}
@@ -493,7 +491,6 @@ body {min-width:300px;background:var(--paper);padding-bottom:env(safe-area-inset
 .summary {margin-left:auto;gap:14px}
 #count {font:inherit;font-variant-numeric:tabular-nums;color:var(--sub)}
 #count b {font-weight:500;color:inherit}
-#count .missing {color:var(--muted)}
 #order {padding:0;flex-shrink:0;white-space:nowrap;gap:6px;color:var(--text)}
 #results {display:grid;gap:0;grid-template-columns:minmax(0,1fr);align-items:stretch}
 #results:empty {min-height:0}
@@ -635,7 +632,6 @@ dialog::backdrop {background:#0c10194a}
 dialog[open],#popup:not([hidden]) {animation:appear 115ms ease-out both}
 @keyframes appear {from {opacity:.28;transform:translateY(2px)} to {opacity:1;transform:none}}
 @media (max-width:1240px) {
-  #count .missing {display:none}
   .criteria {font-size:14px}
   .mast {gap:25px}
   .utilities {font-size:14px;gap:18px}
@@ -698,16 +694,16 @@ dialog[open],#popup:not([hidden]) {animation:appear 115ms ease-out both}
   .utilities {gap:2px;margin-right:-6px}
   .summary {flex:1}
   #count {gap:3px}
-  #count .missing {display:none}
+  #home {grid-template-areas:"symbol han";align-items:center}
   .han {font-size:14px}
-  .full-name {font-size:12px}
+  .full-name {display:none}
   #popup, #suggestions {font-size:14px}
   #detail .all-tags {column-gap:12px}
   .pager {margin:22px auto}
   .pager,.pager form {font-size:14px}
 }
 @media (max-width:460px) {
-  #home {grid-template-areas:"symbol han" "full full";gap:1px 8px}
+  #home {column-gap:8px}
 }
 @media (max-width:380px) {
   .han {font-size:13px}
@@ -737,7 +733,6 @@ dialog[open],#popup:not([hidden]) {animation:appear 115ms ease-out both}
   html[data-variant=A] #home {column-gap:4px}
   html[data-variant=A] .han {font-size:5.65vw}
   html[data-variant=A] .symbol {font-size:4.2vw}
-  html[data-variant=A] .full-name {font-size:clamp(12px,3.5vw,14px)}
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after {transition:none!important;animation:none!important;scroll-behavior:auto!important}

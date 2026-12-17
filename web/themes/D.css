@@ -44,7 +44,6 @@
     position:absolute;top:100%;left:0;width:var(--left);height:48px;gap:16px;justify-content:space-between;
     padding-inline:var(--edge);background:var(--panel);border-bottom:1px solid var(--line);font-size:14px;
   }
-  [data-variant=D] #count .missing {display:none}
   [data-variant=D] main.frame {display:grid;grid-template-columns:var(--left) minmax(0,1fr);padding:0;align-items:start}
   [data-variant=D] #collection {padding-top:48px}
   [data-variant=D] #collection footer {padding-bottom:84px}

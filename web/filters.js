@@ -215,9 +215,7 @@ export function menu(kind, state, terms, active) {
   const remove = (summaries(state.q,terms,active)[kind] || []).map(({raw,full}) =>
     '<button class="option" data-remove-condition="'+escape(raw)+'">移除 '+escape(full)+' ×</button>').join("");
   if (kind in groups) return remove + choices(kind, selectedFilters(state.q, terms));
-  const explanation = kind === "mechanic" ? "怎么玩？看玩家做什么，比如手牌管理。" :
-    "玩什么？看题材或类型，比如动物、经济。";
-  return remove + '<p class="tag-hint">' + explanation + '</p><input id="find-tag" type="search" autocomplete="off" aria-label="查找标签" placeholder="查找' +
+  return remove + '<input id="find-tag" type="search" autocomplete="off" aria-label="查找标签" placeholder="查找' +
     labels[kind] + '"><div class="all-tags" id="tag-options">' + tagList(kind, terms, active) + '</div>';
 }
 
