@@ -32,7 +32,9 @@ npm run build -- --supplement .data/release/merged.sqlite
 
 手头有早期保存的 BGG Thing 响应时，可在第一条命令中加上 `--fallback-xml archive/*.xml recovered.xml.gz`。这些文件只用来补齐目录中仍缺少详情的游戏。早期未请求的重度和版本尺寸保留为空，采集进度不变。
 
-只想用主快照和默认的扩展快照时，直接运行 `npm run build` 即可。需要使用已有的封面链接并已取得许可时，可在构建参数中加上 `--linked-covers`。
+补充快照需要在每次构建时用 `--supplement` 指定。要核对生成结果，见[核对本地快照](../benchmark/README.md#核对本地快照)。
+
+直接运行 `npm run build` 时优先读取 `.data/current.json`，缺少它时才读取 `.data/preview.json`，并按排名文件指纹查找默认扩展快照。需要使用已有的封面链接并已取得许可时，可在构建参数中加上 `--linked-covers`。
 
 ## 可选中文名和外链映射
 
@@ -43,5 +45,5 @@ npm run build -- --supplement .data/release/merged.sqlite
 ## 本地目录说明
 
 - `.data/` 保存本地原始响应、采集进度、SQLite 数据库和快照清单，令牌文件需要放在项目目录外。
-- `.benchmark/` 保存本机测试和预览产物。
+- `.benchmark/` 保存本机测试、预览产物和构建报告。`--from-site` 可以直接读取已发布的同源索引，适合只改界面时使用。
 - 公开部署只发布经过审核的 `dist/`，要把索引单独放到 R2，见[静态部署指南](../docs/deployment.md)。

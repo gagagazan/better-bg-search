@@ -32,7 +32,7 @@ npm run build -- --from-site .benchmark/published/site
 npm run preview
 ~~~
 
-打开[本地预览](http://127.0.0.1:4173/)。构建脚本会校验索引并生成 `dist/`。改完界面后只需重新构建并重启预览。要换到新发布的索引，再从第一条命令开始执行。
+打开[本地预览](http://127.0.0.1:4173/)。构建脚本会校验索引并生成 `dist/`。改完界面后，重复最后两条命令即可。保留 `--from-site`，否则构建会去找本机的 SQLite 快照。要更新索引，再从 `git fetch` 开始。
 
 这里用的是网页已经打包好的数据，不含原始响应和 SQLite 快照。需要与 SQLite 对照测试，或想自行更新数据，继续看下一节。
 
@@ -55,24 +55,24 @@ npm run preview
 | 发布用途 | 在项目根目录执行 | 生成的上传目录 |
 | --- | --- | --- |
 | 演示或测试域名 | `npm run build:demo` | `.benchmark/pages-demo/`，仅含 34 款虚构样本 |
-| 已获分发授权的真实目录 | `npm run build` | `dist/`，包含静态索引 |
+| 复用[已下载的正式站索引](#用正式站的索引) | `npm run build -- --from-site .benchmark/published/site` | `dist/` |
+| 使用[自己的 BGG 快照](bgg.md) | `npm run build` | `dist/` |
 | 页面与索引分开托管 | 见下文 R2 方案 | 页面在 `dist/`，索引在 `.data/web-r2/` |
 
-项目的 [MIT 许可证](../LICENSE) 只涵盖 BBGS 自有代码和文档，不改变真实数据、中文名映射或封面的授权属性。完整静态索引可以直接下载，发布前务必先核实数据、中文映射和封面的许可范围。标准构建默认用游戏名首字代替封面。要显示图片，可在构建时指定下文的 `--cover-url`。
+项目的 [MIT 许可证](../LICENSE) 只涵盖 BBGS 自有代码和文档，不改变真实数据、中文名映射或封面的授权属性。完整静态索引可以直接下载，发布前务必先核实数据、中文映射和封面的许可范围。从本地快照构建默认用游戏名首字代替封面，可以指定 `--cover-url` 使用自己的图床。复用正式站索引时沿用索引里的封面链接。
 
 只上传表格中指定的文件。不要把项目根目录、整个 `.data/` 或 `.benchmark/`、原始响应、SQLite 数据库、用户备份、密钥或本地预览包放到公网。
 
-初次部署建议先把网页和索引放在同一个 Pages 项目里，省去额外的跨域配置。根据 [Pages 限制](https://developers.cloudflare.com/pages/platform/limits/)，单个静态文件不能超过 25 MiB。构建后可以先在本机检查体积并启动只读预览。
+初次部署建议先把网页和索引放在同一个 Pages 项目里，省去额外的跨域配置。根据 [Pages 限制](https://developers.cloudflare.com/pages/platform/limits/)，单个静态文件不能超过 25 MiB。按上表选一种方式生成 `dist/`，再检查体积并启动只读预览。
 
 ~~~sh
-npm run build
 find dist -type f -size +26214400c -print
 npm run preview
 ~~~
 
 浏览器模块、Worker 和数据请求需要 HTTP 或 HTTPS 环境。启动预览后打开[本地站点](http://127.0.0.1:4173/)，也可以用 `python3 -m http.server 8080 --bind 127.0.0.1 --directory dist` 之类的普通静态服务器验证。如果要检查演示构建，改用 `node web/serve.mjs .benchmark/pages-demo` 启动预览。
 
-打开页面后，确认首页加载、分享链接以及 `rp2 60m !x` 的结果是否正常。测试依赖就绪后，再运行 `npm run check:static` 在本机模拟跨域、压缩和封面失败重试。
+打开页面后，确认首页加载、分享链接以及 `rp2 60m !x` 的结果是否正常。如果有本机 SQLite 快照和[测试依赖](../benchmark/README.md#真实目录与浏览器回归)，还可以运行 `npm run check:static` 模拟跨域、压缩和封面失败重试。
 
 ## 从 GitHub 发布到 Cloudflare Pages
 
@@ -85,9 +85,9 @@ npm run preview
 
 自己搭建时，先在仓库里准备好独立的 `pages` 分支和首份正式站点。创建 Pages 项目时选择 [Git 集成](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/)，生产分支选 `pages`，构建命令留空，输出目录填 `site`，关闭其他分支的预览部署。要用自己的域名，按 [Pages 自定义域名指南](https://developers.cloudflare.com/pages/configuration/custom-domains/) 绑定。
 
-推送到 `main` 后，[GitHub Actions](../.github/workflows/pages.yml) 先跑测试，再从当前线上版本读取已发布的索引，核对分段、文件哈希和条目数，然后构建新页面。只有产物变化时才会提交到 `pages`。测试或校验失败会保留当前站点。工作流不采集数据，也不需要 BGG 或 Cloudflare 令牌。
+推送到 `main` 后，[GitHub Actions](../.github/workflows/pages.yml) 先跑测试，再从 `pages` 分支的 `site/` 读取已发布的索引，核对分段、文件哈希和条目数，然后用 `main` 的源码构建新页面。只有产物变化时才会提交到 `pages`。测试或校验失败会保留当前站点。工作流不采集数据，也不需要 BGG 或 Cloudflare 令牌。
 
-本机复现见[用正式站的索引](#用正式站的索引)。`--from-site` 只适用于页面与索引同站托管的正式版。
+本机复现见[用正式站的索引](#用正式站的索引)。`--from-site` 只接受页面与索引同站托管、未设置自有封面图床的正式构建。切换到 R2 或自有图床时，需从本地快照构建，并相应调整上述工作流。
 
 ### 访客什么时候能看到新数据？
 

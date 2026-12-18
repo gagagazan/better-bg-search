@@ -5,8 +5,9 @@
 | 验证范围 | 需要的条件 | 覆盖内容 |
 | --- | --- | --- |
 | 用演示数据自测 | Node.js 24、Python 3.11+、SQLite 和 Brotli 工具 | 解析、查询、本地数据与 34 款虚构样本构建 |
-| 真实目录回归与基准 | 本地 BGG 快照、`npm ci` 和 Chromium | 浏览器结果核对、交互回归和个人目录基准 |
-| 静态索引与 SQLite 对照 | 外部授权排名文件、BGG 令牌、`npm ci` 和 Chromium | 固定测试样本采集以及静态索引和压缩 SQLite 对比 |
+| 静态索引与 SQLite 对照 | 本地 BGG 快照和构建工具 | 核对检索结果、排序和资料缺失计数 |
+| 真实目录浏览器回归 | 本地 BGG 快照、`npm ci` 和 Chromium | 交互回归和个人目录基准 |
+| 固定样本性能对比 | 排名文件、BGG 令牌、`npm ci` 和 Chromium | 采集固定样本，对比静态索引和压缩 SQLite |
 
 ## 手头没有 BGG 数据时
 
@@ -24,6 +25,18 @@ npm run demo -- --check
 装好 npm 依赖和 Playwright 的 Chromium 后，运行 `npm run check:share`。测试使用虚构清单和本地生成的封面，检查图片上的简介、作者评分、档名和云评图标，并核对分享链接和图片都不含短评或待排游戏。无需准备真实目录。
 
 加上 `-- --scan` 可逐张识别二维码，核对扫码结果与分享链接是否一致。macOS 需要 Swift 和 Vision，Linux 需要 `zbarimg`。
+
+## 核对本地快照
+
+有[本机 BGG 快照](../docs/bgg.md)时，运行 `npm run check:web`。它会先按默认配置重新生成 `dist/`，再用 Node.js 执行构建后的检索代码，与 SQLite 逐项核对。
+
+如果已经用[补充快照](../pipeline/README.md#合并多轮-bgg-详情)构建，直接检查这份 `dist/` 即可。下面两个变量应与构建使用的文件一致。只用基础清单时省略 `BBGS_SUPPLEMENT`。
+
+~~~sh
+BBGS_MANIFEST=.data/current.json BBGS_SUPPLEMENT=.data/release/merged.sqlite node benchmark/check-web.mjs
+~~~
+
+复用 `pages` 分支的静态索引时没有 SQLite 对照库。可用 `npm run preview` 查看成品，或装好浏览器依赖后运行 `node benchmark/check-entry.mjs` 检查分享和抽取。
 
 ## 真实目录与浏览器回归
 
@@ -46,9 +59,8 @@ npm run benchmark:personal
 npm run benchmark:personal-web -- --smoke
 ~~~
 
-浏览器回归使用真实目录，部分用例依赖当前快照里包含特定条目、排名或包装尺寸，运行其余检查前建议先跑一次 `npm run check:web` 确认快照状态。
+部分用例依赖快照中的特定条目、排名或包装尺寸。多条 `npm run check:…` 命令都会重新构建默认目录，具体步骤见 [package.json](../package.json)。
 
-- `npm run check:web` 把浏览器里的检索结果、排序顺序和资料缺失计数与本地 SQLite 逐项比对。
 - `npm run check:library` 验证多选清单、卡片配色、`@` 补全与组合检索，以及清单与夯拉榜的相互转换、备份和分享。
 - 已构建 `dist/` 时，可单独跑 `node benchmark/check-entry.mjs`。它会逐条核对分享标题与抽取范围，检查手机打开小清单时的请求、长清单的加载、首次点击和取消等待，并模拟浏览器无法使用弹窗、画布或 Worker 的情况。
 - `npm run check:tables` 验证评分、短评、分享范围，以及 XLSX 和 CSV 的下载、预览和导回。
