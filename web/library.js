@@ -1,4 +1,4 @@
-import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, localCopy, move, names, tierLabels} from "./collection.js";
+import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, localCopy, mergeBackup, move, names, tierLabels} from "./collection.js";
 import {forms} from "./library-forms.js";
 import {resultControls} from "./library-controls.js";
 import {escape, icon, number} from "./render.js";
@@ -51,12 +51,15 @@ export function mountLibrary(app) {
     currentList:() => shared ? null : ids.list,
     async catalog(ids) { await resolve(ids); return cache; }};
   async function backup() { (await import("./transfer.js")).backup(transfer); }
-  const watcher = new IntersectionObserver(entries => {
-    for (const item of entries) if (item.isIntersecting) {
-      watcher.unobserve(item.target);
-      app.showCover(item.target);
-    }
-  }, {rootMargin:"80px"});
+  function coverObserver(root = null) {
+    return new IntersectionObserver((entries,observer) => {
+      for (const item of entries) if (item.isIntersecting) {
+        observer.unobserve(item.target);
+        app.showCover(item.target);
+      }
+    }, {root,rootMargin:"80px"});
+  }
+  const watcher = coverObserver();
 
   function flash(message, before, onUndo) {
     clearTimeout(toastTimer);
@@ -249,6 +252,60 @@ export function mountLibrary(app) {
   function initials(title) {
     return title.split(/[\s:–-]+/).slice(0,2).map(word => Array.from(word)[0]).join("").toUpperCase();
   }
+
+  async function previewImport(board,signal) {
+    const ids = board.groups[0];
+    signal.throwIfAborted();
+    await resolve(ids);
+    signal.throwIfAborted();
+    if (document.querySelector("dialog[open]")) throw new Error("请先关闭当前弹窗，再预览清单。");
+    const count = Object.keys(board.reviews ?? {}).length;
+    const body = sheet("导入清单",
+      '<h3>' + escape(board.title) + '</h3><p class="note">助手整理 · ' + ids.length + ' 款桌游' +
+      (count ? ' · ' + count + ' 条短评' : '') + '</p><ol class="import-games">' +
+      ids.map(id => {
+        const {title,pack} = cache.get(id);
+        const comment = board.reviews?.[id]?.comment;
+        return '<li data-id="' + id + '"><span class="book-pic" aria-hidden="true" data-pack="' + (pack ?? "") +
+          '"><span>' + escape(initials(title)) + '</span></span><div><strong>' + escape(title) + '</strong>' +
+          (comment ? '<p dir="auto">' + escape(comment) + '</p>' : '') + '</div></li>';
+      }).join("") + '</ol><div class="actions import-actions">' +
+      (count ? '<small>短评不会随清单分享</small>' : '') +
+      '<button data-cancel>取消</button><button class="primary">保存清单</button></div>');
+    const actions = body.querySelector(".import-actions"), save = actions.querySelector(".primary");
+    body.after(actions);
+    const covers = coverObserver(body);
+    for (const pic of body.querySelectorAll(".book-pic")) covers.observe(pic);
+    dialog.addEventListener("close",function clearDraft() {
+      // A previous close event can arrive after this dialog has reopened.
+      if (dialog.open && body.isConnected) return;
+      dialog.removeEventListener("close",clearDraft);
+      covers.disconnect();
+      if (body.isConnected) dialog.replaceChildren();
+    });
+
+    // Only the user's confirmation can open the vault or persist this draft.
+    save.onclick = guard(async event => {
+      if (!event.isTrusted || save.disabled) return;
+      save.disabled = true;
+      try {
+        if (!db) connect(await app.storage());
+        if (!dialog.open || !save.isConnected) return;
+        if (db.temporary) throw new Error("浏览器未允许本地保存，请开启后重试。");
+        const before = db.data;
+        const {data,newBoards} = mergeBackup(before,{boards:[board],searches:[]});
+        if (!newBoards) return done("已有相同的清单，已跳过");
+        await db.save(data,before);
+        if (!dialog.open || !save.isConnected) return;
+        const added = data.boards.at(-1);
+        done("已保存「" + added.title + "」",before);
+        if (shared) close(false);
+        select(added);
+        if (panel.hidden) open("list");
+      } finally { save.disabled = false; }
+    });
+  }
+
   function tile(id, cloud, review) {
     const game = cache.get(id), title = game?.title || "BGG #" + id;
     const info = game && !game.missing ? ' data-pack="' + (game.pack ?? "") + '"' : "";
@@ -607,7 +664,7 @@ export function mountLibrary(app) {
 
   return {
     toggle() { if (panel.hidden) open(); else close(); },
-    connect, quick, filter, backup, cardControls:(button,id) => controls?.decorate(button,id),
+    connect, quick, filter, backup, previewImport, cardControls:(button,id) => controls?.decorate(button,id),
     async readShare(url) {
       try {
         const {readShareURL,previewCards} = await import("./share.js");

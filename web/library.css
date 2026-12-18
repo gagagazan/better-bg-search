@@ -194,6 +194,12 @@
 #manage #share-link {margin-top:12px;font-size:14px}
 #manage .actions {display:flex;align-items:center;flex-wrap:wrap;margin:14px 0 6px;gap:10px}
 #manage .actions :is(a,button) {min-height:42px;padding:0 14px;border:1px solid var(--rule);border-radius:var(--radius);font-size:14px;font-weight:500}
+.import-games {list-style:none;padding:0;margin:14px 0 0;--size:52px}
+.import-games li {display:flex;gap:14px;padding:13px 0;align-items:center;border-top:1px solid var(--rule)}
+.import-games .book-pic {flex:none;align-self:flex-start}
+.import-games p {margin-top:3px;line-height:1.55;white-space:pre-wrap}
+#manage .import-actions {flex:none;border-top:1px solid var(--rule);margin:0;padding:14px var(--pad);justify-content:flex-end}
+.import-actions small {margin-right:auto;color:var(--sub);font-size:13px}
 .review-head,.game-links,.review-submit {display:flex;align-items:center;gap:12px;font-size:14px}
 .review-head {margin-top:12px}
 .review-head output {color:var(--accent);font-weight:600;font-variant-numeric:tabular-nums}

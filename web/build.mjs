@@ -206,7 +206,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     if (!collection.includes(marker)) throw new Error("未找到清单的简繁转换表");
     assets["collection.js"] = Buffer.from(collection.replace(marker,
       () => "export const labelPairs = " + JSON.stringify(labelPairs.join("")) + ";"));
-    for (const file of ["worker.js","engine.js","masks.js","render.js","filters.js","credits.js","webmcp.js","agent-catalog.js",
+    for (const file of ["worker.js","engine.js","masks.js","render.js","filters.js","credits.js","webmcp.js","agent-catalog.js","agent-import.js",
       "draw-box.js","draw-controls.js","draw-geometry.js","draw-scene.js","draw-surface.js",
       "drafts.js","library-forms.js","library-controls.js","transfer.js","sheet-actions.js","list-table.js","xlsx.js","table-zip.js",
       "share.js","share-image.js","share-qr.js"]) {

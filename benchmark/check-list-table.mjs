@@ -17,10 +17,17 @@ const close = page => click(page,"#manage[open] .close");
 const backup = page => click(page,'#library [data-action="backup"]');
 const closed = page => page.waitForSelector("#manage",{state:"hidden"});
 const upload = (page,file) => page.setInputFiles('#manage[open] input[type="file"]',file);
-async function session(mobile) {
+async function session(mobile, agent = false) {
   const page = await browser.newPage({viewport:mobile ? {width:390,height:844} : {width:1366,height:850},
     isMobile:mobile, hasTouch:mobile, reducedMotion:"reduce"});
   page.setDefaultTimeout(8000);
+  // Exercise the registered callbacks without requiring trial tokens on localhost.
+  if (agent) await page.addInitScript(() => {
+    window.tools = {};
+    Object.defineProperty(document,"modelContext",{value:{
+      registerTool(tool) { window.tools[tool.name] = tool.execute; },
+    }});
+  });
   const requests = [];
   page.on("pageerror",e => errors.push(e.message));
   page.on("console",m => { if (m.type() === "error") errors.push(m.text()); });
@@ -40,7 +47,7 @@ async function session(mobile) {
   await page.goto(base);
   await page.waitForSelector("html[data-index=full] #results[aria-busy=false]");
   assert.equal(await page.title(),"BBGS · 更好的桌游检索");
-  assert(!requests.some(url => /\/(sheet-actions|list-table|xlsx|table-zip)\.js$/.test(url)));
+  assert(!requests.some(url => /\/(sheet-actions|list-table|xlsx|table-zip|agent-import)\.js$/.test(url)));
   return {page,requests};
 }
 async function download(page,selector) {
@@ -87,7 +94,48 @@ async function swipe(page) {
   }
   await cdp.detach();
 }
+async function agentPreview() {
+  const {page,requests} = await session(true,true);
+  await page.waitForFunction(()=>window.tools.bbgs_prepare_list_import);
+  const id = Number(await page.locator("#results [data-id]").first().getAttribute("data-id"));
+  const title = "周末 <试玩>";
+  const preview = text => page.evaluate(args=>window.tools.bbgs_prepare_list_import(args),
+    {title,games:[{id,comment:text}]});
+  const save = async () => {
+    await click(page,".import-actions .primary");
+    await closed(page);
+  };
+  const result = await preview(comment);
+  assert.equal(result.previewOpened,true);
+  assert.equal(result.saved,false);
+  assert.equal(await page.textContent(".import-games p"),comment);
+  assert.equal(await page.locator(".import-games .book-pic").count(),1);
+  assert.ok((await preview("另一份")).error);
+  assert.equal(await page.textContent(".import-games p"),comment);
+  await page.evaluate(()=>document.querySelector(".import-actions .primary").click());
+  await click(page,".import-actions [data-cancel]");
+  await page.waitForSelector(".import-games",{state:"detached"});
+  assert(!requests.some(url=>url.endsWith("/vault.js")));
+  assert.equal(await page.evaluate(()=>localStorage.getItem("bbgs-revision")),null);
+  assert.equal(new URL(page.url()).hash,"");
+
+  await preview(comment);
+  await save();
+  await hasReview(page,id);
+  assert.equal((await readShareURL(await listShare(page,false))).reviews,undefined);
+  await preview(comment);
+  await save();
+  await preview("另一份");
+  await save();
+  await backup(page);
+  const {boards} = await json(page);
+  assert.deepEqual(boards.map(b=>b.title),[title,title+"（2）"]);
+  assert.deepEqual(boards.map(b=>b.reviews[id].comment),[comment,"另一份"]);
+  assert(!requests.some(url=>/\/(sheet-actions|list-table|xlsx|table-zip)\.js$/.test(url)));
+  await page.close();
+}
 async function run() {
+  await agentPreview();
   const {page,requests} = await session(false);
   await click(page,".quick");
   await click(page,"[data-create=list]");

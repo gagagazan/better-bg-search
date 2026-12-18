@@ -1428,6 +1428,6 @@ if (!html.hasAttribute("data-wait")) observeCovers();
 if (window.top === window && window.isSecureContext) {
   const context = document.modelContext ?? navigator.modelContext;
   if (context?.registerTool) import("./webmcp.js").then(({register}) => {
-    reportIndex = register(context,{worker,load,failures,urls});
+    reportIndex = register(context,{worker,load,failures,urls,library});
   }).catch(() => { /* An unavailable browser trial must not affect search. */ });
 }

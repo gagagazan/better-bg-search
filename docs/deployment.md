@@ -44,7 +44,13 @@ npm run preview
 
 构建后，网页目录里的 [llms.txt](../web/llms.txt) 提供检索链接写法和示例。首页 HTML 和 HTTP 响应头都用 `rel="describedby"` 指向它。网页本身无需加载这份文件。自建时保留它和 `index.html` 的相对位置，即可沿用当前域名、端口和路径。
 
-浏览器和助手都支持 [WebMCP](https://learn.microsoft.com/en-us/microsoft-edge/web-ai/webmcp) 时，助手可以在打开的页面调用 `bbgs_search` 检索公开目录，或用 `bbgs_preview_list` 将外部名单核对成一份只读清单。用户点「存为副本」后才会保存。两项工具都不能读取本机清单。BBGS 不内置模型，也不需要运行 MCP 服务器。
+浏览器和助手都支持 [WebMCP](https://learn.microsoft.com/en-us/microsoft-edge/web-ai/webmcp) 时，页面按需提供三项工具。BBGS 不内置模型，也不需要运行 MCP 服务器。
+
+- `bbgs_search` 检索公开目录。
+- `bbgs_preview_list` 核对名单并生成不含短评的只读链接，用户点「存为副本」才会保存。
+- `bbgs_prepare_list_import` 在当前页预览最多 100 款游戏和短评。草稿只留在页面内存里，用户点「保存清单」才会写入本机。
+
+工具不会向助手返回本机清单。用户也可以让助手生成 [CSV 或 XLSX](usage.md#用表格整理清单)，自行审阅后导入。
 
 如果浏览器需要[试用令牌](https://developer.chrome.com/docs/web-platform/origin-trials/)，请为自己的 HTTPS 域名申请。把各浏览器签发的 WebMCP 令牌每行一个写进文件，构建时追加 `--webmcp-tokens /path/to/trials.txt`。令牌会公开写入首页，只能放网站试用令牌。使用 `--from-site` 时，默认沿用旧站首页中尚未到期的试用令牌。指定新文件即可替换，指定空文件即可清除。
 

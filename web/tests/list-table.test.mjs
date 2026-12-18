@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import test from "node:test";
 import {createBoard, empty, ratingSteps} from "../collection.js";
 import {csvFile, csvRows, decodeCSV, headers, importLists, readLists, tableRows} from "../list-table.js";
@@ -14,6 +15,17 @@ const other = createBoard("list","下一次",[1],{reviews:{1:{rating:9.5}}});
 const blank = createBoard("list","空清单");
 const tier = createBoard("tier","本月",[1]);
 const bytes = async blob => new Uint8Array(await blob.arrayBuffer());
+
+test("the CSV example for assistants matches the downloadable template and imports as one list", () => {
+  const guide = readFileSync(new URL("../llms.txt",import.meta.url),"utf8");
+  const rows = csvRows(guide.match(/~~~csv\n([\s\S]*?)\n~~~/)[1]);
+  assert.deepEqual(rows[0],headers);
+  assert.ok(rows.every(row => row.length === headers.length));
+  const {boards} = readLists(rows);
+  assert.equal(boards.length,1);
+  assert.deepEqual(boards[0].groups,[[342942,224517]]);
+  assert.deepEqual(boards[0].reviews,{342942:{comment:"下次试试双人局"}});
+});
 
 test("both spreadsheet formats use stable IDs, real numeric scores, blank scores, names and an empty list", async () => {
   const rows = tableRows([list,other,tier,blank],names);

@@ -9,7 +9,7 @@ import {queryCatalog} from "../agent-catalog.js";
 import {readShareURL} from "../share.js";
 import {trialTags} from "../origin-trials.mjs";
 
-function fixture() {
+function fixture(previewImport) {
   const engine = new Search({
     id:[20,21,22],name:["Ark Nova","同名","1830"],year:[2021,2020,1986],display:{0:"方舟动物园"},
     alias:{0:["方舟動物園","Zoo"]},rank:[1,2,3],average:[8.5,7,6],expansion:[0,0,0],
@@ -18,15 +18,17 @@ function fixture() {
   },{top:3,total:5,restTypes:[1,1,0]}, {});
   engine.complete({id:[24,25],name:["同名","Extra"],alias:{1:["扩展 A"]},year:[2018,2024],
     expansion:[0,1],rank:[null,null],average:[5,7.8],box:{}});
-  const api = toolsFor(job => queryCatalog(engine,job),"https://example.org/app/?private=secret#q=%40mine");
-  const [search,list] = api;
-  return {engine,api,search:search.execute,list:games=>list.execute({title:"周末 🪴",games})};
+  const api = toolsFor(job => queryCatalog(engine,job),"https://example.org/app/?private=secret#q=%40mine",previewImport);
+  const [search,list,prepare] = api;
+  return {engine,api,search:search.execute,list:games=>list.execute({title:"周末 🪴",games}),
+    prepare:(games,options)=>prepare.execute({title:"周末 🪴",games},options)};
 }
 
 test("WebMCP searches have identical semantics to the page, with a clean, portable link",async () => {
   const {engine,api,search} = fixture();
-  assert.deepEqual(api.map(tool=>tool.name),["bbgs_search","bbgs_preview_list"]);
-  assert.ok(api.every(t=>t.annotations.readOnlyHint && t.annotations.untrustedContentHint));
+  assert.deepEqual(api.map(tool=>tool.name),["bbgs_search","bbgs_preview_list","bbgs_prepare_list_import"]);
+  assert.deepEqual(api.map(t=>t.annotations.readOnlyHint),[true,true,false]);
+  assert.ok(api.every(t=>t.annotations.untrustedContentHint));
   const result = await search({players:2,playerMode:"recommended",maxMinutes:60,kind:"base"});
   const expected = engine.page({q:"rp2 60m !x"});
   assert.equal(result.url,"https://example.org/app/#q=rp2+60m+%21x");
@@ -88,6 +90,65 @@ test("tool inputs are bounded even if the browser skips schema validation",async
     assert.ok((await search(args)).error);
   for (const games of [[],Array(101).fill({id:20}),[{}],[{name:"  "}],[{id:0}],[{name:"\ud800"}],[{id:1,secret:true}]])
     assert.ok((await list(games)).error);
+});
+
+test("import keeps the first position and the only non-empty review, without exposing comments",async () => {
+  const drafts = [], jobs = [];
+  const {engine,list} = fixture();
+  const prepare = toolsFor(job => {
+    jobs.push(job);
+    return queryCatalog(engine,job);
+  },"https://example.org/",board => drafts.push(board))[2];
+  const comment = "棋".repeat(136) + "👩🏽‍🚀\r\ne\u0301好";
+  const normalized = comment.replace("\r\n","\n");
+  const result = await prepare.execute({title:"  周末 🪴 ",games:[
+    {name:"同名",year:2018},{name:"Zoo",comment},{id:24,comment:"来自原文"},
+    {name:"方舟動物園",comment:normalized},{id:20,comment:" "},{id:25},
+  ]});
+  assert.equal(result.previewOpened,true);
+  assert.equal(result.saved,false);
+  assert.equal(result.unique,3);
+  assert.equal(result.unresolved,0);
+  assert.equal(result.previewURL,undefined);
+  assert.doesNotMatch(JSON.stringify([jobs,result]),/来自原文|棋|周末|comment/);
+  assert.equal(drafts.length,1);
+  assert.equal(drafts[0].title,"周末 🪴");
+  assert.deepEqual(drafts[0].groups,[[24,20,25]]);
+  assert.deepEqual(drafts[0].reviews,{20:{comment:normalized},24:{comment:"来自原文"}});
+  assert.ok((await list([{id:20,comment}])).error);
+});
+
+test("import reports all unresolved rows and both conflicting review sources without opening a partial draft",async () => {
+  const drafts = [], {prepare} = fixture(board=>drafts.push(board));
+  const result = await prepare([{name:"同名"},{name:"Ark"},{id:20,name:"同名"},{id:24,year:1995},
+    {id:20},{name:"Zoo",comment:"原评甲"},{name:"方舟动物园",comment:"原评乙"},{id:25}]);
+  assert.deepEqual(result.items.map(i=>i.status),
+    ["ambiguous","not_found","conflict","conflict","matched","duplicate","comment_conflict","matched"]);
+  assert.equal(result.items[6].conflictWith,6);
+  assert.equal(result.items[6].row,7);
+  assert.equal(result.unresolved,5);
+  assert.equal(result.previewOpened,false);
+  assert.doesNotMatch(JSON.stringify(result),/原评/);
+  assert.deepEqual(drafts,[]);
+});
+
+test("import enforces the existing review rules, 100-row limit and cancellation even without schema checks",async () => {
+  const drafts = [], {prepare,engine} = fixture(board=>drafts.push(board));
+  for (const games of [[],[{}],[{id:20,rating:5}],[{id:20,comment:1}],[{id:20,comment:"\0"}],
+    [{id:20,comment:"\ud800"}],Array(101).fill({id:20})]) assert.ok((await prepare(games)).error);
+  assert.match((await prepare([{id:25},{id:20,comment:"👨‍👩‍👧‍👧".repeat(141)}])).error,/第 2 行.*140/);
+  const controller = new AbortController();
+  const tool = toolsFor(job => {
+    controller.abort();
+    return queryCatalog(engine,job);
+  },"https://example.org/",board=>drafts.push(board))[2];
+  const args = {title:"测试",games:[{id:20}]};
+  assert.match((await tool.execute(args,{signal:controller.signal})).error,/取消/);
+  assert.match((await prepare(args.games,{signal:controller.signal})).error,/取消/);
+  assert.deepEqual(drafts,[]);
+  assert.equal((await prepare(Array(100).fill({id:20}))).previewOpened,true);
+  assert.deepEqual(drafts[0].groups,[[20]]);
+  assert.equal(drafts[0].reviews,undefined);
 });
 
 test("the static build includes only configured, current, public WebMCP metadata",async t => {
