@@ -333,7 +333,7 @@ def update_dates(manifest):
     return dates
 
 
-def main():
+def main(*, version_folders=version_sources, print_covers=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
     parser.add_argument("--manifest", type=Path)
@@ -363,7 +363,7 @@ def main():
             root = path.parents[2]
         maximum = source["detail_filter"]["maximum_rank"]
         artifacts = source["artifacts"]
-        versions = args.versions or version_sources(root)
+        versions = args.versions or version_folders(root)
         sha = (source.get("source") or {}).get("input_sha256")
         supplement = args.supplement or (snapshot_path(root, sha) if sha else None)
         if any(not path.is_file() for path in args.credit_state):
@@ -425,6 +425,17 @@ def main():
                         cover_packs(db, positions, images)
             for (kind, number), pack in images.items():
                 dump(out / f"{kind}-{number}.json", pack)
+            if print_covers is not None:
+                links = {part["id"][i]: site for part in (core, tail) for i, site in part["stone"].items()}
+                base, covers = print_covers(root, links)
+                packs = defaultdict(dict)
+                for game, url in covers.items():
+                    if game in links:
+                        packs[positions.get(game, "rest")][game] = url
+                if packs:
+                    image_meta["printBase"] = base
+                for part, data in packs.items():
+                    dump(out / f"print-{part}.json", data)
     rest_boxes = len(tail["box"])
     boxes = len(core["box"]) + rest_boxes
     if boxes:

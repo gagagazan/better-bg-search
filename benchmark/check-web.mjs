@@ -3,18 +3,20 @@
 import assert from "node:assert/strict";
 import {existsSync, readdirSync, readFileSync} from "node:fs";
 import {join} from "node:path";
+import {pathToFileURL} from "node:url";
 import {DatabaseSync} from "node:sqlite";
 import {simplifiedTitle} from "../web/han.js";
 
 const json = file => JSON.parse(readFileSync(file));
-const manifest = json(existsSync(".data/current.json") ? ".data/current.json" : ".data/preview.json");
+const manifest = json(process.env.BBGS_MANIFEST || (existsSync(".data/current.json") ? ".data/current.json" : ".data/preview.json"));
 const {meta, urls} = json(".benchmark/web-dist.json");
 const data = key => json(join("dist", urls[key]));
 // Load exactly the code a visitor receives, including the reduced Han table.
 const bundle = readdirSync("dist/assets").find(dir => /^[a-f0-9]{16}$/.test(dir));
-const {Search} = await import("../dist/assets/" + bundle + "/engine.js");
-const {suggestions, toggleTag} = await import("../dist/assets/" + bundle + "/filters.js");
-const {fold} = await import("../dist/assets/" + bundle + "/query.js");
+const built = name => import(pathToFileURL(join("dist", "assets", bundle, name)));
+const {Search} = await built("engine.js");
+const {suggestions, toggleTag} = await built("filters.js");
+const {fold} = await built("query.js");
 const terms = data("terms");
 const index = new Search(data("top"),meta,terms);
 if (urls.rest) index.complete(data("rest"));

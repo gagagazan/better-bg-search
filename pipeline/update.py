@@ -124,7 +124,7 @@ def collection_status(db, run):
     }
 
 
-def publish(args, db, rows, targets, catalog_sha, naming, pending):
+def publish(args, db, rows, targets, catalog_sha, naming, pending, *, select_titles=gstone_titles):
     top = set(targets)
     cached = {
         game_id: (fetched, xml)
@@ -145,7 +145,7 @@ def publish(args, db, rows, targets, catalog_sha, naming, pending):
     names = [row for row in db.execute("SELECT * FROM verified_names ORDER BY bgg_id, name")
              if row[0] in rows]
     gstone_links = matched_gstone_links(db, rows)
-    localized = gstone_titles(args.out, dict(gstone_links))
+    localized = select_titles(args.out, dict(gstone_links))
     inferred = re.search(r"\d{4}-\d{2}-\d{2}", args.catalog.name)
     source = {"label": args.source, "url": args.source_url,
               "snapshot_date": args.snapshot_date or (inferred[0] if inferred else None),
@@ -255,7 +255,7 @@ def render_report(manifest):
     return "\n".join(lines)
 
 
-def main():
+def main(argv=None, *, load_names=import_names, select_titles=gstone_titles):
     parser = argparse.ArgumentParser(description=__doc__)
     shared_args(parser)
     parser.add_argument("--source", default="BGG 官方排名导出")
@@ -263,7 +263,7 @@ def main():
     parser.add_argument("--snapshot-date", help="BGG 导出的实际日期，YYYY-MM-DD")
     parser.add_argument("--gstone-links", type=Path, help="已用 BGG ID 核对的集石外链映射 JSON")
     parser.add_argument("--verified-names", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         check_run(args.run)
         catalog_sha = digest(args.catalog)
@@ -275,10 +275,11 @@ def main():
             raise ValueError("目录没有符合条件的前一万名本体")
         with state(args.out) as db:
             prepare_round(db, args.run, catalog_sha, targets)
-            import_names(db, args.verified_names, args.gstone_links)
+            load_names(db, args.verified_names, args.gstone_links)
             naming = export_candidates(db, rows, targets, args.out / "name-candidates.json")
             pending = collect(db, args.run, token_for(args))
-            manifest = publish(args, db, rows, targets, catalog_sha, naming, pending)
+            manifest = publish(args, db, rows, targets, catalog_sha, naming, pending,
+                               select_titles=select_titles)
     except (OSError, sqlite3.Error, ValueError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)
         return 1
