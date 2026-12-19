@@ -1,4 +1,4 @@
-import {countGames, changeBoard, convertBoard, createBoard, groupOf, key, localCopy, mergeBackup, move, names, tierLabels} from "./collection.js";
+import {orderedList, countGames, changeBoard, convertBoard, createBoard, groupOf, key, localCopy, mergeBackup, move, names, tierLabels} from "./collection.js";
 import {forms} from "./library-forms.js";
 import {resultControls} from "./library-controls.js";
 import {escape, icon, number} from "./render.js";
@@ -47,7 +47,7 @@ export function mountLibrary(app) {
     else if (shared || panel.hidden) controls.set(null);
     else controls.set(tab,current());
   }
-  const transfer = {get db() { return db; }, sheet, guard, done, games, select, shareHost:app.shareHost,
+  const transfer = {ordered, get db() { return db; }, sheet, guard, done, games, select, shareHost:app.shareHost,
     currentList:() => shared ? null : ids.list,
     async catalog(ids) { await resolve(ids); return cache; }};
   async function backup() { (await import("./transfer.js")).backup(transfer); }
@@ -183,6 +183,8 @@ export function mountLibrary(app) {
   }
   function close(returnFocus = true) {
     stopTouch();
+    hideTip();
+    more?.disconnect();
     if (shared) {
       shared = null;
       app.release();
@@ -308,6 +310,27 @@ export function mountLibrary(app) {
     });
   }
 
+  const modes = {forward:"清单顺序 ↑",reverse:"清单顺序 ↓",high:"打分从高到低",low:"打分从低到高"};
+  const preferences = new Map();
+  function orderOf(board) {
+    if (board?.type !== "list" || board === shared) return "forward";
+    const mode = preferences.get(board.id) || local("order-" + board.id);
+    return Object.hasOwn(modes,mode) ? mode : "forward";
+  }
+  function ordered(board) {
+    return orderedList(board,orderOf(board));
+  }
+  let manual, more;
+  panel.onchange = event => {
+    if (!event.target.matches(".list-order")) return;
+    const id = current().id, mode = event.target.value;
+    preferences.set(id,mode);
+    remember("order-" + id,mode);
+    visible.clear();
+    draw(true);
+    panel.querySelector(".list-order").focus({preventScroll:true});
+  };
+
   function tile(id, cloud, review) {
     const game = cache.get(id), title = game?.title || "BGG #" + id;
     const info = game && !game.missing ? ' data-pack="' + (game.pack ?? "") + '"' : "";
@@ -317,7 +340,7 @@ export function mountLibrary(app) {
     const status = (cloud ? "，云评" : "") + (scored ? (shared ? "，清单作者评分 " : "，我的评分 ") + review.rating + " 分" : "") +
       (review?.comment ? "，有短评" : "");
     return '<button class="game-tile" data-id="' + id + '" data-game="' + id + '" draggable="' +
-      !shared + '" title="' + escape(title) + '" aria-label="' + escape(title) + status + '"' +
+      manual + '"' + (review?.comment ? ' data-comment' : ' title="' + escape(title) + '"') + ' aria-label="' + escape(title) + status + '"' +
       (!game ? ' data-status="' + status + '"' : "") +
       (game ? "" : ' data-resolving') + '>' +
       '<span class="book-pic"' + info + '><span>' + escape(initials(title)) + '</span>' +
@@ -332,7 +355,7 @@ export function mountLibrary(app) {
       const game = cache.get(+tile.dataset.game);
       if (!game || game.missing) continue;
       delete tile.dataset.resolving;
-      tile.title = game.title;
+      if (!tile.hasAttribute("data-comment")) tile.title = game.title;
       tile.setAttribute("aria-label",game.title + tile.dataset.status);
       delete tile.dataset.status;
       tile.querySelector(".book-name").textContent = game.title;
@@ -347,11 +370,15 @@ export function mountLibrary(app) {
   function actions(board) {
     if (shared) return '<div class="board-bar"><h2 class="library-title">' + escape(board.title) +
       '</h2><button data-action="share">' + icon("share") + '分享</button></div>';
+    const mode = orderOf(board);
+    const sort = board && tab === "list" ? '<select class="list-order" aria-label="清单排序">' +
+      Object.entries(modes).map(([value,label]) => '<option value="' + value + '"' +
+        (mode === value ? ' selected' : '') + '>' + label + '</option>').join("") + '</select>' : "";
     return '<div class="board-bar">' + (board ?
       '<button class="switch-board" title="切换' + names[tab] + '" data-action="switch">' +
       (board.color ? '<i class="list-dot" aria-hidden="true" data-tone="' + board.color + '"></i>' : "") + '<span>' + escape(board.title) +
       '</span>' + icon("down") + '</button>' : '<h2 class="library-title">我的' + names[tab] + '</h2>') +
-      '<button data-action="new">' + icon("plus") + '新建</button>' +
+      sort + '<button data-action="new">' + icon("plus") + '新建</button>' +
       (board ? '<button data-action="share">' + icon("share") + '分享</button>' +
        '<button aria-label="更多操作" title="更多操作" data-action="more">' + icon("more") + '</button>' : "") + '</div>';
   }
@@ -381,16 +408,17 @@ export function mountLibrary(app) {
         '<div class="tiles">' + slice.map(id => tile(id,clouds.has(id),board.reviews?.[id])).join("") +
         (!list.length && !tier ? '<span class="empty-note">' + (shared ? "清单里还没有游戏" :
           '从检索结果拖入游戏，或点加号添加。') + '</span>' : "") +
-        (slice.length < list.length ? '<button class="reveal" data-reveal="' + i + '">再看 ' +
+        (tier && slice.length < list.length ? '<button class="reveal" data-reveal="' + i + '">再看 ' +
           Math.min(80,list.length-slice.length) + ' 款</button>' : "") + '</div></div>';
     };
     return actions(board) + description + legend + '<div class="bands ' + tab + '">' + groups.map(renderGroup).join("") + '</div>' +
+      (!tier && requested.length < total ? '<div class="next-batch"></div>' : "") +
       '<div class="shelf-foot">' +
         (shared ? '<span>' + number(total) + ' 款 · 点游戏查看详情</span>' :
           '<button data-action="pick">' + icon("plus") + '添加游戏</button>' +
-          (board && !tier ? '<button data-action="only-list">只看这份清单</button><button data-filter-mine="' + escape(board.title) + '" title="检索清单「' + escape(board.title) +
+          (board && !tier ? '<button data-filter-mine="' + escape(board.title) + '" title="检索清单「' + escape(board.title) +
             '」">' + icon("search") + '在当前结果中筛选</button>' : "") +
-          (total ? '<button data-action="convert">' + (tier ? "转为清单" : "转为夯拉榜待排") + icon("right") + '</button>' :
+          (total ? '<button data-action="convert">' + (tier ? "复制并新建清单" : "复制并新建夯拉榜") + icon("right") + '</button>' :
             tier ? '<span class="how">' + (mobile.matches ? "点封面调整档位" : "拖动游戏或点封面调整档位") + '</span>' : "")) +
       '</div>';
   }
@@ -400,7 +428,10 @@ export function mountLibrary(app) {
     if (panel.hidden) return;
     stopTouch();
     const epoch = ++drawID;
-    const board = current();
+    hideTip();
+    more?.disconnect();
+    const board = ordered(current());
+    manual = !shared && orderOf(board) === "forward";
     const y = reset ? 0 : panel.querySelector(".shelf-body")?.scrollTop || 0;
     const requested = [];
     const nav = shared ?
@@ -415,6 +446,32 @@ export function mountLibrary(app) {
     body.scrollTop = y;
     watcher.disconnect();
     for (const pic of panel.querySelectorAll(".book-pic[data-pack]")) watcher.observe(pic);
+    const marker = body.querySelector(".next-batch");
+    if (marker) {
+      const grid = body.querySelector(".tiles"), list = board.groups[0], clouds = new Set(board.cloudIds);
+      let start = requested.length;
+      more = new IntersectionObserver(([entry],observer) => {
+        if (!entry.isIntersecting || epoch !== drawID || panel.hidden) return;
+        observer.unobserve(marker);
+        const batch = list.slice(start,start+80);
+        const last = grid.lastElementChild;
+        grid.insertAdjacentHTML("beforeend",batch.map(id => tile(id,clouds.has(id),board.reviews?.[id])).join(""));
+        for (let el = last.nextElementSibling; el; el = el.nextElementSibling) {
+          const pic = el.querySelector(".book-pic[data-pack]");
+          if (pic) watcher.observe(pic);
+        }
+        start += batch.length;
+        visible.set(0,start);
+        hydrate(batch,epoch);
+        if (start < list.length) observer.observe(marker);
+        else marker.remove();
+      },{root:body,rootMargin:"0px 0px 260px"});
+      more.observe(marker);
+    }
+    hydrate(requested,epoch);
+  }
+
+  function hydrate(requested,epoch) {
     if (!requested.some(id => !cache.has(id))) return;
     const update = rows => {
       if (epoch !== drawID) return;
@@ -457,9 +514,9 @@ export function mountLibrary(app) {
     if (!title) { await resolve([id]); title = cache.get(id).title; }
     edit.quick(id,title);
   }
-  function filter(name, negative = false, force) {
+  function filter(name, negative = false, force, keep = false) {
     get("detail").close();
-    if (!panel.hidden) close(false);
+    if (!panel.hidden && (!keep || mobile.matches)) close(false);
     app.toggleFilter((negative ? "!" : "") + personalWord(name),"",force);
   }
 
@@ -470,20 +527,16 @@ export function mountLibrary(app) {
     const board = current();
     if (action === "close" || action === "back") return close();
     if (nextTab) return open(nextTab);
-    if (action === "only-list") {
-      close(false);
-      return app.update(personalWord(board.title));
-    }
-    if (filterMine) return filter(filterMine,false,true);
+    if (filterMine) return filter(filterMine,false,true,true);
     if (reveal != null) {
       visible.set(+reveal,(visible.get(+reveal) || 80) + 80);
       return draw();
     }
     if (game) {
       if (shared) return show(+game);
-      return edit.game(board,+game,button.title);
+      return edit.game(board,+game,button.querySelector(".book-name").textContent);
     }
-    if (action === "share") return (await import("./transfer.js")).sharing(board,transfer);
+    if (action === "share") return (await import("./transfer.js")).sharing(ordered(board),transfer);
     if (action === "copy") {
       if (!db) {
         button.disabled = true;
@@ -523,15 +576,57 @@ export function mountLibrary(app) {
       });
     }
   });
+  const tip = document.createElement("div");
+  tip.id = "review-tip";
+  tip.setAttribute("role","tooltip");
+  tip.hidden = true;
+  document.body.append(tip);
+  let tipTimer, tipTile;
+  function hideTip() {
+    if (!tipTile) return;
+    clearTimeout(tipTimer);
+    tipTile?.removeAttribute("aria-describedby");
+    tipTile = null;
+    tip.hidden = true;
+    tip.textContent = "";
+  }
+  function scheduleTip(tile) {
+    hideTip();
+    if (!tile || shared) return;
+    tipTile = tile;
+    tipTimer = setTimeout(() => {
+      const rect = tile.getBoundingClientRect();
+      tip.textContent = current().reviews[tile.dataset.game].comment;
+      tile.setAttribute("aria-describedby",tip.id);
+      tip.hidden = false;
+      const left = rect.left + (rect.width-tip.offsetWidth)/2;
+      const top = rect.top >= tip.offsetHeight+16 ? rect.top-tip.offsetHeight-8 : rect.bottom+8;
+      tip.style.left = Math.max(8,Math.min(left,innerWidth-tip.offsetWidth-8)) + "px";
+      tip.style.top = Math.max(8,Math.min(top,innerHeight-tip.offsetHeight-8)) + "px";
+    },300);
+  }
+  panel.onpointerover = event => {
+    const tile = event.target.closest("[data-comment]");
+    if (event.pointerType === "mouse" && tile && !tile.contains(event.relatedTarget) && !event.buttons) scheduleTip(tile);
+  };
+  panel.onpointerout = event => {
+    if (tipTile && !tipTile.contains(event.relatedTarget)) hideTip();
+  };
+  panel.addEventListener("focusin",event => scheduleTip(event.target.closest("[data-comment]:focus-visible")));
+  panel.addEventListener("focusout",hideTip);
+  panel.addEventListener("pointerdown",hideTip);
+  window.addEventListener("scroll",hideTip,true);
+  window.addEventListener("resize",hideTip);
   panel.oncontextmenu = event => {
     const tag = event.target.closest("[data-filter-mine]");
     if (!tag) return;
     event.preventDefault();
-    filter(tag.dataset.filterMine,true);
+    filter(tag.dataset.filterMine,true,undefined,true);
   };
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.isComposing || document.querySelector("dialog[open]") ||
         !get("popup").hidden || !get("suggestions").hidden || !get("variants").hidden) return;
+    if (tipTile) return hideTip();
     if (!panel.hidden) close();
     else if (target) open(target.type);
   },true);
@@ -542,7 +637,7 @@ export function mountLibrary(app) {
     hover?.classList.remove("over");
     insertion?.classList.remove("insert");
     hover = element?.closest(".band");
-    insertion = element?.closest("[data-game]");
+    insertion = manual && element?.closest("[data-game]");
     if (insertion) {
       const rect = insertion.getBoundingClientRect();
       if (x > rect.x + rect.width/2) insertion = insertion.nextElementSibling?.closest("[data-game]");
@@ -554,11 +649,13 @@ export function mountLibrary(app) {
     const lane = hover, before = insertion?.dataset.game;
     highlight(null);
     if (!lane || shared || !id) return;
+    if (!manual && current()?.groups[0].includes(id)) return;
     await put(current(),id,{group:+lane.dataset.group,beforeID:before ? +before : undefined});
   }
   panel.ondragstart = event => {
     const tile = event.target.closest("[data-game]");
-    if (shared || !tile) return event.preventDefault();
+    hideTip();
+    if (!manual || !tile) return event.preventDefault();
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData(gameType,tile.dataset.game);
   };
@@ -614,7 +711,7 @@ export function mountLibrary(app) {
   }
   panel.onpointerdown = event => {
     const tile = event.target.closest(".book-pic")?.closest("[data-game]");
-    if (!tile || shared || !event.isPrimary || event.pointerType === "mouse") return;
+    if (!tile || !manual || !event.isPrimary || event.pointerType === "mouse") return;
     stopTouch();
     touch = {tile, id:event.pointerId, x:event.clientX, y:event.clientY};
   };

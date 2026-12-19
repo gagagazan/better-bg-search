@@ -426,3 +426,20 @@ html[data-variant=B][data-destination] #collection :is(.record,#columns) {paddin
   .board-bar [data-action=new] .icon {display:none}
   .board-bar button {font-size:13px}
 }
+
+.list-order {
+  color:var(--sub);background:var(--paper);font:inherit;font-size:14px;
+  border:0;min-height:38px;cursor:pointer;field-sizing:content;
+}
+.list-order:hover {color:var(--accent)}
+.next-batch {height:1px}
+#review-tip {
+  position:fixed;z-index:100;pointer-events:none;width:max-content;max-width:min(280px,100vw - 16px);
+  padding:9px 12px;color:var(--text);background:var(--paper);border:1px solid var(--rule);
+  box-shadow:0 3px 14px #0002;font:14px/1.55 var(--ui);white-space:pre-wrap;overflow-wrap:anywhere;
+}
+@media(max-width:540px) {
+  #library .board-bar:has(.list-order) {flex-wrap:wrap;row-gap:0}
+  .board-bar:has(.list-order) .switch-board {flex-basis:100%}
+  .list-order {margin-right:auto}
+}

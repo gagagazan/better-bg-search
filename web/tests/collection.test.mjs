@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {changeBoard, checkBoard, textLength, convertBoard, createBoard, countGames, deleteSearch, empty, withReview,
+import {orderedList, changeBoard, checkBoard, textLength, convertBoard, createBoard, countGames, deleteSearch, empty, withReview,
         groupOf, key, listIndex, localCopy, maxGames, mergeBackup, move, parseBackup, renameLists, saveSearch, serialize, tierLabels, tiers} from "../collection.js";
 import {readShareURL, makeShareURL} from "../share.js";
 import {usesPersonal} from "../library-bridge.js";
@@ -393,4 +393,13 @@ test("drafts preserve remote edits, explicit zero and cleared ratings", () => {
     {changes:{rating:undefined},conflicts:["rating"]});
   assert.deepEqual(mergeDraft({title:"A"},{title:"B"},{title:"A",description:"新简介"}),
     {changes:{description:"新简介"},conflicts:[]});
+});
+
+test("list views preserve manual order, stable ties, zero and unrated games", () => {
+  const list = createBoard("list","测试",[1,2,3,4,5,6]);
+  list.reviews = {2:{rating:8},3:{comment:"短评"},4:{rating:0},5:{rating:8},6:{rating:6.5}};
+  assert.deepEqual(orderedList(list,"high").groups,[[2,5,6,4,1,3]]);
+  assert.deepEqual(orderedList(list,"low").groups,[[4,6,2,5,1,3]]);
+  assert.deepEqual(orderedList(list,"reverse").groups,[[6,5,4,3,2,1]]);
+  assert.deepEqual(orderedList(list,"forward").groups,[[1,2,3,4,5,6]]);
 });

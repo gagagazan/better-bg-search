@@ -341,7 +341,68 @@ async function run() {
   assert.deepEqual(errors,[]);
   console.log(browser.browserType().name(), "· 15 scores, graphemes, JSON, shared ratings, private comments, copy/reshare, CSV and XLSX round trips, update by ID, invalid row, clear passed");
 }
-try { await run(); }
+async function longList() {
+  const {page:p} = await session(false);
+  const ids = Array.from({length:321},(_,i) => 9100001+i);
+  await click(p,"#mine");
+  await backup(p);
+  await p.fill("#import-text","清单,BGG ID,评分,短评\n"+ids.map((id,i) =>
+    "长清单,"+id+","+(i === 320 ? "9,好玩 🎲" : i === 0 ? "0," : ",")).join("\n"));
+  await click(p,"#import-paste");
+  await click(p,"#import-lists");
+  await closed(p);
+  const games = p.locator("#library [data-game]");
+  await games.first().waitFor();
+  assert.equal(await games.count(),80);
+  await p.selectOption(".list-order","high");
+  assert.equal(await games.first().getAttribute("data-game"),String(ids.at(-1)));
+  await games.first().hover();
+  await p.waitForSelector("#review-tip:not([hidden])");
+  assert.equal(await p.textContent("#review-tip"),"好玩 🎲");
+  await p.keyboard.press("Escape");
+  assert(await p.isHidden("#review-tip"));
+  const top = await games.first().elementHandle();
+  for (const n of [160,240,320,321]) {
+    await p.locator(".shelf-body").evaluate(el => el.scrollTop = el.scrollHeight);
+    await games.nth(n-1).waitFor();
+  }
+  assert(await top.evaluate(el => el.isConnected));
+  await click(p,"[data-filter-mine]");
+  assert(await p.isVisible("#library"));
+  assert.equal(await games.count(),321);
+  const sorted = [ids.at(-1),...ids.slice(0,-1)];
+  const link = await listShare(p,true);
+  assert.deepEqual((await readShareURL(link)).groups,[sorted]);
+  await backup(p);
+  const csv = await download(p,"#export-csv");
+  assert.deepEqual(csvRows(decodeCSV(csv.buffer).text).slice(1).map(row => +row[1]),sorted);
+  const xlsx = await download(p,"#export-xlsx");
+  const {page:phone} = await session(true);
+  await click(phone,"#mine");
+  await backup(phone);
+  await upload(phone,xlsx);
+  await click(phone,"#import-lists");
+  await closed(phone);
+  await backup(phone);
+  assert.deepEqual((await json(phone)).boards[0].groups,[sorted]);
+  await close(phone);
+  await click(phone,"[data-filter-mine]");
+  await phone.waitForSelector("#library",{state:"hidden"});
+  await phone.close();
+  assert.deepEqual((await json(p)).boards[0].groups,[ids]);
+  await close(p);
+  await p.selectOption(".list-order","forward");
+  assert.equal(await games.first().getAttribute("data-game"),String(ids[0]));
+  await p.goto(link);
+  await p.waitForSelector("#library .read-only");
+  assert.equal(await games.first().getAttribute("data-game"),String(ids.at(-1)));
+  await p.locator(".shelf-body").evaluate(el => el.scrollTop = el.scrollHeight);
+  await games.nth(159).waitFor();
+  await p.close();
+  assert.deepEqual(errors,[]);
+  console.log("321 款清单排序、短评、自动加载、筛选、分享与导出通过");
+}
+try { await longList(); await run(); }
 finally {
   await browser.close();
   server?.closeAllConnections();

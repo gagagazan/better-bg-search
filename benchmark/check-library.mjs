@@ -310,7 +310,7 @@ try {
   assert.equal(await actionText(b),labels[5]);
   const tier = {type:"tier", title:"玩过的游戏", groups:[[a],[],[],[],[],[b],[]],labels,cloudIds:[b]};
   const tierLink = await share(page,tier);
-  assert.equal(await page.textContent('#library [data-action="convert"]'),"转为清单");
+  assert.equal(await page.textContent('#library [data-action="convert"]'),"复制并新建清单");
   await action(page,"convert");
   await page.waitForSelector('#library .bands.list');
   assert.equal(await page.textContent(".switch-board span"),tier.title);
@@ -336,8 +336,8 @@ try {
   await ready(page);
   assert.equal(await page.inputValue("#query"),"@想玩");
   assert.deepEqual(await ids(page,".record"),[a]);
+  assert(await page.isVisible("#library"));
   await query(page,"rp2 120m !x");
-  await page.click("#mine");
   await click(page,'[data-filter-mine="想玩"]');
   await ready(page);
   assert.equal(await page.inputValue("#query"),"rp2 120m !x @想玩");
