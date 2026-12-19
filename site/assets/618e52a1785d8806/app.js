@@ -160,15 +160,17 @@ export function attachLibrary(app) {
     }
     app.resumeSearch();
   }
+  function loadEditor() {
+    return editor ??= import("./library.js").then(module =>
+      instance = module.mountLibrary({...app, resolve, release, decorate, storage}))
+      .catch(error => { editor = null; throw error; });
+  }
   async function run(action, readOnly = false) {
     try {
-      editor ??= import("./library.js").then(module =>
-        instance = module.mountLibrary({...app, resolve, release, decorate, storage}));
-      const [lib,db] = await Promise.all([editor, readOnly ? null : storage()]);
+      const [lib,db] = await Promise.all([loadEditor(), readOnly ? null : storage()]);
       if (db) lib.connect(db);
       await action(lib);
     } catch (error) {
-      if (!instance) editor = null;
       app.error(instance ? error.message : "我的桌游加载失败，请重新加载页面。");
     }
   }
@@ -230,6 +232,7 @@ export function attachLibrary(app) {
     if (e.key === "bbgs-revision" && !vault && hasCards(e.newValue)) restore();
   });
   return {storage, decorate, ready, failed, resolve, resolved, route, prepareQuery,
+    previewImport:async (board,signal) => (await loadEditor()).previewImport(board,signal),
     backup:() => run(lib => lib.backup()),
     leaveShare:() => instance?.leaveShare(), get labels() { return labels; }};
 }
@@ -1650,6 +1653,6 @@ if (!html.hasAttribute("data-wait")) observeCovers();
 if (window.top === window && window.isSecureContext) {
   const context = document.modelContext ?? navigator.modelContext;
   if (context?.registerTool) import("./webmcp.js").then(({register}) => {
-    reportIndex = register(context,{worker,load,failures,urls});
+    reportIndex = register(context,{worker,load,failures,urls,library});
   }).catch(() => { /* An unavailable browser trial must not affect search. */ });
 }
