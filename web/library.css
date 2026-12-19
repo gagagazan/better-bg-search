@@ -192,6 +192,8 @@
   background:radial-gradient(circle at 24px 50%,var(--surface) 6.5px,transparent 7.5px) var(--accent);
 }
 #manage #share-link {margin-top:12px;font-size:14px}
+#manage .share-qr {width:fit-content;cursor:pointer;color:var(--sub)}
+#share-qr {margin:0;width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
 #manage .actions {display:flex;align-items:center;flex-wrap:wrap;margin:14px 0 6px;gap:10px}
 #manage .actions :is(a,button) {min-height:42px;padding:0 14px;border:1px solid var(--rule);border-radius:var(--radius);font-size:14px;font-weight:500}
 .import-games {list-style:none;padding:0;margin:14px 0 0;--size:52px}

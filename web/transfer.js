@@ -1,4 +1,4 @@
-import {countGames, mergeBackup, names, parseBackup, serialize} from "./collection.js";
+import {mergeBackup, names, parseBackup, serialize} from "./collection.js";
 import {escape, icon, number} from "./render.js";
 
 function download(blob, filename) {
@@ -161,24 +161,23 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
   // Resolve covers and count games from exactly what the recipient gets.
   // This keeps pending games out of the image request path as well.
   const snapshot = await readShareURL(url);
-  const canGenerate = fitsQR(url);
-  const scope = snapshot.type === "tier" ? "不含待排游戏" :
-    snapshot.reviews ? "含个人评分，不含短评" : "不含短评";
+  const canQR = fitsQR(url);
   const local = loopback(base.hostname);
   const lan = local || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(base.hostname);
   const box = sheet("分享" + names[board.type],
     '<h3>' + escape(snapshot.title) + '</h3>' +
     (snapshot.description ? '<p class="board-description">' + escape(snapshot.description) + '</p>' : "") +
-    '<p class="note">' + number(countGames(snapshot)) + ' 款 · 只读副本 · ' + scope + '</p>' +
     (lan ? '<p class="warning">' + (local ? "这是本机地址。要让手机扫码，请从局域网地址打开再分享。" :
       "这是局域网地址。接收者需要能访问同一网络。") + '</p>' : '') +
     '<input id="share-link" readonly aria-label="分享链接" spellcheck="false">' +
     '<div class="actions"><button id="share-copy" class="primary">复制链接</button>' +
-    '<button id="share-image"' + (canGenerate ? '' : ' disabled') + '>生成图片</button>' +
+    '<button id="share-image">生成图片</button>' +
     '<a id="save-image" hidden>保存图片</a><button id="send-image" hidden>分享图片</button></div>' +
-    '<p class="feedback" role="status"></p><p id="cover-note" class="note" role="status" hidden></p><div id="picture"></div>' +
-    (canGenerate ? '<p class="note">图片上的二维码和复制的链接指向同一份内容。</p>' :
-      '<p class="warning">链接太长，放不进一个二维码。请直接复制链接，或减少桌游数量后再生成图片。</p>'));
+    (canQR ? '<label class="share-qr"><input type="checkbox" id="share-qr" checked>图片带二维码</label>' :
+      '<p class="note">链接太长，图片将不带二维码。</p>') +
+    '<p class="feedback" role="status"></p><p id="cover-note" class="note" role="status" hidden></p><div id="picture"></div>');
+  const qr = box.querySelector("#share-qr");
+  const picture = box.querySelector("#picture");
   const link = box.querySelector("#share-link"), status = box.querySelector(".feedback");
   link.value = url;
   link.onclick = () => link.select();
@@ -195,12 +194,20 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
     if (object) URL.revokeObjectURL(object);
   }, {once:true});
   generate.onclick = guard(async () => {
+    const includeQR = !!qr?.checked;
+    if (qr) qr.disabled = true;
     generate.disabled = true;
+    save.hidden = share.hidden = note.hidden = true;
+    share.onclick = null;
+    save.removeAttribute("href");
+    picture.replaceChildren();
+    if (object) URL.revokeObjectURL(object);
+    object = null;
     status.textContent = "正在生成图片…";
     let blob, covers;
     try {
       blob = await renderShareImage(snapshot, await games(snapshot), url, {
-        signal,
+        signal, includeQR,
         onCovers: result => { covers = result; },
         onProgress(done,total) {
           if (total > 12 && done % 4 === 0) status.textContent = "正在加载封面 " + done + " / " + total;
@@ -212,6 +219,8 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
     } finally {
       status.textContent = "";
       generate.disabled = false;
+      if (qr) qr.disabled = false;
+      if (!blob) generate.hidden = false;
     }
     if (signal.aborted || !dialog.open || !box.isConnected) return;
     const missing = covers.total - covers.loaded;
@@ -219,17 +228,13 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
     note.textContent = missing ? number(missing) + " 款暂无可用封面，已用名称代替。" : "";
     generate.hidden = !covers.failed;
     if (covers.failed) generate.textContent = "重新生成";
-    if (object) URL.revokeObjectURL(object);
     object = URL.createObjectURL(blob);
     const name = board.title.replace(/[\\/:*?"<>|]/g,"_").slice(0,64) + ".png";
-    const picture = box.querySelector("#picture");
-    picture.innerHTML = '<img alt="含分享二维码的' + names[board.type] + '预览">';
+    picture.innerHTML = '<img alt="' + (includeQR ? "带二维码的" : "无二维码的") + names[board.type] + '预览">';
     save.hidden = false;
     save.href = object;
     save.download = name;
     picture.querySelector("img").src = object;
-    share.hidden = true;
-    share.onclick = null;
     if (navigator.canShare && navigator.share && typeof File !== "undefined") {
       const payload = {files:[new File([blob],name,{type:"image/png"})]};
       if (navigator.canShare(payload)) {
@@ -241,4 +246,7 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
       }
     }
   });
+  if (qr) qr.onchange = () => {
+    if (object) generate.onclick();
+  };
 }

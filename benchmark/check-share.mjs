@@ -69,6 +69,12 @@ try {
     await window.sharing.renderShareImage(board, new Map(), url);
   }), /二维码/);
   assert.deepEqual(fetched, ["/share.js"]);
+  assert.equal(await page.evaluate(async () => {
+    const board = {type:"list", title:"长清单",groups:[Array.from({length:911},(_,i)=>300000+i)]};
+    const url = await window.sharing.makeShareURL(board);
+    const png = await window.sharing.renderShareImage(board,new Map(),url,{includeQR:false});
+    return png.type;
+  }), "image/png");
   const games = ids.map((id, i) => [id,{title:titles[i],id,cover:i === 1 ? "/art.png" :
     i === 0 ? "https://covers.invalid/blocked.png" : undefined}]);
   games.push([pending,{title:"待排保密游戏",cover:"https://covers.invalid/private.png"}]);

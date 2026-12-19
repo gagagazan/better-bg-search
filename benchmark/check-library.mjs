@@ -68,15 +68,45 @@ async function clipboard(page,selector) {
   return page.evaluate(()=>window.testCopy);
 }
 async function share(page, expected) {
+  await page.evaluate(() => {
+    Object.defineProperties(navigator, {
+      canShare:{configurable:true,value:() => true},
+      share:{configurable:true,value:async ({files}) => { window.sentImage = files[0]; }},
+    });
+  });
   await action(page,"share");
   const link = await clipboard(page,"#share-copy");
   assert.equal(link,await page.inputValue("#share-link"));
   assert.deepEqual(await readShareURL(link),expected);
   assert.ok(!link.includes("q="));
+  assert.ok(await page.isChecked("#share-qr"));
   await page.click("#share-image");
   await page.waitForSelector("#picture img",{timeout:12000});
   const png = await download(page,"#save-image");
   assert.equal(png.toString("hex",0,8),"89504e470d0a1a0a");
+  const hasQR = () => page.locator("#picture img").evaluate(async img => {
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = 300;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img,0,0);
+    const data = ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    return data.some((v,i) => i%4 === 0 && v === 21 && data[i+1] === 20 && data[i+2] === 17);
+  });
+  assert.equal(await hasQR(),true);
+  await page.uncheck("#share-qr");
+  await page.waitForSelector('#picture img[alt^="无二维码"]',{timeout:12000});
+  assert.equal(await hasQR(),false);
+  const plain = await download(page,"#save-image");
+  assert.ok(!plain.equals(png));
+  await page.click("#send-image");
+  const sent = await page.evaluate(async () => Array.from(new Uint8Array(await window.sentImage.arrayBuffer())));
+  assert.ok(Buffer.from(sent).equals(plain));
+  assert.equal(await clipboard(page,"#share-copy"),link);
+  await page.check("#share-qr");
+  await page.waitForSelector('#picture img[alt^="带二维码"]',{timeout:12000});
+  assert.equal(await hasQR(),true);
   await sheetClose(page);
   return link;
 }

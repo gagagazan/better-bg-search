@@ -344,7 +344,7 @@ export function mountLibrary(app) {
       (!game ? ' data-status="' + status + '"' : "") +
       (game ? "" : ' data-resolving') + '>' +
       '<span class="book-pic"' + info + '><span>' + escape(initials(title)) + '</span>' +
-      (cloud ? '<i class="cloud-badge" title="云评 · 只看过规则，没实际玩过">' + icon("cloud") + '</i>' : "") + '</span>' +
+      (cloud ? '<i class="cloud-badge" title="云评">' + icon("cloud") + '</i>' : "") + '</span>' +
       '<span class="book-name">' + escape(title) + '</span>' + annotation + '</button>';
   }
 
@@ -391,7 +391,7 @@ export function mountLibrary(app) {
     const clouds = new Set(board?.cloudIds);
     const description = !tier && board?.description ? '<p class="board-description">' + escape(board.description) + '</p>' : "";
     const marks = (shared && board.reviews ? '<span>' + icon("star") + '清单作者评分</span>' : "") +
-      (clouds.size ? '<span>' + icon("cloud") + '云评 · 只看过规则，没实际玩过</span>' : "");
+      (clouds.size ? '<span>' + icon("cloud") + '云评</span>' : "");
     const legend = marks ? '<p class="board-legend">' + marks + '</p>' : "";
     const heading = i => {
       const rank = escape(ranks[i]);

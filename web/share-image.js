@@ -151,9 +151,10 @@ function lines(ctx, title, font, width, limit = Infinity, id) {
 function header(ctx, board, count, qr, measure = false) {
   // Very dense codes need their own row for reliable scans of long posters.
   const right = ctx.canvas.width - EDGE;
-  const stacked = ctx.canvas.width > 1200;
-  const scale = stacked ? 8 : Math.max(qr.size > 100 ? 4 : 3, Math.round(242 / (qr.size + 8)));
-  const side = (qr.size + 8) * scale, width = right - EDGE - (stacked ? 0 : side + 40);
+  const stacked = qr && ctx.canvas.width > 1200;
+  const scale = !qr ? 0 : stacked ? 8 : Math.max(qr.size > 100 ? 4 : 3, Math.round(242 / (qr.size + 8)));
+  const side = qr ? (qr.size + 8) * scale : 0;
+  const width = right - EDGE - (qr && !stacked ? side + 40 : 0);
   const size = Math.min(74, Math.max(38, Math.floor(2 * width / [...board.title].length)));
   const font = "900 " + size + "px " + SONG;
   const title = lines(ctx, board.title, font, width);
@@ -167,7 +168,7 @@ function header(ctx, board, count, qr, measure = false) {
   const noteHeight = description.length ? 15 + description.length * noteLeading : 0;
   const hasCloud = board.cloudIds?.length;
   const content = 136 + titleHeight + noteHeight + (hasCloud ? 54 : 0);
-  const height = Math.max(content, stacked ? 0 : side + 39);
+  const height = Math.max(content, qr && !stacked ? side + 39 : 0);
   const bottom = EDGE + height + 38 + (stacked ? side + 76 : 0);
   if (measure) return bottom;
   const y = EDGE + Math.round((height - content) / 2);
@@ -187,12 +188,14 @@ function header(ctx, board, count, qr, measure = false) {
   }
   if (hasCloud) {
     cloud(ctx, EDGE + 18, metaY + 54, 35);
-    text(ctx, "云评 · 只看过规则，没实际玩过", EDGE + 53, metaY + 54, "26px " + UI, INKS[4]);
+    text(ctx, "云评", EDGE + 53, metaY + 54, "26px " + UI, INKS[4]);
   }
-  const codeX = stacked ? Math.round((ctx.canvas.width - side) / 2) : right - side;
-  const codeY = EDGE + (stacked ? height + 37 : Math.round((height - side - 39) / 2));
-  drawQR(ctx, qr, codeX, codeY, scale);
-  text(ctx, "扫码查看" + kind, codeX + side / 2, codeY + side + 25, "23px " + UI, SUB, "center");
+  if (qr) {
+    const codeX = stacked ? Math.round((ctx.canvas.width - side) / 2) : right - side;
+    const codeY = EDGE + (stacked ? height + 37 : Math.round((height - side - 39) / 2));
+    drawQR(ctx, qr, codeX, codeY, scale);
+    text(ctx, "扫码查看" + kind, codeX + side / 2, codeY + side + 25, "23px " + UI, SUB, "center");
+  }
   rule(ctx, EDGE, bottom, right - EDGE, INK, 3);
   return bottom;
 }
@@ -332,10 +335,10 @@ function body(ctx, top, board, games, plan, withCovers) {
 
 export async function render(board, games, url, options) {
   options.signal?.throwIfAborted();
-  const qr = makeQR(url);
+  const qr = options.includeQR === false ? null : makeQR(url);
   const ids = board.groups.flat();
   const canvas = document.createElement("canvas");
-  canvas.width = qr.size > 145 || ids.length > 450 ? 1800 : 1200;
+  canvas.width = qr?.size > 145 || ids.length > 450 ? 1800 : 1200;
   const plan = layout(board, ids.length, canvas.width);
   const ctx = canvas.getContext("2d", {alpha:false});
   if (!ctx) throw new Error(IMAGE_ERROR);
