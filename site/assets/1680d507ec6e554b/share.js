@@ -376,7 +376,7 @@ export const fitsQR = url => String(url).length <= 2953;
 
 export async function renderShareImage(board, games, url, options = {}) {
   const target = String(url);
-  if (!fitsQR(target)) throw new Error("链接太长，无法放进一个二维码。请改用链接分享，或减少桌游数量。");
+  if (options.includeQR !== false && !fitsQR(target)) throw new Error("链接太长，无法放进一个二维码。请改用链接分享，或减少桌游数量。");
   // Freeze the contents at the click, even if a user changes the open board
   // while the separate image and QR modules load.
   const copy = snapshot(board);
