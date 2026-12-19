@@ -66,9 +66,10 @@ const hasReview = (page,id) => page.waitForSelector('[data-game="' + id + '"] .b
 async function listShare(page, rated) {
   await click(page,"[data-action=share]");
   const link = await page.inputValue("#manage[open] #share-link");
-  const note = page.locator("#manage[open] .note").filter({hasText:"不含短评"});
-  assert(await note.isVisible());
-  assert.equal((await note.textContent()).includes("含个人评分"),rated);
+  assert.doesNotMatch(await page.innerText("#manage[open]"), /只读副本|不含短评/);
+  const reviews = Object.values((await readShareURL(link)).reviews ?? {});
+  assert.equal(reviews.some(review => Number.isFinite(review.rating)), rated);
+  assert.ok(reviews.every(review => !("comment" in review)));
   await close(page);
   return link;
 }
