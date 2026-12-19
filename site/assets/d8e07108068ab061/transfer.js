@@ -98,7 +98,7 @@ export function backup(services) {
       const boards = chosen ? data.boards.filter(b => b.type === "list" && (chosen === "all" || b.id === chosen)) : [];
       if (chosen && !boards.length) throw new Error("清单已变动，请重新选择。");
       const {exportTable} = await import("./sheet-actions.js");
-      const {blob,name} = await exportTable(boards,format,services.catalog);
+      const {blob,name} = await exportTable(boards.map(services.ordered),format,services.catalog);
       if (active()) download(blob,name);
     });
   }

@@ -383,3 +383,16 @@ export function mergeBackup(local, incoming) {
   return {data:{boards,searches}, copies, newBoards:boards.length-local.boards.length,
     newSearches:additions.length, searchCopies, skippedSearches};
 }
+
+// Keep manual order intact for dragging and backups. Stable ties follow it too.
+export function orderedList(board, mode) {
+  if (board?.type !== "list" || !["reverse","high","low"].includes(mode)) return board;
+  const ids = board.groups[0].slice();
+  if (mode === "reverse") ids.reverse();
+  else ids.sort((a,b) => {
+    const x = board.reviews?.[a]?.rating, y = board.reviews?.[b]?.rating;
+    if (x === undefined || y === undefined) return Number(x === undefined) - Number(y === undefined);
+    return mode === "high" ? y-x : x-y;
+  });
+  return {...board,groups:[ids]};
+}
