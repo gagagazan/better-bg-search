@@ -182,7 +182,7 @@ export function mountLibrary(app) {
     else if (mobile.matches) panel.querySelector("button")?.focus({preventScroll:true});
   }
   function close(returnFocus = true) {
-    stopTouch();
+    stopDrag();
     hideTip();
     more?.disconnect();
     if (shared) {
@@ -340,7 +340,7 @@ export function mountLibrary(app) {
     const status = (cloud ? "，云评" : "") + (scored ? (shared ? "，清单作者评分 " : "，我的评分 ") + review.rating + " 分" : "") +
       (review?.comment ? "，有短评" : "");
     return '<button class="game-tile" data-id="' + id + '" data-game="' + id + '" draggable="' +
-      manual + '"' + (review?.comment ? ' data-comment' : ' title="' + escape(title) + '"') + ' aria-label="' + escape(title) + status + '"' +
+      (manual && tab === "list") + '"' + (manual ? ' data-movable' : '') + (review?.comment ? ' data-comment' : ' title="' + escape(title) + '"') + ' aria-label="' + escape(title) + status + '"' +
       (!game ? ' data-status="' + status + '"' : "") +
       (game ? "" : ' data-resolving') + '>' +
       '<span class="book-pic"' + info + '><span>' + escape(initials(title)) + '</span>' +
@@ -426,7 +426,7 @@ export function mountLibrary(app) {
   function draw(reset = false) {
     syncControls();
     if (panel.hidden) return;
-    stopTouch();
+    stopDrag();
     const epoch = ++drawID;
     hideTip();
     more?.disconnect();
@@ -626,6 +626,11 @@ export function mountLibrary(app) {
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.isComposing || document.querySelector("dialog[open]") ||
         !get("popup").hidden || !get("suggestions").hidden || !get("variants").hidden) return;
+    if (drag?.ghost) {
+      event.preventDefault();
+      stopDrag();
+      return;
+    }
     if (tipTile) return hideTip();
     if (!panel.hidden) close();
     else if (target) open(target.type);
@@ -655,7 +660,7 @@ export function mountLibrary(app) {
   panel.ondragstart = event => {
     const tile = event.target.closest("[data-game]");
     hideTip();
-    if (!manual || !tile) return event.preventDefault();
+    if (!manual || !tile?.draggable) return event.preventDefault();
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData(gameType,tile.dataset.game);
   };
@@ -675,26 +680,27 @@ export function mountLibrary(app) {
     highlight(null);
     mine.classList.remove("over");
   });
-  // Pointer dragging on touch screens starts on the cover. The caption,
-  // whitespace and lane labels remain scrollable. A tap always opens the menu.
-  let touch;
-  function stopTouch() {
-    if (!touch) return;
-    cancelAnimationFrame(touch.frame);
-    touch.ghost?.remove();
-    touch = null;
+  // Tier moves stay in the page even when native HTML drag is unavailable.
+  // On touch screens only covers start a drag, leaving captions scrollable.
+  let drag;
+  function stopDrag() {
+    if (!drag) return;
+    cancelAnimationFrame(drag.frame);
+    drag.ghost?.remove();
+    if (drag.tile.hasPointerCapture(drag.id)) drag.tile.releasePointerCapture(drag.id);
+    drag = null;
     highlight(null);
   }
-  window.addEventListener("blur",stopTouch);
+  window.addEventListener("blur",stopDrag);
   panel.onlostpointercapture = event => {
     // On touch, the inner cover first yields implicit capture to its tile.
-    if (event.pointerId === touch?.id && event.target === touch.tile) stopTouch();
+    if (event.pointerId === drag?.id && event.target === drag.tile) stopDrag();
   };
   // Holding still near the edge should let a game travel between the first
   // tier and a waiting list several screens away. The footer covers the
   // bottom of the scroll area, so use its visible edge as the boundary.
-  function scrollTouch(now) {
-    const t = touch;
+  function scrollDrag(now) {
+    const t = drag;
     if (!t?.ghost) return;
     t.frame = 0;
     const top = t.body.getBoundingClientRect().top;
@@ -707,45 +713,51 @@ export function mountLibrary(app) {
     if (before === t.body.scrollTop) return;
     t.time = now;
     highlight(document.elementFromPoint(t.cx,t.cy),t.cx);
-    t.frame = requestAnimationFrame(scrollTouch);
+    t.frame = requestAnimationFrame(scrollDrag);
   }
   panel.onpointerdown = event => {
-    const tile = event.target.closest(".book-pic")?.closest("[data-game]");
-    if (!tile || !manual || !event.isPrimary || event.pointerType === "mouse") return;
-    stopTouch();
-    touch = {tile, id:event.pointerId, x:event.clientX, y:event.clientY};
+    const mouse = event.pointerType === "mouse";
+    if (!manual || !event.isPrimary || event.button !== 0 || (mouse && tab !== "tier")) return;
+    const tile = (mouse ? event.target : event.target.closest(".book-pic"))?.closest("[data-game]");
+    if (!tile) return;
+    stopDrag();
+    if (mouse) tile.setPointerCapture(event.pointerId);
+    drag = {tile, id:event.pointerId, x:event.clientX, y:event.clientY, mouse};
   };
   panel.onpointermove = event => {
-    if (touch?.id !== event.pointerId) return;
+    if (drag?.id !== event.pointerId) return;
+    if (drag.mouse && !(event.buttons & 1)) return stopDrag();
     const x = event.clientX, y = event.clientY;
-    if (!touch.ghost) {
-      if (Math.hypot(x-touch.x,y-touch.y) < 8) return;
-      touch.tile.setPointerCapture(touch.id);
-      const ghost = touch.tile.querySelector(".book-pic").cloneNode(true);
+    if (!drag.ghost) {
+      if (Math.hypot(x-drag.x,y-drag.y) < 8) return;
+      if (!drag.mouse) drag.tile.setPointerCapture(drag.id);
+      const ghost = drag.tile.querySelector(".book-pic").cloneNode(true);
       ghost.classList.add("floating-pic");
       document.body.append(ghost);
-      touch.ghost = ghost;
-      touch.body = panel.querySelector(".shelf-body");
-      touch.foot = panel.querySelector(".shelf-foot");
+      drag.ghost = ghost;
+      drag.body = panel.querySelector(".shelf-body");
+      drag.foot = panel.querySelector(".shelf-foot");
     }
-    touch.ghost.style.transform = "translate(" + (x-26) + "px," + (y-64) + "px)";
+    drag.ghost.style.transform = "translate(" + (x-26) + "px," + (y-(drag.mouse ? 26 : 64)) + "px)";
     highlight(document.elementFromPoint(x,y),x);
-    touch.cx = x;
-    touch.cy = y;
-    if (!touch.frame) {
-      touch.time = performance.now();
-      touch.frame = requestAnimationFrame(scrollTouch);
+    drag.cx = x;
+    drag.cy = y;
+    if (!drag.frame) {
+      drag.time = performance.now();
+      drag.frame = requestAnimationFrame(scrollDrag);
     }
   };
   panel.onpointerup = panel.onpointercancel = guard(event => {
-    if (touch?.id !== event.pointerId) return;
-    const {tile,ghost} = touch;
-    stopTouch();
+    if (drag?.id !== event.pointerId) return;
+    const {tile,ghost} = drag;
+    stopDrag();
     if (!ghost || event.type === "pointercancel") return;
     const cancel = e => { e.stopImmediatePropagation(); e.preventDefault(); };
     tile.addEventListener("click",cancel,{capture:true,once:true});
     setTimeout(() => tile.removeEventListener("click",cancel,true),400);
-    highlight(document.elementFromPoint(event.clientX,event.clientY),event.clientX);
+    const hit = document.elementFromPoint(event.clientX,event.clientY);
+    if (event.pointerType === "mouse" && mine.contains(hit)) return quick(+tile.dataset.game);
+    highlight(hit,event.clientX);
     return drop(+tile.dataset.game);
   });
 

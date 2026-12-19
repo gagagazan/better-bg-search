@@ -80,9 +80,9 @@
   width:var(--cell);display:flex;flex-direction:column;gap:3px;align-self:flex-start;
   user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
 }
-.game-tile[draggable=true] {cursor:grab}
-.game-tile[draggable=true]:active {cursor:grabbing}
-.game-tile[draggable=true] .book-pic {touch-action:none}
+.game-tile[data-movable] {cursor:grab}
+.game-tile[data-movable]:active {cursor:grabbing}
+.game-tile[data-movable] .book-pic {touch-action:none}
 .book-pic {
   display:grid;position:relative;place-items:center;width:var(--size);height:var(--size);
   background:var(--tint);color:var(--accent);font:500 23px/1 var(--roman);

@@ -250,7 +250,20 @@ try {
   assert.deepEqual(await ids(page,'[data-group="6"] [data-game]'),order);
   assert.equal(await page.locator('[data-group="6"] .cloud-badge').count(),1);
   assert.equal(await page.textContent('[data-group="5"] h3'),"论外");
-  await page.locator('[data-game="'+a+'"]').dragTo(page.locator('[data-group="0"]'));
+  // Reordering a tier must work even if the browser cancels native drag.
+  await page.evaluate(() => document.querySelector("#library").addEventListener("dragstart", e => {
+    if (e.target.closest(".tier [data-game]")) e.preventDefault();
+  },true));
+  const cover = page.locator('[data-game="'+a+'"] .book-pic');
+  await cover.hover();
+  await page.mouse.down();
+  await page.locator('[data-group="0"]').hover();
+  await page.waitForSelector(".floating-pic");
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  assert.equal(await page.locator(".floating-pic,.band.over,.game-tile.insert").count(),0);
+  assert.deepEqual(await ids(page,'[data-group="6"] [data-game]'),order);
+  await cover.dragTo(page.locator('[data-group="0"]'));
   await page.waitForSelector('[data-group="0"] [data-game]');
   await page.click('[data-game="'+b+'"]');
   await page.click('[data-rank="1"]');
