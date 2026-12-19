@@ -91,7 +91,9 @@ npm run preview
 
 自己搭建时，先在仓库里准备好独立的 `pages` 分支和首份正式站点。创建 Pages 项目时选择 [Git 集成](https://developers.cloudflare.com/pages/configuration/git-integration/github-integration/)，生产分支选 `pages`，构建命令留空，输出目录填 `site`，关闭其他分支的预览部署。要用自己的域名，按 [Pages 自定义域名指南](https://developers.cloudflare.com/pages/configuration/custom-domains/) 绑定。
 
-推送到 `main` 后，[GitHub Actions](../.github/workflows/pages.yml) 先跑测试，再从 `pages` 分支的 `site/` 读取已发布的索引，核对分段、文件哈希和条目数，然后用 `main` 的源码构建新页面。只有产物变化时才会提交到 `pages`。测试或校验失败会保留当前站点。工作流不采集数据，也不需要 BGG 或 Cloudflare 令牌。
+面向 `main` 的 PR 和推送到 `main` 的提交都会运行[快检查和 Chromium 回归](../benchmark/README.md#提交前和-ci)。PR 只跑检查。推送到 `main` 或在该分支手动运行 [GitHub Actions](../.github/workflows/pages.yml) 时，检查通过后才会进入发布步骤。
+
+发布时从 `pages` 分支的 `site/` 读取已发布的索引，核对分段、文件哈希和条目数，用 `main` 的源码构建新页面。构建脚本会从产物加载模块并试运行一次清单导入预览，成功后才替换输出目录。只有产物变化时才会提交到 `pages`。工作流不采集数据，也不需要 BGG 或 Cloudflare 令牌。
 
 本机复现见[用正式站的索引](#用正式站的索引)。`--from-site` 只接受页面与索引同站托管、未设置自有封面图床的正式构建。切换到 R2 或自有图床时，需从本地快照构建，并相应调整上述工作流。
 

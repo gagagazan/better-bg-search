@@ -272,6 +272,8 @@ export function mountLibrary(app) {
       }).join("") + '</ol><div class="actions import-actions">' +
       (count ? '<small>短评不会随清单分享</small>' : '') +
       '<button data-cancel>取消</button><button class="primary">保存清单</button></div>');
+    // This draft creates a new list. Its merge reads the latest vault only on confirmation.
+    body.dataset.independentDraft = "";
     const actions = body.querySelector(".import-actions"), save = actions.querySelector(".primary");
     body.after(actions);
     const covers = coverObserver(body);
@@ -657,7 +659,7 @@ export function mountLibrary(app) {
     }
     if (!shared) draw();
     if (external) {
-      if (dialog.open && !dialog.querySelector("form")) dialog.close();
+      if (dialog.open && !dialog.querySelector("form, [data-independent-draft]")) dialog.close();
       flash("本机资料已在另一个页面更新");
     }
   }

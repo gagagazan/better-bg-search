@@ -1,8 +1,9 @@
+import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {existsSync, realpathSync} from "node:fs";
 import {mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from "node:fs/promises";
 import {join} from "node:path";
-import {fileURLToPath} from "node:url";
+import {fileURLToPath, pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
 import {brotliCompressSync, constants} from "node:zlib";
 import {hash} from "./serve.mjs";
@@ -13,6 +14,26 @@ import {pairs, simplified, simplifiedTitle} from "./han.js";
 import {cards, number} from "./render.js";
 import {restoreIndex} from "./site-index.mjs";
 import {trialTags} from "./origin-trials.mjs";
+
+// Exercise the lazy import from the files we are about to publish. Source
+// imports alone cannot detect a module omitted from the asset list.
+async function verifyListImport(directory, top, meta, terms) {
+  const load = name => import(pathToFileURL(join(directory,name)));
+  const [{toolsFor},{queryCatalog},{Search}] = await Promise.all(
+    ["webmcp.js","agent-catalog.js","engine.js"].map(load));
+  const index = new Search(top,meta,terms);
+  const drafts = [], id = top.id[0], comment = "开局\n🎲";
+  assert.ok(id > 0,"首段目录没有可用于验证导入的游戏");
+  const tools = toolsFor(job=>queryCatalog(index,job),"https://example.org/",draft=>drafts.push(draft));
+  const prepare = tools.find(tool=>tool.name === "bbgs_prepare_list_import");
+  assert.ok(prepare,"缺少 bbgs_prepare_list_import");
+  const result = await prepare.execute({title:"周末",games:[{id,comment}]});
+  assert.equal(result.previewOpened,true,"bbgs_prepare_list_import " + (result.error || "未打开预览"));
+  assert.equal(result.saved,false);
+  assert.equal(drafts.length,1);
+  assert.deepEqual(drafts[0].groups,[[id]]);
+  assert.equal(drafts[0].reviews[id].comment,comment);
+}
 
 // Local builds can supply an alternate offline exporter. The CLI always uses
 // the bundled one and never executes code named by a catalog or site.
@@ -279,6 +300,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       '<p>页面不存在。<a href="/">返回更好的桌游检索</a></p></html>\n');
     await writeFile(join(site, "llms.txt"), await source("llms.txt"));
     await writeFile(join(site, "_headers"), headers.replace("{{prefix}}",prefix));
+    await verifyListImport(join(site,"assets",prefix),top,meta,terms);
     await replace(site, output);
     await writeFile(join(".benchmark", "web-" + (args.sample ? "sample" : args.preview ? "preview" : "dist") + ".json"),
       JSON.stringify({meta, sizes, urls}, null, 2));

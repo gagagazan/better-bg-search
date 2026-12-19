@@ -9,6 +9,29 @@
 | 真实目录浏览器回归 | 本地 BGG 快照、`npm ci` 和 Chromium | 交互回归和个人目录基准 |
 | 固定样本性能对比 | 排名文件、BGG 令牌、`npm ci` 和 Chromium | 采集固定样本，对比静态索引和压缩 SQLite |
 
+## 提交前和 CI
+
+已安装 Git、Python 3.11+ 和 Node.js 24 时，可以在仓库根目录启用提交检查。先确认没有在用其他 Git 钩子，已有钩子时把 `npm run check:fast` 接到原来的 pre-commit 即可。
+
+~~~sh
+git config --local core.hooksPath .githooks
+npm run check:fast
+~~~
+
+快检查只读 **Git 暂存区**，会在临时副本里查找误加的数据和常见凭据，核对空白、源码语法并运行 `npm test`。修好后记得重新暂存。只想检查工作区代码时直接用 `npm test`。
+
+PR 和 `main` 共用这套检查，再用 Chromium 测试离线演示。复跑时需要 Brotli 和浏览器依赖。
+
+~~~sh
+npm ci --ignore-scripts
+npx playwright install --only-shell chromium
+npm run check:browser
+~~~
+
+浏览器回归会重建 `.benchmark/pages-demo/`，覆盖检索、清单、夯拉榜、分享、随机抽取、跨页导入和表格读写。WebMCP 只模拟工具注册，预览和本地保存走真实页面。
+
+已发布的备份、分享链接和清单表格分别在 `web/tests/collection.test.mjs`、`share.test.mjs` 和 `published-tables.mjs` 留有固定样本。版本升级时追加新样本，保留旧文件。快检查会核对这三项测试确实运行，修改用例名时一并核对 `tools/check.py`。
+
 ## 手头没有 BGG 数据时
 
 在没有 BGG 账号、令牌或真实数据快照的机器上，可以在项目根目录直接运行下面两条命令。

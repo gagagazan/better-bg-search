@@ -5,9 +5,11 @@ import {serve} from "../web/serve.mjs";
 import {parseBackup, ratingSteps} from "../web/collection.js";
 import {readShareURL} from "../web/share.js";
 import {csvRows, decodeCSV} from "../web/list-table.js";
+import {oldCSV,oldXLSX,expectedList} from "../web/tests/published-tables.mjs";
 
-const server = process.env.BBGS_SITE ? null : await serve("dist");
-const base = process.env.BBGS_SITE || "http://127.0.0.1:" + server.address().port + "/";
+const remote = process.argv[2] ? null : process.env.BBGS_SITE;
+const server = remote ? null : await serve(process.argv[2] || "dist");
+const base = remote || "http://127.0.0.1:" + server.address().port + "/";
 const browser = await uiBrowser(), errors = [];
 const description = "每周五人局🎲\n👩🏽‍🚀e\u0301".repeat(31) + "棋";
 const note = '=这是一句“短评”, "双引号" 👩🏽‍🚀\n<标记> & e\u0301 _x000D_ 🎲';
@@ -17,8 +19,8 @@ const close = page => click(page,"#manage[open] .close");
 const backup = page => click(page,'#library [data-action="backup"]');
 const closed = page => page.waitForSelector("#manage",{state:"hidden"});
 const upload = (page,file) => page.setInputFiles('#manage[open] input[type="file"]',file);
-async function session(mobile, agent = false) {
-  const page = await browser.newPage({viewport:mobile ? {width:390,height:844} : {width:1366,height:850},
+async function session(mobile, agent = false, context) {
+  const page = context ? await context.newPage() : await browser.newPage({viewport:mobile ? {width:390,height:844} : {width:1366,height:850},
     isMobile:mobile, hasTouch:mobile, reducedMotion:"reduce"});
   page.setDefaultTimeout(8000);
   // Exercise the registered callbacks without requiring trial tokens on localhost.
@@ -106,7 +108,7 @@ async function agentPreview() {
     await closed(page);
   };
   const result = await preview(comment);
-  assert.equal(result.previewOpened,true);
+  assert.equal(result.previewOpened,true,result.error);
   assert.equal(result.saved,false);
   assert.equal(await page.textContent(".import-games p"),comment);
   assert.equal(await page.locator(".import-games .book-pic").count(),1);
@@ -134,9 +136,68 @@ async function agentPreview() {
   assert(!requests.some(url=>/\/(sheet-actions|list-table|xlsx|table-zip)\.js$/.test(url)));
   await page.close();
 }
+async function concurrentImport(confirm) {
+  const context = await browser.newContext();
+  try {
+    const {page:a} = await session(false,true,context);
+    const {page:b} = await session(false,true,context);
+    // The first visit to the library starts listening for external updates.
+    await click(a,"#mine");
+    await click(a,'#library [data-action="close"]');
+    const id = Number(await a.locator("#results [data-id]").first().getAttribute("data-id"));
+    for (const [page,text] of [[a,"未保存甲"],[b,"已确认乙"]]) {
+      await page.waitForFunction(()=>window.tools.bbgs_prepare_list_import);
+      const result = await page.evaluate(args=>window.tools.bbgs_prepare_list_import(args),
+        {title:"周末",games:[{id,comment:text}]});
+      assert.equal(result.previewOpened,true,result.error);
+    }
+    await click(b,".import-actions .primary");
+    await hasReview(b,id);
+    await a.waitForFunction(()=>document.querySelector("#saved-note").textContent.includes("另一个页面"));
+    assert.equal(await a.locator("#manage[open]").count(),1,"另一页保存时应保留尚未确认的导入预览");
+    assert.equal(await a.textContent(".import-games p"),"未保存甲");
+    await backup(b);
+    const rows = async () => (await json(b)).boards.map(board=>[board.title,board.reviews[id].comment]);
+    const saved = [["周末","已确认乙"]];
+    assert.deepEqual(await rows(),saved);
+    await click(a,confirm ? ".import-actions .primary" : ".import-actions [data-cancel]");
+    await closed(a);
+    if (confirm) {
+      // Unlike a new draft, B's open backup is tied to an older snapshot.
+      await closed(b);
+      await backup(b);
+      saved.push(["周末（2）","未保存甲"]);
+    }
+    assert.deepEqual(await rows(),saved);
+  } finally { await context.close(); }
+}
+
+async function publishedTables() {
+  for (const [name,buffer] of [["旧清单.csv",Buffer.from(oldCSV)],["旧清单.xlsx",oldXLSX]]) {
+    const {page} = await session(false);
+    await click(page,"#mine");
+    await backup(page);
+    await upload(page,{name,buffer,mimeType:"application/octet-stream"});
+    await click(page,"#import-lists");
+    await closed(page);
+    await backup(page);
+    const {boards} = await json(page);
+    assert.deepEqual(boards.map(({id,...board})=>board),[expectedList],name);
+    await page.close();
+  }
+}
+
 async function run() {
+  await concurrentImport(true);
+  await concurrentImport(false);
+  await publishedTables();
+  console.log("跨页预览、取消、同名另存及旧版 CSV / XLSX 导入通过");
   await agentPreview();
   const {page,requests} = await session(false);
+  const first = await page.locator("#results [data-id]").first().getAttribute("data-id");
+  await page.fill("#query","id:" + first);
+  await page.waitForFunction(()=>document.querySelectorAll("#results .record").length === 1);
+  assert.equal(await page.locator("#results [data-id]").first().getAttribute("data-id"),first);
   await click(page,".quick");
   await click(page,"[data-create=list]");
   await page.fill("#board-name","常玩 🎲");

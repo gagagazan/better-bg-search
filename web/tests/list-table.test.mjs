@@ -6,6 +6,7 @@ import {csvFile, csvRows, decodeCSV, headers, importLists, readLists, tableRows}
 import {exportTable, readTable} from "../sheet-actions.js";
 import {xlsxFile} from "../xlsx.js";
 import {unzip, zip} from "../table-zip.js";
+import {oldCSV,oldXLSX,expectedList} from "./published-tables.mjs";
 
 const names = new Map([[1,{name:"The Game",display:"我的游戏"}],[2,{name:"ゲーム"}]]);
 const withoutID = ({id,...rest}) => rest;
@@ -15,6 +16,14 @@ const other = createBoard("list","下一次",[1],{reviews:{1:{rating:9.5}}});
 const blank = createBoard("list","空清单");
 const tier = createBoard("tier","本月",[1]);
 const bytes = async blob => new Uint8Array(await blob.arrayBuffer());
+
+test("published CSV and XLSX preserve zero, blank scores and literal comments", async () => {
+  const {boards} = await readTable(new File([oldCSV],"旧清单.csv"));
+  assert.deepEqual(boards.map(withoutID),[expectedList]);
+  // Node has no DOMParser. Check the old archive here and import it in Chromium.
+  const sheet = await unzip(oldXLSX)("xl/worksheets/sheet1.xml");
+  assert.match(sheet,/👩🏽‍🚀/);
+});
 
 test("the CSV example for assistants matches the downloadable template and imports as one list", () => {
   const guide = readFileSync(new URL("../llms.txt",import.meta.url),"utf8");

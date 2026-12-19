@@ -7,6 +7,8 @@
   "scripts": {
     "demo": "node tools/demo.mjs",
     "build:demo": "node tools/demo.mjs --build",
+    "check:fast": "python3 -B tools/check.py",
+    "check:browser": "npm run build:demo && node benchmark/check-entry.mjs .benchmark/pages-demo && node benchmark/check-list-table.mjs .benchmark/pages-demo",
     "check:searches": "npm run build && node benchmark/check-searches.mjs",
     "check:tables": "npm run build && node benchmark/check-list-table.mjs",
     "build": "node web/build.mjs",
