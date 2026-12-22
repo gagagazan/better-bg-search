@@ -36,6 +36,8 @@ jobs:
           ./node_modules/.bin/playwright install --with-deps --only-shell chromium
       - name: Test the offline demo and browser workflows
         run: npm run check:browser
+      - name: Check offline share images with and without QR codes
+        run: npm run check:share -- --gate
 
   publish:
     needs: test

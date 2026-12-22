@@ -8,7 +8,8 @@ import {tmpdir} from "node:os";
 import {parseArgs} from "node:util";
 import {uiBrowser} from "./ui-browser.mjs";
 
-const {values:{scan, output}} = parseArgs({options:{scan:{type:"boolean"},output:{type:"string"}}});
+const {values:{scan, output, gate}} = parseArgs({options:{gate:{type:"boolean"},scan:{type:"boolean"},output:{type:"string"}}});
+if (gate && scan) throw new Error("--scan requires the full QR suite");
 const browser = await uiBrowser();
 const base = "http://preview.bbgs.test";
 const images = [], fetched = [], unexpected = [];
@@ -18,6 +19,13 @@ const ids = titles.map((_,i) => 340000 + i);
 const pending = 987654;
 const directory = output || (scan && await mkdtemp(join(tmpdir(), "bbgs-share-")));
 try {
+  await run();
+} finally {
+  await browser.close();
+  if (directory && !output) await rm(directory,{recursive:true,force:true});
+}
+
+async function run() {
   const page = await browser.newPage({viewport:{width:390,height:844}, isMobile:true, hasTouch:true});
   await page.context().addCookies([{url:base,name:"secret",value:"local"}]);
   await page.route("**/*", async route => {
@@ -56,13 +64,15 @@ try {
     return isSecureContext;
   });
   assert.equal(secure, false);
-  const maxShare = await page.evaluate(async () => {
-    const board = {type:"list", title:"🎲".repeat(160), groups:[Array.from({length:10000},(_,i)=>0xffffffff-i)]};
-    const url = await window.sharing.makeShareURL(board);
-    const decoded = await window.sharing.readShareURL(url);
-    return JSON.stringify(board) === JSON.stringify(decoded);
-  });
-  assert.equal(maxShare, true);
+  if (!gate) {
+    const maxShare = await page.evaluate(async () => {
+      const board = {type:"list", title:"🎲".repeat(160), groups:[Array.from({length:10000},(_,i)=>0xffffffff-i)]};
+      const url = await window.sharing.makeShareURL(board);
+      const decoded = await window.sharing.readShareURL(url);
+      return JSON.stringify(board) === JSON.stringify(decoded);
+    });
+    assert.equal(maxShare, true);
+  }
   await assert.rejects(page.evaluate(async () => {
     const board = {type:"list", title:"最近想玩的桌游",groups:[Array.from({length:911},(_,i)=>300000+i)]};
     const url = await window.sharing.makeShareURL(board);
@@ -70,15 +80,16 @@ try {
   }), /二维码/);
   assert.deepEqual(fetched, ["/share.js"]);
   assert.equal(await page.evaluate(async () => {
-    const board = {type:"list", title:"长清单",groups:[Array.from({length:911},(_,i)=>300000+i)]};
+    const board = {type:"list", title:"最近想玩的桌游",groups:[Array.from({length:911},(_,i)=>300000+i)]};
     const url = await window.sharing.makeShareURL(board);
     const png = await window.sharing.renderShareImage(board,new Map(),url,{includeQR:false});
-    return png.type;
+    return png.size > 0 && png.type;
   }), "image/png");
+  console.log("list-911: QR rejected, PNG without QR generated");
   const games = ids.map((id, i) => [id,{title:titles[i],id,cover:i === 1 ? "/art.png" :
     i === 0 ? "https://covers.invalid/blocked.png" : undefined}]);
   games.push([pending,{title:"待排保密游戏",cover:"https://covers.invalid/private.png"}]);
-  async function check(key, board, covers = false) {
+  async function check(key, board, covers = false, includeQR = true) {
     const visible = board.type === "tier" ? board.groups.slice(0,-1) : board.groups;
     const expected = {...board, groups:board.type === "tier" ? [...visible,[]] : visible};
     const shown = visible.flat();
@@ -90,7 +101,7 @@ try {
       .map(id => [id,{rating:board.reviews[id].rating}]);
     if (ratings.length) expected.reviews = Object.fromEntries(ratings);
     else delete expected.reviews;
-    const result = await page.evaluate(async ({board, games, covers, downscale}) => {
+    const result = await page.evaluate(async ({board, games, covers, includeQR, downscale}) => {
       const {makeShareURL, readShareURL, renderShareImage} = window.sharing;
       const url = await makeShareURL(board);
       const catalog = new Map(games);
@@ -103,7 +114,13 @@ try {
       // Check drawing operations as well as the link. A correct QR alone
       // cannot tell us if the human-readable text or cloud symbols are missing.
       const canvas = CanvasRenderingContext2D.prototype;
-      const {fillText, stroke} = canvas, drawn = [], marks = [], overflow = [];
+      const {fillText, stroke, fillRect} = canvas, drawn = [], marks = [], overflow = [];
+      // Even the smallest QR has hundreds of square modules. Decorations may add a few.
+      let squares = 0;
+      canvas.fillRect = function(x,y,w,h) {
+        if (w === h && w > 0) squares++;
+        return fillRect.call(this,x,y,w,h);
+      };
       canvas.fillText = function(value, x, y, ...rest) {
         drawn.push(value);
         if (board.type === "tier" && x === 127 && this.textAlign === "center" &&
@@ -120,10 +137,10 @@ try {
       let blob, report, progress;
       try {
         blob = await renderShareImage(board, catalog, url, {
-          covers, onCovers:info => report = info, onProgress:(n,total) => progress = [n,total],
+          covers, includeQR, onCovers:info => report = info, onProgress:(n,total) => progress = [n,total],
         });
       } finally {
-        Object.assign(canvas,{fillText,stroke});
+        Object.assign(canvas,{fillText,stroke,fillRect});
       }
       const image = await createImageBitmap(blob);
       const {width, height} = image;
@@ -168,9 +185,11 @@ try {
         reader.onload = () => resolve(reader.result.split(",")[1]);
         reader.readAsDataURL(blob);
       });
-      return {url, board:decoded, type:blob.type, data, width, height, resized, sample, report, progress,
+      return {url, squares, board:decoded, type:blob.type, data, width, height, resized, sample, report, progress,
         ink:drawn.join("").replace(/\s/g,""), scores:drawn.filter(value => /^★ \d/.test(value)), overflow, icons};
-    }, {board,games,covers,downscale:["tier","list","tier-named","list-note","list-rated"].includes(key)});
+    }, {board,games,covers,includeQR,downscale:["tier","list","tier-named","list-note","list-rated"].includes(key)});
+    assert.equal(result.ink.includes("扫码查看"), includeQR, key + " 扫码提示");
+    assert.equal(result.squares > 100, includeQR, key + " 二维码绘制");
     assert.ok(result.url.startsWith(base + "/#s="));
     assert.deepEqual(result.board, expected);
     assert.deepEqual(result.overflow, []);
@@ -213,11 +232,21 @@ try {
   const tier = {type:"tier",title:"周末聚会游戏",groups:[ids.slice(0,4),ids.slice(4,7),ids.slice(7,9),[ids[9]],[],ids.slice(10),[pending]]};
   const list = {type:"list",title:"最近想玩的桌游",groups:[ids.slice(0,7)]};
   const labels = ["愿意再开十局","Top Picks","","随缘玩","这辈子不想再开一盘了","还得再试🎲"];
+  const rated = {...list,description:"周末想再开一局",cloudIds:[ids[1]],
+    reviews:{[ids[0]]:{rating:0,comment:"私人短评"},[ids[1]]:{rating:8.5},
+      [ids[2]]:{comment:"私人短评"},[ids[6]]:{rating:10}}};
+  if (!scan) {
+    await check("list-rated-no-qr",rated,false,false);
+    await check("tier-no-qr",tier,false,false);
+  }
+  if (gate) {
+    await check("list-rated",rated,true);
+    assert.deepEqual(unexpected, []);
+    return;
+  }
   await check("tier",tier,true);
   await check("list",list);
-  await check("list-rated",{...list,description:"周末想再开一局",cloudIds:[ids[1]],
-    reviews:{[ids[0]]:{rating:0,comment:"私人短评"},[ids[1]]:{rating:8.5},
-      [ids[2]]:{comment:"私人短评"},[ids[6]]:{rating:10}}},true);
+  await check("list-rated",rated,true);
   await check("tier-named",{...tier,labels,cloudIds:[pending,ids[10],ids[1]]},true);
   await check("list-note",{...list,description:"先挑两盒热身，再慢慢研究长局。\n想玩的带过来，咱们轮流教。",cloudIds:[ids[0],ids[3]]});
   await check("list-max-note",{...list,description:"🎲周末一起玩桌游吧！".repeat(28)});
@@ -267,7 +296,4 @@ try {
     images.forEach(({url,filename},i) => assert.ok(rows[i] === url, filename + " 未还原原链接"));
     console.log(images.length + " 张图片均解码为原分享链接");
   }
-} finally {
-  await browser.close();
-  if (directory && !output) await rm(directory,{recursive:true,force:true});
 }
