@@ -54,7 +54,7 @@ export function backup(services) {
     '<section><h3>导入</h3><div class="actions"><button id="import-file">从文件导入</button>' +
     '<span class="note">XLSX、CSV 或 JSON</span>' +
     '<input hidden type="file" accept=".xlsx,.csv,.json,.txt,application/json,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="选择清单或备份文件"></div>' +
-    '<textarea id="import-text" rows="2" aria-label="粘贴备份文本或 CSV" spellcheck="false" placeholder="或在这里粘贴备份文本或 CSV"></textarea>' +
+    '<textarea id="import-text" rows="2" aria-label="粘贴备份文本或 CSV" spellcheck="false" placeholder="粘贴备份文本或 CSV"></textarea>' +
     '<div class="actions"><button id="import-paste">从文本导入</button></div></section>');
   const text = box.querySelector("#export-text"), file = box.querySelector("input[type=file]");
   let exported;
