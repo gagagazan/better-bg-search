@@ -107,7 +107,7 @@ try {
   const expected = await page.locator(".record").first().getAttribute("data-id");
   const title = '周末 <b>两人</b> & "轻松局"';
   await show(page);
-  assert.match(await page.textContent("#saved-dialog"),/评分从高到低/);
+  assert.equal(await page.textContent(".search-current .search-summary"),"rp2 60m !x");
   await page.fill(".search-name input",title);
   await page.press(".search-name input","Enter");
   await page.waitForSelector(".search-use");
@@ -154,6 +154,8 @@ try {
   await page.click(".search-save");
   await page.waitForSelector(".search-list li:nth-child(2)");
   assert.equal(await getName(page),"rp2 60m !x");
+  assert.deepEqual(await page.locator(".search-use").allTextContents(),["rp2 60m !x","双人一小时rp2 60m !x"]);
+  assert.doesNotMatch(await page.textContent("#saved-dialog"),/BGG 排名|评分从高到低/);
   await close(page);
   console.log("无自动历史，条件、排序、分页、改名、跨页通知和重载通过");
 
@@ -197,6 +199,36 @@ try {
   await ready(phone);
   await show(phone);
   assert.equal(await phone.locator(".search-list li").count(),2);
+  await close(phone);
+  // A row can overlap its neighbours without widening the dialog itself.
+  async function checkTextBounds(selector) {
+    const overflow = await phone.locator(selector).evaluateAll(cells => cells.flatMap(cell => {
+      if (!cell.offsetWidth) return [];
+      const {left,right} = cell.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return [...range.getClientRects()].some(r => r.width && (r.left < left-1 || r.right > right+1))
+        ? [cell.textContent] : [];
+    }));
+    assert.deepEqual(overflow,[]);
+  }
+  await query(phone,"工放 y>=2015 w<3.5 rp2 30m rage<=8 ld<=2 !x 薄荷工厂 薄荷工");
+  await show(phone);
+  await phone.click(".search-save");
+  await phone.waitForSelector(".search-list [aria-current=true] .search-use");
+  const widths = [320,360,390,470,510,768];
+  for (const width of widths) {
+    await phone.setViewportSize({width,height:740});
+    await checkTextBounds(".search-use");
+  }
+  await close(phone);
+  await phone.click("#help");
+  await phone.click("#codes-tab");
+  await phone.click("#codes summary");
+  for (const width of widths) {
+    await phone.setViewportSize({width,height:740});
+    await checkTextBounds("#codes button > *");
+  }
   await mobile.close();
   await context.close();
 

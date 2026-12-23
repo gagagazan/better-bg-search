@@ -1,4 +1,4 @@
-import {creditWord} from "./query.js";
+import {languageLevels, creditWord} from "./query.js";
 
 const entities = {"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"};
 export const escape = value => String(value).replace(/[&<>"']/g, symbol => entities[symbol]);
@@ -141,26 +141,55 @@ export function coverage(meta, result, filtered, demo = false) {
     </section>`;
 }
 
-// The side pane and dialog show the same facts, with a different reading order.
+export function pollBreakdown(groups) {
+  const labels = ["最佳","推荐","不推荐"];
+  const rows = groups.map(([players,...votes]) => {
+    if (!/^\d+\+?$/.test(players) || votes.length !== 3 ||
+        !votes.every(n => Number.isSafeInteger(n) && n >= 0)) throw new Error("无效人数投票");
+    const total = votes.reduce((sum,n) => sum+n,0);
+    if (!total) return "";
+    const cells = votes.map(n => {
+      const percent = 100*n/total;
+      const value = n && percent < .1 ? "<0.1" : n < total && percent > 99.9 ? ">99.9" : +percent.toFixed(1);
+      return `<td>${escape(value)}%<small>${number(n)} 票</small></td>`;
+    });
+    const bar = votes.map(n => `<i style="width:${100*n/total}%"></i>`).join("");
+    return `<tr><th scope="row">${players} 人<small>${number(total)} 票</small></th>${cells.join("")}</tr>
+      <tr aria-hidden="true"><td colspan="4"><div class="poll-bar">${bar}</div></td></tr>`;
+  });
+  return `<table aria-label="BGG 玩家人数投票"><thead><tr><th scope="col">人数</th>${labels.map(label =>
+    '<th scope="col"><i></i>'+label+'</th>').join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>
+    <p>每行按该人数的有效票数计算占比。</p>`;
+}
+
 function metrics(row, pane = false) {
   const pair = (label, value) => '<div><dt>' + label + '</dt><dd>' + escape(value) + '</dd></div>';
   const help = pane ? "reader-rating" : "detail-rating";
   const rating = `<button type="button" class="score-help" popovertarget="${help}" aria-label="什么是贝叶斯评分">贝叶斯评分<span aria-hidden="true">?</span></button>
     <span class="score-note" popover id="${help}">BGG 用这个分数排名。评分人数少时，分数会向中间值靠拢，避免几票高分就冲上榜首。评分人数越多，它通常就越接近玩家平均分。</span>`;
   const support = pair("支持人数", row.maxPlayers || row.minPlayers ? range(row.minPlayers, row.maxPlayers) + " 人" : "暂无数据");
+  const panelId = pane ? "reader-players" : "detail-players";
+  const best = row.hasPlayerVotes ? `<button class="player-toggle" data-poll-id="${row.id}" aria-expanded="false"
+    aria-controls="${panelId}" aria-label="最佳人数，查看各人数投票" title="查看各人数投票">最佳人数<svg class="icon" aria-hidden="true" viewBox="0 0 16 16">
+      <path d="M3 13V8m5 5V3m5 10V6"/></svg></button>` : "最佳人数";
+  const panel = row.hasPlayerVotes ? `<div class="poll-details" id="${panelId}" hidden>
+    <dt>BGG 玩家人数投票</dt><dd aria-live="polite"></dd></div>` : "";
   const poll = (label,values) => {
     const conflict = values?.some((n,i) => i%2 === 0 ?
       row.minPlayers != null && n < row.minPlayers :
       row.maxPlayers != null && (n == null || n > row.maxPlayers));
     return pair(label,ranges(values)+(conflict ? "（投票范围超出规则，检索以规则为限）" : ""));
   };
-  const votes = poll("推荐人数",row.recommended) + poll("最佳人数",row.best);
+  const votes = poll("推荐人数",row.recommended) + poll(best,row.best);
   const time = pair(pane ? "游戏时长" : "时长", row.time || row.minTime ? range(row.minTime, row.time) + " 分钟" : "暂无数据");
   const weight = pair("重度", row.weight ? decimal(row.weight) + (pane ? "" : " / 5") : "暂无数据");
   return pair("综合排名", row.rank ? "#" + number(row.rank) : "未排名") +
     pair("BGG 评分", decimal(row.average)) + pair("评分人数", number(row.votes ?? 0)) +
-    (pane ? votes + weight + support + time : support + votes + time + weight) +
-    pair(rating, decimal(row.geek)) + packaging(row) + (row.pack == null ? "" :
+    (pane ? votes + weight + panel + support + time : support + votes + panel + time + weight) +
+    pair(rating, decimal(row.geek)) +
+    (row.age !== undefined ? pair("厂商建议年龄",row.age ? row.age+" 岁起" : "资料不足") +
+      pair("玩家建议年龄",row.rage ? row.rage+" 岁起"+(row.fewVotes & 1 ? " · 票少" : "") : "资料不足") +
+      pair("语言依赖度",row.ld ? languageLevels[row.ld-1]+(row.fewVotes & 2 ? " · 票少" : "") : "资料不足") : "") + packaging(row) + (row.pack == null ? "" :
       '<div hidden data-credits-for="' + row.id + '" data-credit-pack="' + row.pack + '"></div>');
 }
 

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {Search} from "../engine.js";
 import {dictionary, compile, fold, normalizeSyntax, personalWord} from "../query.js";
-import {filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
+import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
-import {boxInfo, cards, coverage, details, reader} from "../render.js";
+import {boxInfo, cards, coverage, details, reader, pollBreakdown} from "../render.js";
 
 test("the agent guide uses portable links with valid, single-encoded search conditions", () => {
   const file = readFileSync(new URL("../llms.txt",import.meta.url),"utf8");
@@ -898,4 +898,76 @@ test("an open poll stays open when no upper rule bound is known", () => {
   const index = new Search(data,meta,terms);
   assert.deepEqual(index.page({q:"rp10"}).rows.map(r=>r.id),[21]);
   assert.deepEqual(find("!rp10")[0],[20,21,22]);
+});
+
+test("age aliases preserve subtitle searches with and without a space", () => {
+  const name = ["Blood Rage: Valhalla","Stone Age: The New Huts","Blood Rage:5th Player Expansion","Dark Age: 2017 Master Rules"];
+  const index = new Search({...top,name,expansion:[0,0,1,0]},meta,terms);
+  name.forEach((q,i) => assert.ok(index.page({q}).rows.some(row => row.id === top.id[i]),q));
+});
+
+test("age sources and language levels are distinct, including unknowns and exclusions", () => {
+  const index = new Search({...top, age:[10,7,6,null], rage:[8,8,null,null], ld:[1,2,4,null], fewVotes:[0,1,2,null]},
+    {...meta,total:4,restTypes:[0,0,0]},terms);
+  for (const [q,ids,unknown] of [
+    ["age : 7",[21],1],["age<=8",[21,22],1],["官方年龄≤8",[21,22],1],["rage<=8",[20,21],2],
+    ["玩家年龄<=8 ld<=2",[20,21],1],["ld2",[21],1],["!ld2",[20,22],1],
+    ["语言依赖度=1",[20],1],["r<=1",[20],0],["Age",[],0],["Rage",[],0]
+  ]) {
+    const page = index.page({q:normalizeSyntax(q)});
+    assert.deepEqual(page.rows.map(r=>r.id),ids,q);
+    assert.equal(page.unknown,unknown,q);
+  }
+  for (const bad of ["ld0","ld6","age=-1","rage=2.5"]) assert.throws(()=>index.page({q:bad}));
+  for (const q of ["!ld2","age<=8","rage<=8"])
+    assert.throws(() => engine().page({q}), /暂未收录建议年龄和语言依赖度/);
+});
+
+test("age completion edits only its fragment and language keeps the chosen operator", () => {
+  const q = "rp2 8岁 30m";
+  const ages = suggestions(q,terms,6);
+  assert.deepEqual(ages.map(a=>insertSuggestion(q,a).text),["rp2 厂商年龄<=8 30m","rp2 玩家年龄<=8 30m"]);
+  assert.deepEqual(suggestions('"8岁"',terms),[]);
+  for (const token of ["语","语言","语言依赖","ld"]) {
+    assert.deepEqual(suggestions(token,terms).map(a=>a.value),["ld1","ld2","ld3","ld4","ld5"]);
+  }
+  assert.equal(suggestions("ld<=",terms)[1].value,"ld<=2");
+  assert.equal(toggleToken("rp2 rage<=8","玩家年龄<=10","玩家年龄<=",true,terms),"rp2 玩家年龄<=10");
+  assert.equal(toggleToken("rp2 ld2","语言依赖<=1","语言依赖"),"rp2 语言依赖<=1");
+  assert.equal(toggleToken("ld<=1 (ld2|ld3)","语言依赖:3","语言依赖"),"(ld2|ld3) 语言依赖:3");
+  assert.deepEqual(summaries("ld<=2 age<=8",terms).more.map(a=>a.full),["≤少量文字","厂商≤8 岁"]);
+});
+
+test("partial age columns are rejected and traditional Chinese invokes the same options", () => {
+  assert.throws(()=>new Search({...top,age:[8,7,6,null]},meta,terms),/年龄或语言/);
+  assert.deepEqual(suggestions("８歲",terms).map(a=>a.value),["厂商年龄<=8","玩家年龄<=8"]);
+  assert.equal(suggestions("語言",terms).length,5);
+});
+
+test("language mode keeps the selected level and unrelated query terms in place", () => {
+  for (const alias of ["ld02","ld=2.0"]) {
+    assert.equal(changeLanguageMode(alias,"<=",terms),"语言依赖<=2");
+    assert.equal(toggleToken(alias,"语言依赖:3","语言依赖",undefined,terms),"语言依赖:3");
+  }
+  const q = 'rp2 ld2 !ld3 (ld4|ld5) "ld1" age<=8';
+  const upper = changeLanguageMode(q,"<=",terms);
+  assert.equal(upper,'rp2 语言依赖<=2 !ld3 (ld4|ld5) "ld1" age<=8');
+  assert.equal(changeLanguageMode(upper,":",terms),q.replace("ld2","语言依赖:2"));
+  assert.equal(changeLanguageMode("rp2 30m",":",terms),"rp2 30m");
+});
+
+test("only player counts expand and each breakdown uses its own denominator", () => {
+  const row = {id:42,name:"Sample",age:10,rage:8,ld:2,fewVotes:3,best:[2,2]};
+  for (const render of [details,reader]) {
+    const plain = render(row,terms,[]);
+    assert.doesNotMatch(plain,/player-toggle|玩家投票详情/);
+    assert.match(plain,/8 岁起 · 票少/);
+    const html = render({...row,hasPlayerVotes:true},terms,[]);
+    assert.match(html,/data-poll-id="42"[^>]*>最佳人数/);
+    assert.equal(html.match(/class="poll-details"/g).length,1);
+  }
+  const votes = pollBreakdown([["2",241,5,1],["2+",2,1,195]]);
+  assert.match(votes,/247 票.*97.6%.*241 票/);
+  assert.match(votes,/2[+] 人.*198 票.*98.5%.*195 票/);
+  assert.throws(() => pollBreakdown([["2",2,-1,0]]));
 });

@@ -333,6 +333,32 @@ def update_dates(manifest):
     return dates
 
 
+def add_polls(path, sha, core, tail, loaded, out):
+    # Align the tail with its dense detail slots, not catalog positions.
+    packs = [{} for _ in range(64)]
+    with database(path) as db:
+        if db.execute("SELECT sha FROM source").fetchone()[0] != sha:
+            raise ValueError("投票与目录快照不符")
+        values = {}
+        for game, age, rage, ld, few, players in db.execute("SELECT id,age,rage,ld,few,players FROM polls"):
+            # Bits 0–1 flag small samples, bit 2 enables the player-count disclosure.
+            if players:
+                packs[game % len(packs)][game] = json.loads(players)
+            values[game] = (age, rage, ld, few | (4 if players else 0))
+    if values.keys() != loaded:
+        raise ValueError("投票与玩法详情 ID 不符")
+    for part in (core, tail):
+        dest = part if part is core else part.get("extra")
+        if dest is None:
+            continue
+        ids = part["id"] if part is core else [part["id"][i] for i in dest["rows"]]
+        for j, key in enumerate(("age", "rage", "ld", "fewVotes")):
+            dest[key] = [values[i][j] if i in values else None for i in ids]
+    for i, pack in enumerate(packs):
+        dump(out / f"poll-{i}.json", pack)
+    return len(packs)
+
+
 def main(*, version_folders=version_sources, print_covers=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
@@ -341,6 +367,7 @@ def main(*, version_folders=version_sources, print_covers=None):
     parser.add_argument("--credit-state", type=Path, action="append", default=[])
     parser.add_argument("--versions", type=Path, action="append")
     parser.add_argument("--preview-covers", action="store_true")
+    parser.add_argument("--polls", type=Path)
     parser.add_argument("--sample", type=Path)
     args = parser.parse_args()
     out = args.out
@@ -391,6 +418,8 @@ def main(*, version_folders=version_sources, print_covers=None):
                                        expansions_only=not args.supplement)
                 if added != records:
                     raise ValueError("补充详情条数不一致")
+            if args.polls:
+                credit_meta["pollPacks"] = add_polls(args.polls, sha, core, tail, loaded, out)
             expansions = sum(kind == 1 and game in loaded for part in (core, tail)
                              for game, kind in zip(part["id"], part["expansion"]))
             # A row with missing votes still has details. Keep just the holes

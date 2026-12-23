@@ -1,6 +1,6 @@
 @layer palette {
 :root[data-variant=C] {
-  --accent:#90600c;--paper:#f4f2ec;--surface:#fcfbf7;--text:#252525;
+  --accent:#805407;--muted:#605b52;--paper:#f4f2ec;--surface:#fcfbf7;--text:#252525;
   --head:118px;--edge:clamp(32px,4.8vw,100px);--width:1720px;--radius:4px;
 }
 :root[data-variant=C][data-theme=dark] {

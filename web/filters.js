@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {compactSpacing, creditAliases, creditHints, creditField, filterTerm, fold, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {languageLevels, compactSpacing, creditAliases, creditHints, creditField, filterTerm, fold, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -13,7 +13,7 @@ const groups = {
   time: [["最长时长 · 分钟","时长<=",[15,30,45,60,90,120,150,180]]],
   weight: [["重度不超过","重度<=",[1.5,2,2.5,3,3.5,4]], ["重度至少","重度>=",[1.5,2,2.5,3,3.5,4]]],
 };
-const labels = {players:"人数", time:"时长", weight:"重度", mechanic:"机制", category:"类别"};
+const labels = {more:"更多", players:"人数", time:"时长", weight:"重度", mechanic:"机制", category:"类别"};
 const shortcuts = [
   ["rp:", "推荐人数 · rp2"], ["bp:", "最佳人数 · bp2"], ["p:", "支持人数 · p2"],
   ["t<=", "最长时长 · 60m"], ["s>=", "评分"], ["w<=", "重度"], ["y>=", "出版年份"],
@@ -27,6 +27,8 @@ function equivalent(raw) {
   if (/^!(x|exp)$/i.test(raw)) return "!扩展";
   let negative = raw.startsWith("!");
   let word = filterTerm(negative ? raw.slice(1) : raw);
+  word = word.replace(/^(语言依赖|厂商年龄|玩家年龄)(:|<=)(\d+)(?:\.0+)?$/,
+    (_, field, op, digits) => field + op + Number(digits));
   const mine = word.match(/^(?:@|清单(:|!=))(.+)$/);
   if (mine) return (negative !== (mine[1] === "!=") ? "!@" : "@") + fold(listName(mine[2]));
   const named = word.match(fieldPattern);
@@ -61,6 +63,15 @@ export function selectedFilters(q, terms) {
   return new Set(standalone(q, terms).map(part => part.key));
 }
 
+// Only change the standalone levels represented by the current mode.
+// Quoted titles, exclusions and grouped expressions keep their meaning.
+export function changeLanguageMode(q, mode, terms) {
+  const from = mode === ":" ? "语言依赖<=" : "语言依赖:";
+  return standalone(q, terms).map(({key,raw}) =>
+    key.startsWith(from) && /^[1-5]$/.test(key.slice(from.length))
+      ? "语言依赖"+mode+key.slice(from.length) : raw).join(" ");
+}
+
 export function toggleToken(q, word, group = "", force, terms) {
   return toggle(standalone(q, terms), word, group, force);
 }
@@ -69,6 +80,7 @@ function toggle(parts, word, group, force) {
   const key = equivalent(word);
   const opposite = key.startsWith("!") ? key.slice(1) : "!" + key;
   const kept = parts.filter(part => part.key !== key && part.key !== opposite &&
+    !(group === "语言依赖" && /^语言依赖(:|<=)[1-5]$/.test(part.key)) &&
     !(group && part.key.startsWith(group) && /^\d+(\.\d+)?$/.test(part.key.slice(group.length))));
   const words = kept.map(part => part.raw);
   if (force ?? !parts.some(part => part.key === key)) words.push(word);
@@ -150,6 +162,16 @@ export function summaries(q, terms, active = []) {
     (result[kind] ??= []).push({raw,label,full,bound});
   }
   for (const {raw,key} of parts) {
+    const extra = key.match(/^(!?)(厂商年龄|玩家年龄|语言依赖)(:|<=|>=|<|>|!=)([0-9]+)$/);
+    if (extra && (extra[2] !== "语言依赖" || languageLevels[extra[4]-1])) {
+      const [,not,name,op,value] = extra;
+      const sign = ({":":"","<=":"≤",">=":"≥","!=":"≠"}[op] ?? op);
+      const text = name === "语言依赖"
+        ? sign + languageLevels[value-1].split("，")[0]
+        : name.slice(0,2) + sign + value + " 岁";
+      add("more",raw,(not ? "排除" : "") + text);
+      continue;
+    }
     const match = key.match(/^(!?)(推荐人数|最佳人数|人数|最短时长|时长|重度)(:|<=|>=|<|>|!=)([\d.]+)$/);
     if (!match) continue;
     const [,not,name,op,value] = match;
@@ -214,6 +236,29 @@ export function menu(kind, state, terms, active) {
     label + (key === state.sort ? icon("check") : "") + '</button>').join("");
   const remove = (summaries(state.q,terms,active)[kind] || []).map(({raw,full}) =>
     '<button class="option" data-remove-condition="'+escape(raw)+'">移除 '+escape(full)+' ×</button>').join("");
+  if (kind === "more") {
+    const selected = selectedFilters(state.q, terms);
+    const exact = [...selected].some(key => /^语言依赖:[1-5]$/.test(key));
+    const modes = [["<=","至多"],[":","仅此档"]].map(([op,label]) =>
+      `<button data-mode="${escape(op)}" aria-pressed="${exact === (op === ":")}">${label}</button>`);
+    const rows = languageLevels.map((label,i) => {
+      const word = "语言依赖" + (exact ? ":" : "<=") + (i+1);
+      return `<button data-level="${i+1}" data-word="${escape(word)}" data-group="语言依赖" aria-pressed="${selected.has(word)}">
+        <small>${i+1}</small>${label}${icon("check")}</button>`;
+    });
+    const ages = ["厂商","玩家"].map(source => {
+      const prefix = source+"年龄<=";
+      const value = [...selected].find(key => key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length)))?.slice(prefix.length);
+      const values = Array.from({length:21},(_,i) => i+1);
+      if (+value > 21) values.push(+value);
+      return `<label>${source}建议年龄<select data-age="${escape(prefix)}"><option value="">不限</option>${values.map(n =>
+        `<option value="${n}"${n === +value ? " selected" : ""}>≤ ${n} 岁</option>`).join("")}</select></label>`;
+    });
+    return `<div class="level-head"><h3>语言依赖度</h3>
+      <div role="group" aria-label="语言匹配方式">${modes.join("")}</div>
+      <button class="close-filter" aria-label="关闭筛选" data-close-filter>${icon("close")}</button></div>
+      <div class="level-choice">${rows.join("")}</div><div class="age-pair">${ages.join("")}</div>`;
+  }
   if (kind in groups) return remove + choices(kind, selectedFilters(state.q, terms));
   return remove + '<input id="find-tag" type="search" autocomplete="off" aria-label="查找标签" placeholder="查找' +
     labels[kind] + '"><div class="all-tags" id="tag-options">' + tagList(kind, terms, active) + '</div>';
@@ -295,6 +340,16 @@ class PersonalChoice {
 
 export function suggestions(text, terms, caret = text.length, browse = false, personal = [], withCredits = false, extendName = true) {
   let {from, to, word} = fragment(text, caret, terms);
+  const normalized = fold(word);
+  const age = normalized.match(/^([1-9][0-9]?)岁$/);
+  if (age || normalized === "年龄") return ["厂商","玩家"].map((label,i) => ({
+    from,to,value:label+"年龄<="+(age?.[1] || ""),hint:label+"建议年龄 ≤ "+(age ? age[1]+" 岁" : "…"),
+    display:label+"建议年龄"+(age ? " ≤ "+age[1]+" 岁" : ""), shortcut:(i?"rage":"age")+"<="+(age?.[1] || "")
+  }));
+  const language = normalized.match(/^(语|语言|语言依赖度?|ld)(<=|>=|=|<|>|!=|:)?$/i);
+  if (language) return languageLevels.map((hint,i) => ({
+    from,to,value:"ld"+(language[2] || "")+(i+1),hint,display:hint,shortcut:"ld"+(language[2] || "")+(i+1)
+  }));
   let continuation = false;
   if (withCredits && extendName && from && /^[\p{L}.'’-]+$/u.test(word)) {
     // A user may type the start of a surname before choosing the full name.

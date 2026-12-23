@@ -47,7 +47,7 @@ export function appearance(app) {
   let layout = {}, largeCovers, loadingCovers;
   function covers() {
     if (largeCovers) return largeCovers();
-    if (!app.large || loadingCovers || !wide.matches || data.index !== "full" ||
+    if (!navigator.onLine || !app.large || loadingCovers || !wide.matches || data.index !== "full" ||
         !["C","D","E"].includes(data.variant)) return;
     loadingCovers = import("./covers.js").then(module => {
       largeCovers = module.observeLargeCovers;
@@ -61,6 +61,7 @@ export function appearance(app) {
   const context = {app, wide, covers};
   const layouts = {B:mountIndex, D:mountReader, E:mountCabinet};
   wide.addEventListener("change", sync);
+  window.addEventListener("online", covers);
 
   function choose(key, initial = false) {
     if (key !== data.variant) {

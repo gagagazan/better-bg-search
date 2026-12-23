@@ -39,7 +39,7 @@ async function verifyListImport(directory, top, meta, terms) {
 // the bundled one and never executes code named by a catalog or site.
 export async function build(argv, {exportModule = "web.export", previewAssets} = {}) {
   const {values: args} = parseArgs({args:argv, options: {
-    manifest: {type:"string"}, versions: {type:"string", multiple:true},
+    polls: {type:"string"}, manifest: {type:"string"}, versions: {type:"string", multiple:true},
     sample: {type:"string"}, preview: {type:"boolean"}, "preview-host": {type:"string"},
     "data-url": {type:"string"}, "cover-url": {type:"string"},
     "linked-covers": {type:"boolean"}, "from-site": {type:"string"}, supplement: {type:"string"},
@@ -141,6 +141,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     if (args["from-site"]) await restoreIndex(args["from-site"],exported);
     else execFileSync("python3", ["-B", "-m", exportModule, exported,
       ...(args.preview || args["linked-covers"] ? ["--preview-covers"] : []),
+      ...(args.polls ? ["--polls", args.polls] : []),
       ...(args.supplement ? ["--supplement", args.supplement] : []),
       ...(args["credit-state"] ?? []).flatMap(path => ["--credit-state", path]),
       ...(args.manifest ? ["--manifest", args.manifest] : []),

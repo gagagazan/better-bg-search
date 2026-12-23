@@ -85,7 +85,7 @@
           <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
           <input id="query" name="q" type="text" maxlength="1024" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false"
             autocapitalize="off" aria-label="搜索桌游、标签或条件" placeholder="搜索桌游或输入条件"
-            role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="suggestions" aria-keyshortcuts="/">
+            role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="suggestions" aria-keyshortcuts="/ Meta+Z Control+Z Meta+Shift+Z Control+Shift+Z Control+Y">
           <kbd aria-hidden="true">/</kbd>
           <button type="button" id="clear" title="清空检索" aria-label="清空检索" hidden><svg class="icon"><use href="#i-close"/></svg></button>
           <button type="button" id="help" aria-haspopup="dialog" aria-controls="guide" aria-keyshortcuts="? ？" title="检索语法 · 按 ? 或 ？"><svg class="icon" aria-hidden="true"><use href="#i-help"/></svg>检索语法</button>
@@ -120,6 +120,7 @@
             <button data-filter="weight" aria-expanded="false" aria-controls="popup"><svg class="icon"><use href="#i-weight"/></svg>重度<svg class="icon arrow"><use href="#i-down"/></svg></button>
             <button data-filter="mechanic" aria-expanded="false" aria-controls="popup"><svg class="icon"><use href="#i-layers"/></svg>机制<svg class="icon arrow"><use href="#i-down"/></svg></button>
             <button data-filter="category" aria-expanded="false" aria-controls="popup"><svg class="icon"><use href="#i-tag"/></svg>类别<svg class="icon arrow"><use href="#i-down"/></svg></button>
+            <button data-requires-polls data-filter="more" aria-expanded="false" aria-controls="popup"><svg class="icon" viewBox="0 0 20 20" fill="currentColor"><circle cx="4" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg>更多<svg class="icon arrow"><use href="#i-down"/></svg></button>
           </div>
           <label class="exclude"><input type="checkbox" id="exclude">排除扩展</label>
         </div>
@@ -157,14 +158,15 @@
   <div id="popup" role="dialog" aria-label="筛选与排序" hidden></div>
   <main class="frame">
     <section id="collection" aria-label="检索结果">
+      <div id="applied" aria-label="已选条件" hidden></div>
       <div id="picking" hidden></div>
       <div id="notice" role="status" hidden></div>
       <div id="progress">正在读取检索条件…</div>
       <div id="results">{{initial}}</div>
       <nav class="pager" aria-label="翻页">
-        <button id="prev" aria-label="上一页" disabled><svg class="icon"><use href="#i-left"/></svg></button>
+        <button id="prev" aria-label="上一页" aria-keyshortcuts="ArrowLeft" title="上一页（←）" disabled><svg class="icon"><use href="#i-left"/></svg></button>
         <form id="jump"><input aria-label="跳至页码" type="number" value="1" min="1" inputmode="numeric"> / <span id="pages">{{pages}}</span></form>
-        <button id="next" aria-label="下一页"><svg class="icon"><use href="#i-right"/></svg></button>
+        <button id="next" aria-label="下一页" aria-keyshortcuts="ArrowRight" title="下一页（→）"><svg class="icon"><use href="#i-right"/></svg></button>
       </nav>
       <footer>
         <a class="bgg-credit" target="_blank" rel="noopener noreferrer" href="https://boardgamegeek.com/"><img alt="Powered by BoardGameGeek" loading="lazy" decoding="async" width="136" height="40" src="./assets/{{prefix}}powered-by-bgg.png"></a>
@@ -196,6 +198,8 @@
           <button data-example><span>四人最佳，合作或推理，评分至少 7</span><code>合作|推理 bp4 s&gt;=7</code></button>
           <button data-example><span>动物题材，玩法包含手牌管理</span><code>动物 手牌管理</code></button>
           <button data-example><span>2015 年起出版，工人放置，重度低于 3.5</span><code>工放 y&gt;=2015 w&lt;3.5</code></button>
+          <button data-requires-polls data-example><span>玩家建议 8 岁起或更低，双人半小时，至多少量文字</span><code>rp2 30m rage&lt;=8 ld&lt;=2 !x</code></button>
+          <button data-requires-polls data-example><span>改用厂商建议年龄，其他条件相同</span><code>rp2 30m age&lt;=8 ld&lt;=2 !x</code></button>
           <button data-example><span>包装不超过 30 × 25 × 8 厘米</span><code>长&lt;=30 宽&lt;=25 高&lt;=8</code></button>
         </div>
         <div class="syntax-note"><span>中文标点自动转换</span><code>（“沙丘”） <span>→</span> ("沙丘")</code></div>
@@ -206,6 +210,9 @@
           <button data-example><code>p2</code><span>人数:2</span><small>规则支持双人</small></button>
           <button data-example><code>两个人 半小时</code><span>p2 30m</span><small>支持双人，最长半小时</small></button>
           <button data-example><code>rp2</code><span>推荐人数:2</span><small>社区推荐双人</small></button>
+          <button data-requires-polls data-example><code>age&lt;=8</code><span>厂商年龄≤8</span><small>输入 8岁 选择来源</small></button>
+          <button data-requires-polls data-example><code>rage&lt;=8</code><span>玩家年龄≤8</span><small>社区投票汇总</small></button>
+          <button data-requires-polls data-example><code>ld&lt;=2</code><span>至多少量文字</span><small>输入「语」查看五档</small></button>
           <button data-example><code>bp2</code><span>最佳人数:2</span><small>社区票选双人最佳</small></button>
           <button data-example><code>60m</code><span>最长时长&lt;=60</span><small>等同于 t&lt;=60</small></button>
           <button data-example><code>!x</code><span>排除扩展</span><small>只看本体</small></button>
@@ -253,7 +260,8 @@
         </div>
         <h3>我的清单</h3>
         <p class="note">输入 <code>@</code> 选择清单。用 <code>@想玩 !@已玩</code> 找出想玩但还没玩过的游戏。再加 <code>rp2 60m</code>，只看推荐双人、最长一小时的游戏。</p>
-        <div class="syntax-note"><span>点标签加入条件<span class="desktop-tip">，右键排除</span></span><span class="desktop-tip"><kbd>/</kbd> 聚焦搜索框　<kbd>?</kbd> 打开帮助</span></div>
+        <p class="note desktop-tip">按 ⌘Z 或 Ctrl+Z 撤销检索修改，加 Shift 重做。</p>
+        <div class="syntax-note"><span>点标签加入条件<span class="desktop-tip">，右键排除</span></span><span class="desktop-tip"><kbd>/</kbd> 聚焦搜索框　<kbd>?</kbd> 打开帮助　<kbd>←</kbd> <kbd>→</kbd> 翻页</span></div>
       </section>
     </div>
   </dialog>

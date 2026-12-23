@@ -7,6 +7,11 @@ const fields = ["minPlayers", "maxPlayers", "minTime", "time", "weight", "weight
 
 // Keep the catalog columnar. Only a page or a single shelf travels to the UI.
 export function prepare(data) {
+  const detail = data.extra || data;
+  const optional = ["age","rage","ld","fewVotes"];
+  if (optional.some(key => detail[key])) {
+    if (optional.some(key => detail[key]?.length !== (data.extra?.rows || data.id).length)) throw new Error("年龄或语言列长度不符");
+  }
   if (data.extra) {
     const {rows} = data.extra;
     if (fields.some(key => data.extra[key]?.length !== rows.length))
@@ -41,6 +46,14 @@ export function project(data, i, query = {}) {
   }
   const detail = data.extra || data, j = data.extra ? data.slot[i] - 1 : i;
   for (const key of fields) row[key] = detail[key]?.[j];
+  if (detail.age) {
+    row.age = detail.age[j];
+    row.rage = detail.rage[j];
+    row.ld = detail.ld[j];
+    const flags = detail.fewVotes[j];
+    if (flags & 3) row.fewVotes = flags & 3;
+    if (flags & 4) row.hasPlayerVotes = true;
+  }
   if (data.box === null) row.waitingForBoxes = true;
   else row.box = query.matchBox?.(data, i) ?? data.box[i]?.[0];
   return row;
@@ -158,6 +171,8 @@ export class Search {
   search(text, sort) {
     if (this.cache?.text === text && this.cache.sort === sort) return this.cache;
     const query = compile(text, this.dictionary);
+    if (query.filterGroups.has("more") && !this.top.age)
+      throw new Error("这份索引暂未收录建议年龄和语言依赖度。");
     if (query.usesCredits && (!this.dictionary.credits || query.pendingName)) {
       if (!this.meta.credits) throw new Error("这份索引暂未收录设计师和艺术家。");
       return {waitingForCredits:true};

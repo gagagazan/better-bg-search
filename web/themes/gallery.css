@@ -44,15 +44,11 @@
   [data-variant] .record:is(:hover,:focus-within) .links {opacity:1;pointer-events:auto}
 }
 @media (max-width:535px) {
-  [data-variant] .record {
-    column-gap:5px;grid-template-areas:"pic pic" "name name" "info score";
-  }
+  [data-variant] .record {column-gap:5px}
   [data-variant] .record .cover {margin-bottom:11px;font-size:28px}
-  [data-variant] .record .quick {grid-area:name;top:-5px}
-  [data-variant] .record .titles {padding-right:36px}
   [data-variant] .record h2 {font-size:15px;line-height:1.4;letter-spacing:0}
-  [data-variant] .record .grade {font-size:14px;margin-top:4px}
-  [data-variant] .record .numbers {font-size:12px;line-height:1.55;margin-top:4px;padding-right:0}
+  [data-variant] .record .grade {font-size:14px}
+  [data-variant] .record .numbers {font-size:12px;line-height:1.55;margin-top:4px;padding-right:32px;min-height:28px}
   [data-variant] .numbers .year {display:none}
   [data-variant] .record .numbers span:before {margin-inline:.3em}
   [data-variant] .record .numbers .year:last-of-type {display:inline}
@@ -64,3 +60,4 @@
   [data-variant] .record .numbers .people:before {display:none}
   [data-variant] .record .numbers i {font-size:11px}
 }
+[data-variant][data-theme=light] .record .cover:not(.loaded) {box-shadow:inset 0 0 0 1px var(--line)}

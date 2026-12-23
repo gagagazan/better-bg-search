@@ -61,7 +61,10 @@ try {
   run("python3", ["-B", "-m", "pipeline.versions", join(data, "ranking.csv"),
     "--out", join(data, "bgg-versions-demo")]);
   run("python3", ["-B", "-m", "pipeline.expansions", join(data, "ranking.csv"), "--run", "demo", "--out", data]);
-  run(process.execPath, [await prepareDemo(), "--manifest", join(data, "current.json")]);
+  const polls = join(data, "polls.sqlite");
+  run("python3", ["-B", "-m", "pipeline.polls", "--manifest", join(data,"current.json"),
+    "--state", join(data,"state.sqlite"), "--state", join(data,"bgg-expansions","state.sqlite"), "--out",polls]);
+  run(process.execPath, [await prepareDemo(), "--manifest", join(data, "current.json"), "--polls",polls]);
 
   assert.match(await readFile(join(site,"llms.txt"),"utf8"), /#q=rp2\+60m\+%21x/);
   const {meta, urls} = await json(join(work, ".benchmark/web-dist.json"));
@@ -82,6 +85,8 @@ try {
   assert.ok(search.page({q:"长<=30 宽<=25 高<=8"}).count > 0);
   assert.equal(search.page({q:"有集石"}).count, 0);
   assert.equal(meta.details, 32);
+  assert.equal(search.page({q:"rage<=8 age<=8 ld1"}).count, 4);
+  assert.equal(search.page({q:"!ld1"}).unknown, 4);
   assert.equal(meta.boxes, 24);
   assert.equal(search.page({q:"扩展 有详情"}).randomCount, 2);
   assert.equal(search.page({q:"扩展 rp2"}).unknown, 1);

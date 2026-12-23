@@ -1,6 +1,5 @@
 import {reconcile} from "./drafts.js";
 import {deleteSearch, saveSearch} from "./collection.js";
-import {orders} from "./filters.js";
 import {compile, dictionary} from "./query.js";
 import {escape} from "./render.js";
 
@@ -22,9 +21,8 @@ export function openSearches(dialog, db, {q, sort, terms, apply, focus}) {
     catch (error) { issue = error.message; }
   }
 
-  function describe(search) {
-    return '<span class="search-summary"><span>' + escape(search.q) + '</span><small>' +
-      escape(orders.get(search.sort)) + '</small></span>';
+  function describe(query) {
+    return '<span class="search-summary">' + escape(query) + '</span>';
   }
   function form(item) {
     const name = item ? escape(item.title) : "";
@@ -42,7 +40,7 @@ export function openSearches(dialog, db, {q, sort, terms, apply, focus}) {
       '<span class="search-confirm">删除「' + title + '」？</span>' +
       '<button data-action="confirm">确认删除</button><button data-action="cancel">取消</button>';
     else main = '<button class="search-use" data-action="apply"><strong>' + title + '</strong>' +
-      (item.title === item.q ? '<small>' + escape(orders.get(item.sort)) + '</small>' : describe(item)) +
+      (item.title === item.q ? "" : describe(item.q)) +
       '</button><button data-action="rename" aria-label="改名 · ' + title + '">改名</button>' +
       '<button data-action="delete" aria-label="删除 · ' + title + '">删除</button>';
     const active = item.q === q && item.sort === sort;
@@ -56,7 +54,7 @@ export function openSearches(dialog, db, {q, sort, terms, apply, focus}) {
       current = '<p class="note">输入检索条件后，点搜索框里的星标就能保存。</p>' +
         '<button class="search-start" data-action="focus">去检索</button>';
     } else if (q && !saved) {
-      current = '<div class="search-current">' + describe({q,sort}) +
+      current = '<div class="search-current">' + describe(q) +
         (issue ? '<p class="note">' + escape(issue) + '，请修改后再保存。</p>' : form()) + '</div>';
     }
     body.innerHTML = (db.temporary ? '<p class="note">浏览器存储不可用，关闭此页后新增的检索会丢失。</p>' : "") +

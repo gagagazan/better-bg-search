@@ -61,6 +61,16 @@ def fixture(folder):
                 ET.SubElement(item, "link", type="boardgamedesigner", id="9300001", value="River Wallace")
             if i % 3 == 0:
                 ET.SubElement(item, "link", type="boardgameartist", id="9300002", value="Loïc Moon")
+            ET.SubElement(item, "minage", value=str(8 + i % 5))
+            for key, field, level in [("suggested_playerage", "value", 6 + 2 * (i % 3)),
+                                      ("language_dependence", "level", 1 + i % 5)]:
+                results = ET.SubElement(ET.SubElement(item, "poll", name=key), "results")
+                ET.SubElement(results, "result", numvotes=str(i+1), **{field: str(level)})
+            counts = ET.SubElement(item, "poll", name="suggested_numplayers")
+            for size in (2, 3, "4+"):
+                group = ET.SubElement(counts, "results", numplayers=str(size))
+                for label, count in zip(("Best", "Recommended", "Not Recommended"), (i+1, 4, 2)):
+                    ET.SubElement(group, "result", value=label, numvotes=str(count))
             maximum = (30, 45, 60, 90, 120)[i % 5]
             for key, value in (("minplayers", 1 + i % 2), ("maxplayers", 4 + i % 3),
                                ("playingtime", maximum), ("minplaytime", maximum // 2),

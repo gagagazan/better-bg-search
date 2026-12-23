@@ -24,6 +24,84 @@ try {
   const a = await ctx.newPage();
   await a.goto(base);
   await ready(a);
+  // A filter click bypasses the input's browser undo stack. Keyboard edits,
+  // including deletion of a selection, must still undo in chronological order.
+  const search = a.locator("#query");
+  const original = "rp2 30m rage<=8 ld<=2 !x";
+  const expectQuery = async text => {
+    await ready(a);
+    assert.equal(await search.inputValue(),text);
+    assert.equal(new URLSearchParams(new URL(a.url()).hash.slice(1)).get("q") || "",text);
+  };
+  await search.fill(original);
+  await search.press("Enter");
+  await ready(a);
+  const originalCount = await a.textContent("#count b");
+  await a.click('#applied [data-remove-condition="rage<=8"]');
+  await expectQuery("rp2 30m ld<=2 !x");
+  await a.keyboard.press("Meta+z");
+  await expectQuery(original);
+  assert.equal(await a.textContent("#count b"),originalCount);
+  await a.keyboard.press("Meta+Shift+z");
+  await expectQuery("rp2 30m ld<=2 !x");
+  await a.click("#clear");
+  await expectQuery("");
+  await a.keyboard.press("Control+z");
+  await expectQuery("rp2 30m ld<=2 !x");
+  await a.keyboard.press("Control+z");
+  await expectQuery(original);
+  await search.evaluate(el=>el.setSelectionRange(4,8));
+  await search.press("Backspace");
+  await expectQuery("rp2 rage<=8 ld<=2 !x");
+  await search.press("Control+z");
+  await expectQuery(original);
+  assert.deepEqual(await search.evaluate(el=>[el.selectionStart,el.selectionEnd]),[4,8]);
+  await search.evaluate(el=>el.setSelectionRange(el.value.length,el.value.length));
+  await search.press("Backspace");
+  await search.press("Backspace");
+  await search.press("Meta+z");
+  await expectQuery(original);
+  await search.press("Control+y");
+  await expectQuery(original.slice(0,-2));
+  await search.press("Control+z");
+  await search.press("Enter");
+  await a.click('[data-filter="more"]');
+  await a.click('[data-mode=":"]');
+  await expectQuery(original.replace("ld<=2","语言依赖:2"));
+  await a.keyboard.press("Control+Shift+z");
+  await expectQuery(original.replace("ld<=2","语言依赖:2"));
+  await a.keyboard.press("Control+z");
+  await expectQuery(original);
+  console.log("撤销和重做覆盖移除条件、清空、选区、连续退格及筛选面板");
+  await a.fill("#query","r<=30");
+  await ready(a);
+  const pageNumber = () => a.inputValue("#jump input");
+  await a.press("#query","ArrowRight");
+  await a.press("#jump input","ArrowRight");
+  await a.keyboard.press("Shift+ArrowRight");
+  await a.click('[data-filter="more"]');
+  await a.keyboard.press("ArrowRight");
+  await a.keyboard.press("Escape");
+  await a.click("#help");
+  await a.keyboard.press("ArrowRight");
+  await a.click("#guide .close");
+  await a.press("#query","Enter");
+  await a.keyboard.press("ArrowLeft");
+  assert.equal(await pageNumber(),"1");
+  const firstId = await a.locator(".record").first().getAttribute("data-id");
+  await a.keyboard.press("ArrowRight");
+  await ready(a);
+  assert.equal(await pageNumber(),"2");
+  assert.match(a.url(),/page=2/);
+  assert.notEqual(await a.locator(".record").first().getAttribute("data-id"),firstId);
+  await a.keyboard.press("ArrowRight");
+  assert.equal(await pageNumber(),"2");
+  await a.keyboard.press("ArrowLeft");
+  await ready(a);
+  assert.equal(await pageNumber(),"1");
+  assert.equal(await a.locator(".record").first().getAttribute("data-id"),firstId);
+  assert.ok(!a.url().includes("page="));
+  console.log("方向键翻页、首尾边界、输入框和弹层通过");
   for (const width of [320,390,1366]) {
     await a.setViewportSize({width,height:800});
     await a.fill("#query","合作");
@@ -99,8 +177,12 @@ try {
   assert.equal(await a.textContent('[data-filter="players"]'),"推荐 5 · 最佳 4");
   for (const width of [390,320,1188]) {
     await a.setViewportSize({width,height:844});
-    const label = width < 960 ? "荐5·佳4" : "推荐 5 · 最佳 4";
+    const label = width < 960 ? "人数" : "推荐 5 · 最佳 4";
     await a.waitForFunction(text => document.querySelector('[data-filter="players"]').textContent === text,label);
+    if (width < 960) {
+      assert.equal(await a.getAttribute('#applied [data-remove-condition="rp5"]',"aria-label"),"移除 推荐 5 人");
+      assert.equal(await a.getAttribute('#applied [data-remove-condition="bp4"]',"aria-label"),"移除 最佳 4 人");
+    }
     assert.ok(await a.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
   }
   await a.click('[data-filter="players"]');

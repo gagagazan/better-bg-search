@@ -53,7 +53,9 @@ if (meta.expansionDetails || process.env.BBGS_SUPPLEMENT) {
     assert.deepEqual(meta.restDetailTypes,[0,1,2].map(i => tail.find(row=>row.kind===i)?.n ?? 0));
   }
 }
-const from = " FROM games g LEFT JOIN details d USING(id)";
+const polls = process.env.BBGS_POLLS;
+if (polls) db.prepare("ATTACH DATABASE ? AS community").run(polls);
+const from = " FROM games g LEFT JOIN details d USING(id)" + (polls ? " LEFT JOIN community.polls v USING(id)" : "");
 const pair = kind => `(CASE WHEN d.min_players>2 OR d.max_players<2 THEN 0 WHEN EXISTS (
     SELECT 1 FROM player_ranges p WHERE p.game_id=g.id AND kind='${kind}'
       AND min_players<=2 AND (max_players IS NULL OR max_players>=2)) THEN 1
@@ -82,6 +84,13 @@ const cases = [
   ["扩展 t<=120", "g.is_expansion=1 AND d.max_minutes<=120", "time", "d.max_minutes,"],
   ["评分>=7", "NULLIF(g.average,0)>=7","-votes","g.usersrated DESC,"],
 ];
+if (polls) {
+  cases.push(["ld2", "v.ld=2"], ["!ld2", "v.ld!=2"], ["语言依赖<=2", "v.ld<=2"]);
+  for (const field of ["age","rage"]) cases.push([
+    "rp2 30m " + field + "<=8 ld<=2 !x",
+    pair("recommended") + " AND d.max_minutes<=30 AND v." + field + "<=8 AND v.ld<=2 AND g.is_expansion=0"
+  ]);
+}
 if (manifest.catalog_schema_version >= 3) {
   for (const spellings of [["伯明翰"],["奥丁的盛宴","奧丁的盛宴"],["星空觅迹","星空覓跡"],
     ["生命循环","生命循環"],["魔戒圣战","魔戒聖戰"],["星蚀","星蝕"],["复仇女神号","復仇女神號"]]) {

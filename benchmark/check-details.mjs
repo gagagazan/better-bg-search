@@ -72,7 +72,8 @@ async function run(variant,mobile) {
   const scope = page.locator(pane ? "#reader" : "#detail[open]");
   const choose = i => click(page.locator('#results .record[data-id="' + top.id[i] + '"] h2 [data-open]'));
   const gate = Promise.withResolvers();
-  let requests = 0;
+  let requests = 0, pollRequests = 0;
+  page.on("request", req => { if (req.url().includes("/data/poll-")) pollRequests++; });
   try {
     await page.addInitScript(simulateClipboard);
     await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),route => route.abort());
@@ -139,7 +140,34 @@ async function run(variant,mobile) {
     assert.equal(requests,2);
     assert.deepEqual(await buttons.allTextContents(),names);
     assert.deepEqual(await snapshot(page),initial);
-    if (!pane) await click(scope.locator(".close"));
+    if (top.fewVotes?.[game] & 4) {
+      assert.equal(pollRequests,0);
+      const summary = scope.locator(".player-toggle");
+      await summary.scrollIntoViewIfNeeded();
+      const icon = summary.locator("svg");
+      const before = await icon.boundingBox();
+      const x = before.x + before.width/2, y = before.y + before.height/2;
+      const samePoint = () => mobile ? page.touchscreen.tap(x,y) : page.mouse.click(x,y);
+      await samePoint();
+      await scope.locator(".poll-bar").first().waitFor();
+      const after = await icon.boundingBox();
+      assert.ok(Math.abs(before.x-after.x) < 1 && Math.abs(before.y-after.y) < 1, "人数投票入口发生位移");
+      assert.equal(pollRequests,1);
+      assert.deepEqual(await buttons.allTextContents(),names);
+      await samePoint();
+      assert.equal(await summary.getAttribute("aria-expanded"),"false");
+      await samePoint();
+      await scope.locator(".poll-bar").first().waitFor();
+      assert.equal(pollRequests,1);
+      await page.keyboard.press("Escape");
+      await scope.locator(".poll-details").waitFor({state:"hidden"});
+      assert.ok(await summary.isVisible());
+      if (!pane) {
+        await page.keyboard.press("Escape");
+        await scope.waitFor({state:"hidden"});
+        await page.waitForFunction(() => !history.state?.bbgsDetail);
+      }
+    } else if (!pane) await click(scope.locator(".close"));
     await page.fill("#query","id:" + top.id[thin]);
     await page.press("#query","Enter");
     await choose(thin);

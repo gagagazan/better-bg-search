@@ -1,5 +1,5 @@
-import {boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
-import {filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleToken} from "./filters.js";
+import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
+import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleToken} from "./filters.js";
 import {personalWord, needsCredits, normalizeSyntax} from "./query.js";
 import {appearance, bookDetail} from "./appearance.js";
 import {attachLibrary} from "./library-bridge.js";
@@ -8,6 +8,32 @@ const $ = selector => document.querySelector(selector);
 const html = document.documentElement;
 const config = $("#config");
 const {meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost} = config.data ?? JSON.parse(config.textContent);
+// Only the opened game needs detailed vote counts. Each response is shared by many IDs.
+const pollRequests = new Map();
+async function togglePlayerVotes(button) {
+  const panel = document.getElementById(button.getAttribute("aria-controls"));
+  // Hold the centered sheet at its current top through both loading and rendering.
+  const dialog = button.closest("#detail");
+  if (panel.hidden && dialog) {
+    dialog.style.setProperty("--poll-top", dialog.getBoundingClientRect().top+"px");
+  }
+  panel.hidden = !panel.hidden;
+  button.setAttribute("aria-expanded", String(!panel.hidden));
+  if (panel.hidden) return;
+  const id = Number(button.dataset.pollId), url = urls["poll-"+id%meta.pollPacks];
+  const body = panel.querySelector("dd");
+  if (body.querySelector("table")) return;
+  body.textContent = "读取中…";
+  try {
+    if (!pollRequests.has(url)) pollRequests.set(url,fetchData(url).then(response => response.json()));
+    const votes = (await pollRequests.get(url))[id];
+    if (panel.isConnected) body.innerHTML = pollBreakdown(votes);
+  } catch {
+    pollRequests.delete(url);
+    body.textContent = "投票详情暂时无法读取，收起后可重试";
+  }
+}
+
 function searchWorker() {
   try {
     return new Worker(new URL("./worker.js", import.meta.url), {type:"module"});
@@ -303,7 +329,7 @@ async function coverURL(id, pack, url, kind = "thumb") {
   // End linked covers
 }
 async function showCover(button) {
-  if (!button.isConnected) return;
+  if (!button.isConnected || !navigator.onLine) return;
   const id = button.closest("[data-id]").dataset.id;
   let image = button.querySelector("img");
   if (image?.hasAttribute("src")) return;
@@ -322,11 +348,15 @@ async function showCover(button) {
   image.src = url;
 }
 
+window.addEventListener("online", observeCovers);
 function observeCovers() {
   observer.disconnect();
   if (hasCovers) for (const button of results.querySelectorAll("[data-pack]:not(.loaded)")) observer.observe(button);
 }
 
+if (!meta.pollPacks) {
+  for (const item of document.querySelectorAll("[data-requires-polls]")) item.remove();
+}
 const filterButtons = document.querySelectorAll("#filters [data-filter]");
 const compactFilters = matchMedia("(max-width: 960px)");
 compactFilters.addEventListener("change", () => {
@@ -334,6 +364,7 @@ compactFilters.addEventListener("change", () => {
 });
 function markFilters(groups = [], active = []) {
   const info = groups.length ? summaries(state.q,terms,active) : {};
+  const applied = [];
   const complex = /[()|]/.test(state.q.replace(/"[^"]*"/g,""));
   for (const button of filterButtons) {
     const selected = groups.includes(button.dataset.filter);
@@ -349,13 +380,23 @@ function markFilters(groups = [], active = []) {
     const name = label.dataset.title;
     const grouped = complex || !items.length;
     const full = grouped ? state.q : items.map(item => item.full).join(" · ");
-    label.textContent = !selected ? name : grouped ? name+"·组合" : filterLabel(kind,items,compactFilters.matches);
+    const condensed = compactFilters.matches || kind === "more";
+    if (selected && condensed && !grouped) {
+      for (const {raw,full} of items) {
+        const text = kind === "players" && !full.endsWith("人") ? full+" 人" : full;
+        applied.push(`<button data-remove-condition="${escape(raw)}" aria-label="移除 ${escape(text)}">${escape(text)}<span aria-hidden="true">×</span></button>`);
+      }
+    }
+    label.textContent = !selected || condensed ? name : grouped ? name+"·组合" : filterLabel(kind,items,false);
     button.title = selected ? name+" · "+full : name;
     button.setAttribute("aria-label",button.title);
     button.toggleAttribute("data-active",selected);
     if (selected) button.setAttribute("aria-description","已筛选");
     else button.removeAttribute("aria-description");
   }
+  const strip = $("#applied");
+  strip.hidden = !applied.length;
+  strip.innerHTML = applied.join("");
 }
 function controls() {
   if (input.value !== state.q && !composing) input.value = state.q;
@@ -405,7 +446,41 @@ function applyRange(q) {
   update(q);
   rewritten = {original,q};
 }
-function update(q, typing = false) {
+// Button edits and syntax normalization set input.value, bypassing browser undo.
+// Keep the same short, page-local history for these and keyboard edits.
+const undoQueries = [], redoQueries = [];
+let beforeEdit, typingRun;
+function querySnapshot() {
+  return {q:state.q, start:input.selectionStart, end:input.selectionEnd, direction:input.selectionDirection};
+}
+function rememberQuery(typing) {
+  const prior = typing && beforeEdit?.q === state.q ? beforeEdit : null;
+  const type = prior?.type;
+  const now = performance.now();
+  const continuous = prior && prior.start === prior.end &&
+    ["insertText","deleteContentBackward","deleteContentForward"].includes(type);
+  if (!continuous || typingRun?.type !== type || typingRun.caret !== prior.start || now-typingRun.time > 1000) {
+    undoQueries.push(prior || (typing ? {q:state.q,start:state.q.length,end:state.q.length} : querySnapshot()));
+    if (undoQueries.length > 100) undoQueries.shift();
+  }
+  typingRun = continuous ? {type,caret:input.selectionStart,time:now} : null;
+  redoQueries.length = 0;
+}
+function restoreQuery(redo) {
+  const entry = (redo ? redoQueries : undoQueries).pop();
+  if (!entry) return;
+  (redo ? undoQueries : redoQueries).push(querySnapshot());
+  beforeEdit = typingRun = null;
+  setQuery(entry.q);
+  input.focus({preventScroll:true});
+  input.setSelectionRange(entry.start,entry.end,entry.direction);
+}
+function update(q, typing = false, keepMenu = false) {
+  if (q !== state.q) rememberQuery(typing);
+  beforeEdit = null;
+  setQuery(q,typing,keepMenu);
+}
+function setQuery(q, typing = false, keepMenu = false) {
   rewritten = null;
   if (location.hash.startsWith("#s=")) {
     // Keep exactly one return point for exploration, even from a shared detail.
@@ -420,7 +495,7 @@ function update(q, typing = false) {
   state.q = q;
   state.page = 1;
   waitingForId = null;
-  hideMenu();
+  if (!keepMenu) hideMenu();
   if (!typing) hideOptions();
   submit();
   if (scroll > 0) window.scrollTo(0, 0);
@@ -823,6 +898,12 @@ function showModal(dialog) {
 
 let restoring = 0, closingDetail;
 const detailDialog = $("#detail");
+detailDialog.addEventListener("cancel", event => {
+  const button = detailDialog.querySelector('.player-toggle[aria-expanded="true"]');
+  if (!button) return;
+  event.preventDefault();
+  togglePlayerVotes(button);
+});
 detailDialog.addEventListener("close", () => {
   if (!detailDialog.open && history.state?.bbgsDetail) {
     closingDetail = {id:history.state.bbgsDetail, ...state};
@@ -929,6 +1010,18 @@ for (const list of document.querySelectorAll('dialog [role="tablist"]')) {
   }
 }
 
+// Keep the live controls mounted so focus and scroll survive consecutive edits.
+function applyMore(q) {
+  if (q !== state.q) update(q, false, true);
+  const selected = selectedFilters(state.q, terms);
+  for (const level of popup.querySelectorAll("[data-level]"))
+    level.setAttribute("aria-pressed",String(selected.has(level.dataset.word)));
+}
+popup.addEventListener("change", event => {
+  const {value, dataset:{age}} = event.target;
+  if (!age) return;
+  applyMore(toggleToken(state.q,age+value,age,!!value,terms));
+});
 function hideMenu() {
   popup.hidden = true;
   anchor?.setAttribute("aria-expanded", "false");
@@ -1003,7 +1096,7 @@ function optionRows(start, end, grouped = false) {
       body = '<b>' + highlighted(person.name+(person.alias?" · "+person.alias:""),needle) + '</b><small>' +
         (person.id ? "#" + person.id + " · " : "") + number(person.count) + ' 款</small>';
     } else {
-      body = '<b>' + escape(value) + '</b><small>' + escape(hint) + (browse ? " ›" : "") + '</small>';
+      body = '<b>' + escape(options[i].display ?? value) + '</b><small>' + escape(options[i].shortcut ?? hint) + (browse ? " ›" : "") + '</small>';
     }
     html += '<button type="button" tabindex="-1" id="hint-' + i + '" role="option" aria-selected="false"' +
       ' aria-posinset="' + (i + 1) + '" aria-setsize="' + options.length + '" data-hint="' + i + '">' +
@@ -1036,7 +1129,10 @@ function fitSuggestions() {
   if (suggest.hidden) return;
   const height = window.visualViewport?.height ?? innerHeight;
   suggest.style.setProperty("--available", Math.max(80, Math.min(height*.36,height-210))+"px");
-  $("#site").style.setProperty("--options-space",suggest.offsetHeight+8+"px");
+  // Leave the first result clickable for tag searches. Age and language
+  // prompts are short-lived choices that float over the current list.
+  if (options[0]?.shortcut) $("#site").style.removeProperty("--options-space");
+  else $("#site").style.setProperty("--options-space",suggest.offsetHeight+8+"px");
 }
 window.visualViewport?.addEventListener("resize", fitSuggestions);
 if (window.ResizeObserver) new ResizeObserver(fitSuggestions).observe(suggest);
@@ -1102,6 +1198,7 @@ function showCreditOptions({request,choices}) {
 function completeText(browse = false) {
   if (composing || input.selectionStart !== input.selectionEnd || document.activeElement !== input) return hideOptions();
   const choices = suggestions(input.value, terms, input.selectionStart, browse, library.labels, !!urls.credits)
+    .filter(({shortcut}) => meta.pollPacks || !shortcut)
     .filter(({alias}) => !alias || aliasCounts?.[alias.role+alias.id]);
   pendingCredit = null;
   if (!choices[0]?.role) return showChoices(choices.length ? choices : rangeSuggestions(input.value));
@@ -1163,7 +1260,21 @@ function inputChanged() {
   update(value, true);
   completeText();
 }
-input.addEventListener("compositionstart", () => { composing = true; hideDrawHint(); hideOptions(); });
+input.addEventListener("beforeinput", event => {
+  if (event.isComposing || composing) return;
+  if (event.cancelable && ["historyUndo","historyRedo"].includes(event.inputType)) {
+    event.preventDefault();
+    return restoreQuery(event.inputType === "historyRedo");
+  }
+  beforeEdit = {...querySnapshot(),type:event.inputType};
+});
+input.addEventListener("blur", () => { typingRun = null; });
+input.addEventListener("compositionstart", () => {
+  beforeEdit = querySnapshot();
+  composing = true;
+  hideDrawHint();
+  hideOptions();
+});
 input.addEventListener("compositionend", () => {
   composing = false;
   inputChanged();
@@ -1216,7 +1327,31 @@ document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.isComposing || composing || $("dialog[open]")) return;
   const help = event.key === "?" || event.key === "？";
   if (!help && event.target.closest("#library")) return;
+  if ((event.ctrlKey || event.metaKey) && !event.altKey &&
+      (event.key.toLowerCase() === "z" || (event.ctrlKey && event.key.toLowerCase() === "y"))) {
+    if (event.target !== input && (html.dataset.library || event.target.isContentEditable ||
+        event.target.matches("input:not([type=checkbox]),textarea,select:not([data-age])") ||
+        !$("#variants").hidden || location.hash.startsWith("#s="))) return;
+    event.preventDefault();
+    if (!event.repeat) restoreQuery(event.shiftKey || event.key.toLowerCase() === "y");
+    return;
+  }
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.target.isContentEditable || event.target.matches("input,textarea,select") ||
+        html.dataset.library || !popup.hidden || !suggest.hidden || !$("#variants").hidden ||
+        $(".pager").hidden || results.getAttribute("aria-busy") === "true") return;
+    const forward = event.key === "ArrowRight";
+    if ($(forward ? "#next" : "#prev").disabled) return;
+    event.preventDefault();
+    if (!event.repeat) changePage(state.page + (forward ? 1 : -1));
+    return;
+  }
   if (event.key === "Escape") {
+    if (!anchor && suggest.hidden && !event.target.matches("input,textarea,select")) {
+      const button = $('#reader .player-toggle[aria-expanded="true"]');
+      if (button) return togglePlayerVotes(button);
+    }
     if (anchor) anchor.focus();
     else if (suggest.hidden) input.blur();
     hideMenu();
@@ -1269,6 +1404,22 @@ document.addEventListener("click", event => {
     return startDraw(+button.dataset.previous);
   }
   const data = button.dataset;
+  if (data.pollId) return togglePlayerVotes(button);
+  if (data.mode) {
+    if (button.getAttribute("aria-pressed") === "true") return;
+    const hasLevel = popup.querySelector('[data-level][aria-pressed="true"]');
+    for (const mode of popup.querySelectorAll("[data-mode]"))
+      mode.setAttribute("aria-pressed",String(mode === button));
+    for (const level of popup.querySelectorAll("[data-level]"))
+      level.dataset.word = "语言依赖"+data.mode+level.dataset.level;
+    if (hasLevel) applyMore(changeLanguageMode(state.q,data.mode,terms));
+    return;
+  }
+  if (data.level) return applyMore(toggleToken(state.q,data.word,data.group,undefined,terms));
+  if (data.closeFilter != null) {
+    anchor?.focus();
+    return hideMenu();
+  }
   if (data.filter) return showMenu(button);
   if (data.tag || data.credit) return chooseTag(button, false);
   if (data.removeCondition) return toggleFilter(data.removeCondition);
@@ -1367,6 +1518,10 @@ async function navigate() {
     const next = readState();
     const changed = searchChanged(next);
     if (changed || (!route && !current)) {
+      if (next.q !== state.q) {
+        undoQueries.length = redoQueries.length = 0;
+        beforeEdit = typingRun = null;
+      }
       state = next;
       waitingForId = null;
       submit();

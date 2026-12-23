@@ -96,3 +96,15 @@ test("release rejects preview data, wrong counts, absent parts, unsafe paths, sy
   await writeFile(join(site,urls.boxes),"[]");
   await assert.rejects(restore(),/校验失败/);
 });
+
+test("a published index cannot silently lose vote packs", async t => {
+  const {site,urls,meta,restore} = await release(t);
+  meta.pollPacks = 64;
+  await assert.rejects(restore(),/投票分块/);
+  delete meta.pollPacks;
+  const top = JSON.parse(await readFile(join(site,urls.top)));
+  const data = JSON.stringify({...top,age:[8],rage:[6],ld:[2],fewVotes:[0]});
+  urls.top = "./data/top." + hash(data) + ".json";
+  await writeFile(join(site,urls.top),data);
+  await assert.rejects(restore(),/汇总列/);
+});

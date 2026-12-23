@@ -6,7 +6,7 @@ import {hash} from "./serve.mjs";
 import {Search} from "./engine.js";
 import {Credits} from "./credits.js";
 
-const part = /^(?:top|terms|rest|boxes|credits(?:-front)?|(?:thumb|large)-\d+|print-(?:\d+|rest))$/;
+const part = /^(?:top|terms|rest|boxes|credits(?:-front)?|(?:thumb|large|poll)-\d+|print-(?:\d+|rest))$/;
 const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
 
 export async function restoreIndex(site, output) {
@@ -24,6 +24,10 @@ export async function restoreIndex(site, output) {
       (urls["credits-front"] && !urls.credits) ||
       (meta.total > meta.top) !== !!urls.rest)
     throw new Error("只支持完整的同源正式索引");
+  const pollCount = meta.pollPacks ?? 0;
+  if (![0,64].includes(pollCount) || Object.keys(urls).filter(k => k.startsWith("poll-")).length !== pollCount ||
+      Array.from({length:pollCount}, (_,i) => !urls["poll-"+i]).some(Boolean))
+    throw new Error("投票分块不完整");
   const required = new Set(["top","terms"]);
   if (meta.total > meta.top) required.add("rest");
   if (meta.boxes) required.add("boxes");
@@ -45,6 +49,9 @@ export async function restoreIndex(site, output) {
   if (required.size || parts.top.id.length !== meta.top ||
       meta.top + (parts.rest?.id.length ?? 0) !== meta.total)
     throw new Error("索引分段与目录条数不符");
+  for (const detail of [parts.top,parts.rest?.extra]) {
+    if (detail && !!detail.age !== !!pollCount) throw new Error("投票分块与汇总列不符");
+  }
   const index = new Search(parts.top,meta,parts.terms);
   if (parts.rest) index.complete(parts.rest);
   if (parts.boxes) index.setBoxes(parts.boxes);

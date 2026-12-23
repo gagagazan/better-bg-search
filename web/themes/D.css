@@ -104,7 +104,12 @@
   [data-variant=D] .titles h2 {font-size:15px}
   [data-variant=D] .symbol {font-size:26px}
 }
+@media (max-width:535px) {
+  [data-variant=D] .record:after {display:none}
+  [data-variant=D] .record {grid-template-columns:max-content 44px minmax(0,1fr) auto;
+    grid-template-areas:"ord pic name score" "ord pic info score"}
+}
 @media (max-width:350px) {
-  [data-variant=D] .record {grid-template-columns:max-content 38px minmax(0,1fr) auto 0;column-gap:7px}
+  [data-variant=D] .record {grid-template-columns:max-content 38px minmax(0,1fr) auto;column-gap:7px}
   [data-variant=D] .record:after {display:none}
 }

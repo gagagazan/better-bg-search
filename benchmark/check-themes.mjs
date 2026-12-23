@@ -14,6 +14,12 @@ async function open(options = {}) {
   const page = await browser.newPage({viewport:desktop, colorScheme:"light", ...options});
   page.setDefaultTimeout(7000);
   const files = [];
+  // Keep external artwork out of offline fixture assertions. Gallery layouts
+  // can request additional size variants independently of the search engine.
+  if (!process.argv.includes("--timing")) {
+    await page.route("**/data/{thumb,large,print}-*.json", route => route.fulfill({json:{}}));
+    await page.route("https://**/*", route => route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg"/>'}));
+  }
   page.on("request", req => files.push(new URL(req.url()).pathname));
   page.on("pageerror", e => issues.push(e.message));
   page.on("console", e => {
@@ -31,7 +37,8 @@ async function open(options = {}) {
     assert.ok(await page.isVisible("#home .symbol"));
     assert.equal(await page.isVisible("#home .full-name"), page.viewportSize().width > 610);
     assert.ok(await page.isVisible("#search #help"));
-    assert.equal(await page.locator("#filters [data-filter]:visible").count(), 5);
+    assert.deepEqual(await page.locator("#filters [data-filter]:visible").evaluateAll(nodes => nodes.map(n => n.dataset.filter)),
+      ["players","time","weight","mechanic","category","more"]);
     assert.equal(await page.locator("#theme-css").evaluate(el => el.sheet.cssRules.length > 0), key !== "A");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   };

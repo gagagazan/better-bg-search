@@ -3,7 +3,9 @@ export {addPairs} from "./han.js";
 
 // Query grammar: adjacent groups are ANDed. | combines alternatives inside a group.
 // A predicate returns true, false or null (unknown). Negation preserves null.
+export const languageLevels = ["无需阅读文字", "少量文字，容易记忆", "需要翻译对照表或贴条", "需要大量汉化", "不懂该语言无法游玩"];
 const fields = {
+  age:"厂商年龄|官方年龄|厂商建议年龄", rage:"玩家年龄|玩家建议年龄|推荐年龄", ld:"语言依赖|语言依赖度",
   id: "编号|bggid", rank: "排名|排行|bgg排名|r", year: "年份|年|出版年份|y",
   average: "评分|均分|bgg评分|bgg|score|rating|s", geek: "贝叶斯评分|极客评分|geekrating|bayesaverage|g",
   votes: "评分数|评价数|评分人数|热度|usersrated|v", time: "时长|时间|最长时长|分钟|时长上限|maxplaytime|t",
@@ -31,7 +33,7 @@ export function creditField(field) {
   return key === "designer" || key === "artist" ? key : null;
 }
 export const creditWord = (name, id) => id ? "#" + id : '"' + name.replace(/["“”「」『』＂]/g,'""') + '"';
-const detailKeys = new Set(["weight", "weightVotes", "minPlayers", "maxPlayers", "time", "minTime"]);
+const detailKeys = new Set(["age","rage","ld","weight", "weightVotes", "minPlayers", "maxPlayers", "time", "minTime"]);
 const dimensions = ["", "length", "width", "height"];
 const ops = {
   "=": (a, b) => a === b, "!=": (a, b) => a !== b,
@@ -113,10 +115,10 @@ export const listName = value => value.replace(/^"(.*)"$/, "$1").replaceAll('""'
 export const personalField = field => keys.get(fold(field)) === "personal";
 
 // Both the UI filters and the parser must recognize the same conditions.
-const compactKeys = {players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长", minTime:"最短时长",
+const compactKeys = {age:"厂商年龄", rage:"玩家年龄", ld:"语言依赖", players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长", minTime:"最短时长",
   weight:"重度", mechanic:"机制", category:"类别", expansion:"扩展", personal:"清单"};
 export function filterTerm(raw) {
-  const word = raw.replace(/^(rp|bp|p|rec|best|tj|zj)(\d+)$/i, "$1:$2");
+  const word = raw.replace(/^(ld|rp|bp|p|rec|best|tj|zj)(\d+)$/i, "$1:$2");
   // Fold only possible standalone shortcuts. Preserve names, quoted values
   // and field scopes such as c:擴展 when falling through to the dictionary.
   const shortcut = /[擴體礎遊戲薦單雙兩鐘內個時過]/.test(word) && /^[\d\u3400-\u9fff]+$/.test(word) ? simplified(word) : word;
@@ -130,7 +132,7 @@ export function filterTerm(raw) {
   if (["排除扩展", "本体", "基础游戏", "非扩展"].includes(shortcut)) return "扩展:0";
   if (/^\d+(?:分(?:钟)?(?:内|以内)|m|min)$/i.test(shortcut)) return "时长<=" + parseInt(word, 10);
   const field = word.match(/^([^:!=<>]+)(!=|>=|<=|==|[:=<>])(.*)$/);
-  if (!field) return word;
+  if (!field || (field[2] === ":" && titleColon(field[1], field[3]))) return word;
   const key = keys.get(fold(field[1]));
   if (!compactKeys[key]) return word;
   const op = field[2] === "=" || field[2] === "==" ? ":" : field[2];
@@ -138,11 +140,16 @@ export function filterTerm(raw) {
   return compactKeys[key] + op + value;
 }
 
+// "Age:" and "Rage:" also occur in titles such as Blood Rage: Valhalla.
+const titleColon = (key, value) => /^(age|rage|ld)$/i.test(key) &&
+  !/^-?\d{1,3}(?:\.\d+)?(?=$|[\s)|])/.test(value);
+
 export function compactSpacing(query) {
   return query.split('"').map((part, i) => i % 2 ? part : part
     .replace(/(^|[\s(|])!\s+(?=\S)/g, "$1!")
     .replace(/(\d)\s+(?=分[钟鐘]?以?[内內]|人(?:\s|$))/g, "$1")
-    .replace(/(^|[\s(!|])([^\s():!|]+)\s*:\s*/g, (all, sep, key) => keys.has(fold(key)) ? sep + key + ":" : all)
+    .replace(/(^|[\s(!|])([^\s():!|]+)\s*:\s*/g, (all, sep, key, offset, text) =>
+      keys.has(fold(key)) && !titleColon(key, text.slice(offset + all.length)) ? sep + key + ":" : all)
     .replace(/\s*(!=|>=|<=|==|[<>=])\s*(?=[-\d.])/g, "$1")).join('"');
 }
 
@@ -286,7 +293,7 @@ export function compile(query, {terms, lookup, personal, credits}) {
     }
     const match = word.match(/^([^:!=<>]+)(!=|>=|<=|==|[:=<>])(.*)$/);
     const key = match && keys.get(fold(match[1]));
-    if (!key) {
+    if (!key || (match[2] === ":" && titleColon(match[1], match[3]))) {
       if (match && match[2] !== ":") throw new Error("未识别字段「" + match[1] + "」");
       if (lookup.has(fold(word))) return tagTest(word);
       return nameTest(word);
@@ -342,6 +349,11 @@ export function compile(query, {terms, lookup, personal, credits}) {
     }
     if (key === "minPlayers" || key === "maxPlayers") filterGroups.add("players");
     if (key === "minTime" || key === "time") filterGroups.add("time");
+    if (["ld","age","rage"].includes(key)) {
+      if (!Number.isSafeInteger(number) || number < 1 || (key === "ld" && number > 5))
+        throw new Error(key === "ld" ? "语言依赖请用 1 到 5 档" : "年龄请用正整数");
+      filterGroups.add("more");
+    }
     if (key === "weight") filterGroups.add("weight");
     if (key === "expansion") scope = "expansion";
     else if (!detailKeys.has(key)) scope = "catalog";
