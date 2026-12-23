@@ -255,9 +255,8 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .syntax-note code span {margin:0 4px}
 .quick-list button {grid-template-columns:minmax(100px,1fr) 1.3fr 1.6fr;overflow-wrap:anywhere}
 .quick-list button code {white-space:normal;word-break:keep-all}
+.quick-list button > span:last-child {grid-column:2/-1}
 .quick-list small {color:var(--sub);font-size:14px;text-align:right}
-.quick-list button.extra {grid-template-columns:1fr auto}
-.quick-list .extra span {color:var(--sub);font-size:14px}
 .sheet details {margin-top:6px;border-top:1px solid var(--line)}
 .sheet summary {cursor:pointer;min-height:44px;padding:12px 0 8px;color:var(--accent);font-weight:550}
 .sheet summary::marker {font-size:.8em}
@@ -426,7 +425,8 @@ dialog .links .icon {width:15px;height:15px}
   .box-size a {word-spacing:-.17em}
   .guide-nav button {font-size:14px}
   .quick-list button {grid-template-columns:73px 1fr}
-  .quick-list small {display:none}
+  .quick-list small:not(.input-hint) {display:none}
+  .quick-list .input-hint {grid-column:2;text-align:left}
 }
 }
 
@@ -1523,39 +1523,39 @@ div:has(> dt > .player-toggle) {position:relative}
         <p class="note">字母简写和中文都能用，点一行试试</p>
         <div class="quick-list">
           <button data-example><code>p2</code><span>人数:2</span><small>规则支持双人</small></button>
-          <button data-example><code>两个人 半小时</code><span>p2 30m</span><small>支持双人，最长半小时</small></button>
-          <button data-example><code>rp2</code><span>推荐人数:2</span><small>社区推荐双人</small></button>
-          <button data-requires-polls data-example><code>age&lt;=8</code><span>厂商年龄≤8</span><small>输入 8岁 选择来源</small></button>
-          <button data-requires-polls data-example><code>rage&lt;=8</code><span>玩家年龄≤8</span><small>社区投票汇总</small></button>
-          <button data-requires-polls data-example><code>ld&lt;=2</code><span>至多少量文字</span><small>输入「语」查看五档</small></button>
-          <button data-example><code>bp2</code><span>最佳人数:2</span><small>社区票选双人最佳</small></button>
-          <button data-example><code>60m</code><span>最长时长&lt;=60</span><small>等同于 t&lt;=60</small></button>
+          <button data-example><code>两个人 半小时</code><span>p2 30m</span></button>
+          <button data-example><code>rp2</code><span>推荐人数:2</span><small>玩家推荐双人</small></button>
+          <button data-requires-polls data-example><code>age&lt;=8</code><span>厂商年龄≤8</span><small class="input-hint">输入「8岁」选来源</small></button>
+          <button data-requires-polls data-example><code>rage&lt;=8</code><span>玩家年龄≤8</span><small>玩家建议年龄</small></button>
+          <button data-requires-polls data-example><code>ld&lt;=2</code><span>至多少量文字</span><small class="input-hint">输入「语」看五档</small></button>
+          <button data-example><code>bp2</code><span>最佳人数:2</span><small>玩家票选最佳</small></button>
+          <button data-example><code>60m</code><span>最长时长≤60</span><small>等同于 t≤60</small></button>
           <button data-example><code>!x</code><span>排除扩展</span><small>只看本体</small></button>
-          <button data-example><code>s&gt;=7</code><span>评分&gt;=7</span><small>用户均分至少 7</small></button>
-          <button data-example><code>w&lt;3</code><span>重度&lt;3</span><small>复杂度低于 3</small></button>
-          <button data-example><code>r&lt;=100</code><span>排名&lt;=100</span><small>BGG 前 100 名</small></button>
-          <button data-example><code>y&gt;=2020</code><span>年份&gt;=2020</span><small>2020 年起出版</small></button>
+          <button data-example><code>s&gt;=7</code><span>评分≥7</span><small>玩家平均分</small></button>
+          <button data-example><code>w&lt;3</code><span>重度&lt;3</span><small>游戏复杂度</small></button>
+          <button data-example><code>r&lt;=100</code><span>排名≤100</span><small>BGG 综合榜</small></button>
+          <button data-example><code>y&gt;=2020</code><span>年份≥2020</span><small>出版年份</small></button>
         </div>
         <details>
           <summary>更多条件</summary>
           <div class="quick-list">
-            <button data-example><code>t&lt;=90</code><span>最长时长&lt;=90</span><small>上限不超过 90 分钟</small></button>
-            <button data-example><code>mt&gt;=15</code><span>最短时长&gt;=15</span><small>下限不低于 15 分钟</small></button>
-            <button data-example><code>minp:2</code><span>最少人数:2</span><small>最低人数为 2</small></button>
-            <button data-example><code>maxp:4</code><span>最多人数:4</span><small>人数上限为 4</small></button>
-            <button data-example><code>m:推理</code><span>机制:推理</span><small>按玩法筛选</small></button>
-            <button data-example><code>c:动物</code><span>类别:动物</span><small>按题材或类型筛选</small></button>
-            <button data-example data-byline><code>复杂哥 颜欧图</code><span>设计师与艺术家</span><small>也可输入乌老师、文森特，缩写 RK 请点选</small></button>
-            <button data-example data-byline><code>d:Wallace</code><span>设计师:Wallace</span><small>输入姓或名补全</small></button>
+            <button data-example><code>t&lt;=90</code><span>最长时长≤90</span><small>时长上限（分钟）</small></button>
+            <button data-example><code>mt&gt;=15</code><span>最短时长≥15</span><small>时长下限（分钟）</small></button>
+            <button data-example><code>minp:2</code><span>最少人数:2</span></button>
+            <button data-example><code>maxp:4</code><span>最多人数:4</span></button>
+            <button data-example><code>m:推理</code><span>机制:推理</span><small>游戏玩法</small></button>
+            <button data-example><code>c:动物</code><span>类别:动物</span><small>题材或类型</small></button>
+            <button data-example data-byline><code>复杂哥 颜欧图</code><span>设计师与艺术家</span><small>支持中文别名</small></button>
+            <button data-example data-byline><code>d:Wallace</code><span>设计师:Wallace</span><small>姓名自动补全</small></button>
             <button data-example data-byline><code>a:Loic</code><span>艺术家:Loic</span><small>可省略重音符号</small></button>
-            <button data-example><code>n:伯明翰</code><span>名称:伯明翰</span><small>包含原名和别名</small></button>
-            <button data-example><code>o:Brass</code><span>原名:Brass</span><small>只查 BGG 原名</small></button>
-            <button data-example><code>id:13</code><span>编号:13</span><small>按 BGG ID 查找</small></button>
-            <button data-example><code>v&gt;=500</code><span>评分数&gt;=500</span><small>至少 500 人评分</small></button>
-            <button data-example><code>g&gt;=7</code><span>贝叶斯评分&gt;=7</span><small>BGG 加权评分</small></button>
-            <button data-example class="extra"><code>策略排名&lt;=50</code><span>策略游戏榜前 50 名</span></button>
-            <button data-example class="extra"><code>扩展 有详情</code><span>只看已收录玩法详情的扩展</span></button>
-            <button data-example class="extra"><code>有集石</code><span>能直达集石详情页</span></button>
+            <button data-example><code>n:伯明翰</code><span>名称:伯明翰</span><small>原名及别名</small></button>
+            <button data-example><code>o:Brass</code><span>原名:Brass</span><small>仅 BGG 原名</small></button>
+            <button data-example><code>id:13</code><span>编号:13</span><small>BGG ID</small></button>
+            <button data-example><code>v&gt;=500</code><span>评分人数≥500</span></button>
+            <button data-example><code>g&gt;=7</code><span>贝叶斯评分≥7</span><small>BGG 加权评分</small></button>
+            <button data-example><code>策略排名&lt;=50</code><span>策略榜前 50 名</span></button>
+            <button data-example><code>扩展 有详情</code><span>有玩法详情的扩展</span></button>
+            <button data-example><code>有集石</code><span>有集石详情页</span></button>
           </div>
         </details>
       </section>
