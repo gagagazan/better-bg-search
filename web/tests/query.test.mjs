@@ -962,7 +962,9 @@ test("only player counts expand and each breakdown uses its own denominator", ()
   for (const render of [details,reader]) {
     const plain = render(row,terms,[]);
     assert.doesNotMatch(plain,/player-toggle|玩家投票详情/);
-    assert.match(plain,/8 岁起 · 票少/);
+    assert.match(plain,/8 岁起/);
+    assert.match(plain,/少量文字，容易记忆/);
+    assert.doesNotMatch(plain,/票少/);
     const html = render({...row,hasPlayerVotes:true},terms,[]);
     assert.match(html,/data-poll-id="42"[^>]*>最佳人数/);
     assert.equal(html.match(/class="poll-details"/g).length,1);
