@@ -185,9 +185,8 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .syntax-note code span {margin:0 4px}
 .quick-list button {grid-template-columns:minmax(100px,1fr) 1.3fr 1.6fr;overflow-wrap:anywhere}
 .quick-list button code {white-space:normal;word-break:keep-all}
+.quick-list button > span:last-child {grid-column:2/-1}
 .quick-list small {color:var(--sub);font-size:14px;text-align:right}
-.quick-list button.extra {grid-template-columns:1fr auto}
-.quick-list .extra span {color:var(--sub);font-size:14px}
 .sheet details {margin-top:6px;border-top:1px solid var(--line)}
 .sheet summary {cursor:pointer;min-height:44px;padding:12px 0 8px;color:var(--accent);font-weight:550}
 .sheet summary::marker {font-size:.8em}
@@ -356,7 +355,8 @@ dialog .links .icon {width:15px;height:15px}
   .box-size a {word-spacing:-.17em}
   .guide-nav button {font-size:14px}
   .quick-list button {grid-template-columns:73px 1fr}
-  .quick-list small {display:none}
+  .quick-list small:not(.input-hint) {display:none}
+  .quick-list .input-hint {grid-column:2;text-align:left}
 }
 }
 
