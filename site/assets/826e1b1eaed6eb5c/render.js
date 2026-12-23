@@ -188,8 +188,8 @@ function metrics(row, pane = false) {
     (pane ? votes + weight + panel + support + time : support + votes + panel + time + weight) +
     pair(rating, decimal(row.geek)) +
     (row.age !== undefined ? pair("厂商建议年龄",row.age ? row.age+" 岁起" : "资料不足") +
-      pair("玩家建议年龄",row.rage ? row.rage+" 岁起"+(row.fewVotes & 1 ? " · 票少" : "") : "资料不足") +
-      pair("语言依赖度",row.ld ? languageLevels[row.ld-1]+(row.fewVotes & 2 ? " · 票少" : "") : "资料不足") : "") + packaging(row) + (row.pack == null ? "" :
+      pair("玩家建议年龄",row.rage ? row.rage+" 岁起" : "资料不足") +
+      pair("语言依赖度",row.ld ? languageLevels[row.ld-1] : "资料不足") : "") + packaging(row) + (row.pack == null ? "" :
       '<div hidden data-credits-for="' + row.id + '" data-credit-pack="' + row.pack + '"></div>');
 }
 
