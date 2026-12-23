@@ -351,8 +351,10 @@ test("complete English tag names can be pasted without quoting or splitting the 
 
 test("the player filter distinguishes the rules from player votes", () => {
   const html = menu("players",{q:"rp2"},terms,[]);
-  assert.match(html,/支持人数<\/dt><dd>游戏规则允许的人数范围/);
-  assert.match(html,/推荐 \/ 最佳人数<\/dt><dd>由 BGG 玩家投票选出/);
+  assert.equal(html.match(/支持人数/g).length,1);
+  assert.match(html,/支持人数 <small class="players-hint">游戏规则/);
+  for (const label of ["推荐人数","最佳人数"])
+    assert.ok(html.includes(`<h3>${label} <small class="players-hint">BGG 玩家投票</small></h3>`));
   assert.match(html,/data-word="推荐人数:2"[^>]+aria-pressed="true"/);
 });
 

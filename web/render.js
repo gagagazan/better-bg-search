@@ -131,7 +131,7 @@ export function coverage(meta, result, filtered, demo = false) {
   return summary + `<section>
     <h3>目录收录</h3>
     <dl class="inventory">
-      ${item("全部桌游", meta.total, "含扩展，可查名称、年份、排名和评分。")}
+      ${item("全部桌游", meta.total, "含扩展")}
       ${item("玩法详情", meta.details, "人数、时长、重度、机制和类别等。")}
       ${item("包装尺寸", meta.boxes, "至少一个版本有完整的长、宽、高。")}
     </dl>

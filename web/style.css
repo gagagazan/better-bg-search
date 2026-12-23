@@ -140,9 +140,7 @@ dialog,#popup,#suggestions {background:var(--surface);color:var(--text);border:1
 }
 #find-tag {width:100%;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:8px 12px;margin-bottom:12px;font-size:16px}
 #tag-options {overflow:auto;max-height:48dvh;overscroll-behavior:contain;padding:2px}
-.players-hint {display:grid;grid-template-columns:auto 1fr;gap:4px 14px;align-items:baseline;font-size:12px}
-.players-hint dt {margin:0;color:var(--text);font-size:inherit;font-weight:500}
-.players-hint dd {color:var(--sub);font-weight:400}
+.players-hint {margin-left:6px;color:var(--sub);font-size:12px;font-weight:400}
 dialog {margin:auto;width:min(540px,100vw - 24px);max-height:88vh;max-height:88dvh;padding:28px;overflow:auto}
 dialog:not([open]) {display:none}
 .dialog-layer {display:flex;position:fixed;inset:0;z-index:40;background:#161e1980;overscroll-behavior:contain;overflow:auto}
@@ -345,7 +343,7 @@ dialog .links .icon {width:15px;height:15px}
   .quick-list button {grid-template-columns:73px 1fr 1.12fr}
   .breakdown {font-size:13px}
   .breakdown :is(th,td) {padding-inline:1px}
-  .players-hint {gap:4px 10px;font-size:13px}
+  .players-hint {font-size:13px}
   #coverage .guide-nav button {font-size:15px}
 }
 @media (max-width:359px) {

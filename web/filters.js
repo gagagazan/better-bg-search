@@ -8,8 +8,9 @@ export const orders = new Map([
   ["-time", "时长最长"], ["weight", "重度最低"], ["-weight", "重度最高"], ["-geek", "贝叶斯评分"],
 ]);
 const groups = {
-  players: [["支持人数","人数:",[1,2,3,4,5,6,7,8]], ["推荐人数","推荐人数:",[1,2,3,4,5,6,7,8]],
-    ["最佳人数","最佳人数:",[1,2,3,4,5,6,7,8]]],
+  players: [["支持人数","人数:",[1,2,3,4,5,6,7,8],"游戏规则"],
+    ["推荐人数","推荐人数:",[1,2,3,4,5,6,7,8],"BGG 玩家投票"],
+    ["最佳人数","最佳人数:",[1,2,3,4,5,6,7,8],"BGG 玩家投票"]],
   time: [["最长时长 · 分钟","时长<=",[15,30,45,60,90,120,150,180]]],
   weight: [["重度不超过","重度<=",[1.5,2,2.5,3,3.5,4]], ["重度至少","重度>=",[1.5,2,2.5,3,3.5,4]]],
 };
@@ -138,12 +139,9 @@ export function toggleTag(query, id, terms, negative = false) {
 }
 
 function choices(group, words) {
-  const hint = group === "players" ? `<dl class="players-hint">
-    <dt>支持人数</dt><dd>游戏规则允许的人数范围</dd>
-    <dt>推荐 / 最佳人数</dt><dd>由 BGG 玩家投票选出</dd>
-  </dl>` : "";
-  return hint + groups[group].map(([label, prefix, values]) =>
-    '<h3>' + label + '</h3><div class="choices">' + values.map(value => {
+  return groups[group].map(([label, prefix, values, source]) =>
+    `<h3>${label}${source ? ` <small class="players-hint">${source}</small>` : ""}</h3>` +
+    '<div class="choices">' + values.map(value => {
       const word = prefix + value;
       return `<button data-word="${escape(word)}" data-group="${escape(prefix)}" aria-pressed="${words.has(word)}">${value}</button>`;
     }).join("") + '</div>').join("");
