@@ -7,13 +7,27 @@ import {fileURLToPath, pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
 import {brotliCompressSync, constants} from "node:zlib";
 import {hash} from "./serve.mjs";
-import {Search} from "./engine.js";
+import {Search, pollColumns} from "./engine.js";
 import {creditAliases, creditHints} from "./query.js";
 import {Credits} from "./credits.js";
 import {pairs, simplified, simplifiedTitle} from "./han.js";
 import {cards, number} from "./render.js";
 import {restoreIndex} from "./site-index.mjs";
 import {trialTags} from "./origin-trials.mjs";
+
+// Keep the tail below the static host’s 25 MiB file limit. Reserve 255 for null.
+export function packPollColumns(extra) {
+  if (!Array.isArray(extra?.age)) return false;
+  for (const key of pollColumns) {
+    const bytes = extra[key].map(value => {
+      if (value === null) return 255;
+      if (!Number.isInteger(value) || value < 0 || value >= 255) throw new Error("投票数值超出编码范围 " + key);
+      return value;
+    });
+    extra[key] = Buffer.from(bytes).toString("base64");
+  }
+  return true;
+}
 
 // Exercise the lazy import from the files we are about to publish. Source
 // imports alone cannot detect a module omitted from the asset list.
@@ -168,7 +182,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
         if (key !== "terms") {
           const part = key === "top" ? top : JSON.parse(text);
           if (key === "rest") tail = part;
-          let changed = false;
+          let changed = key === "rest" && packPollColumns(part.extra);
           for (const [i, title] of Object.entries(part.display)) {
             const display = simplifiedTitle(title);
             if (display === part.name[i]) delete part.display[i];

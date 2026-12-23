@@ -5,12 +5,20 @@ export const pageSize = 24;
 const fields = ["minPlayers", "maxPlayers", "minTime", "time", "weight", "weightVotes",
   "recommended", "best", "category", "mechanic"];
 
+export const pollColumns = ["age","rage","ld","fewVotes"];
+
 // Keep the catalog columnar. Only a page or a single shelf travels to the UI.
 export function prepare(data) {
   const detail = data.extra || data;
-  const optional = ["age","rage","ld","fewVotes"];
-  if (optional.some(key => detail[key])) {
-    if (optional.some(key => detail[key]?.length !== (data.extra?.rows || data.id).length)) throw new Error("年龄或语言列长度不符");
+  if (pollColumns.some(key => detail[key] != null)) {
+    for (const key of pollColumns) {
+      if (typeof detail[key] === "string") {
+        const bytes = atob(detail[key]);
+        detail[key] = Array.from(bytes, c => c.charCodeAt(0) === 255 ? null : c.charCodeAt(0));
+      }
+      if (!Array.isArray(detail[key]) || detail[key].length !== (data.extra?.rows || data.id).length)
+        throw new Error("年龄或语言列长度不符");
+    }
   }
   if (data.extra) {
     const {rows} = data.extra;

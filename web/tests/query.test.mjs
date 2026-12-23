@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {Search} from "../engine.js";
+import {packPollColumns} from "../build.mjs";
 import {dictionary, compile, fold, normalizeSyntax, personalWord} from "../query.js";
 import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
@@ -970,4 +971,15 @@ test("only player counts expand and each breakdown uses its own denominator", ()
   assert.match(votes,/247 票.*97.6%.*241 票/);
   assert.match(votes,/2[+] 人.*198 票.*98.5%.*195 票/);
   assert.throws(() => pollBreakdown([["2",2,-1,0]]));
+});
+
+test("packed poll columns round-trip missing data, high ages and zero flags", () => {
+  const columns = {age:[196,7,6,null],rage:[8,8,null,null],ld:[1,2,4,null],fewVotes:[0,1,7,null]};
+  const packed = structuredClone(columns);
+  assert.equal(packPollColumns(packed),true);
+  assert.equal(packPollColumns(packed),false);
+  const index = new Search({...top,...packed},meta,terms);
+  for (const [key,values] of Object.entries(columns)) assert.deepEqual(index.top[key],values);
+  assert.throws(() => packPollColumns({...columns,age:[255]}),/编码范围/);
+  assert.throws(() => new Search({...top,...packed,ld:"AQ=="},meta,terms),/列长度/);
 });
