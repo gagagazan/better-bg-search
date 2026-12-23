@@ -985,3 +985,30 @@ test("packed poll columns round-trip missing data, high ages and zero flags", ()
   assert.throws(() => packPollColumns({...columns,age:[255]}),/编码范围/);
   assert.throws(() => new Search({...top,...packed,ld:"AQ=="},meta,terms),/列长度/);
 });
+
+test("player summaries only display counts supported by the rules", () => {
+  const row = {id:482837,name:"Sample",minPlayers:2,maxPlayers:6,recommended:[4,null],best:[5,6]};
+  for (const render of [details,reader]) {
+    const html = render(row,terms,[]);
+    assert.match(html,/推荐人数<\/dt><dd>4–6 人</);
+    assert.match(html,/最佳人数<\/dt><dd>5–6 人</);
+    assert.doesNotMatch(html,/投票范围超出|检索以规则/);
+    const split = render({...row,recommended:[1,2,4,8],best:[7,null]},terms,[]);
+    assert.match(split,/2、4–6 人/);
+    assert.match(split,/最佳人数<\/dt><dd>—</);
+    assert.match(render({...row,maxPlayers:null},terms,[]),/4\+ 人/);
+  }
+});
+
+test("missing metrics use a dash while one-sided ranges keep their question mark", () => {
+  const row = {id:42,name:"Sample",age:null,rage:null,ld:null};
+  for (const render of [details,reader]) {
+    const html = render(row,terms,[]);
+    assert.doesNotMatch(html,/暂无数据|资料不足/);
+    for (const label of ["支持人数","推荐人数","最佳人数",render === reader ? "游戏时长" : "时长","重度","厂商建议年龄","玩家建议年龄","语言依赖度"])
+      assert.ok(html.includes("<dt>"+label+"</dt><dd>—</dd>"),label);
+    const partial = render({...row,minPlayers:2,time:30},terms,[]);
+    assert.match(partial,/2–\? 人/);
+    assert.match(partial,/\?–30 分钟/);
+  }
+});

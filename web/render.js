@@ -8,12 +8,16 @@ export const icon = name => '<svg class="icon" aria-hidden="true"><use href="#i-
 const decimal = value => value == null ? "—" : value.toFixed(2);
 const range = (low, high) => low == null && high == null ? "—" :
   low === high ? String(low) : (low ?? "?") + "–" + (high ?? "?");
-const ranges = values => {
-  if (!values?.length) return "暂无数据";
+const ranges = (values, {minPlayers, maxPlayers}) => {
+  if (!values?.length) return "—";
   const text = [];
-  for (let i = 0; i < values.length; i += 2)
-    text.push(values[i + 1] == null ? values[i] + "+" : range(values[i], values[i + 1]));
-  return text.join("、") + " 人";
+  for (let i = 0; i < values.length; i += 2) {
+    const low = Math.max(values[i], minPlayers ?? 1);
+    const high = Math.min(values[i + 1] ?? Infinity, maxPlayers ?? Infinity);
+    if (low > high) continue;
+    text.push(high === Infinity ? low + "+" : range(low, high));
+  }
+  return text.length ? text.join("、") + " 人" : "—";
 };
 
 const link = (url, title) => '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' +
@@ -167,29 +171,23 @@ function metrics(row, pane = false) {
   const help = pane ? "reader-rating" : "detail-rating";
   const rating = `<button type="button" class="score-help" popovertarget="${help}" aria-label="什么是贝叶斯评分">贝叶斯评分<span aria-hidden="true">?</span></button>
     <span class="score-note" popover id="${help}">BGG 用这个分数排名。评分人数少时，分数会向中间值靠拢，避免几票高分就冲上榜首。评分人数越多，它通常就越接近玩家平均分。</span>`;
-  const support = pair("支持人数", row.maxPlayers || row.minPlayers ? range(row.minPlayers, row.maxPlayers) + " 人" : "暂无数据");
+  const support = pair("支持人数", row.maxPlayers || row.minPlayers ? range(row.minPlayers, row.maxPlayers) + " 人" : "—");
   const panelId = pane ? "reader-players" : "detail-players";
   const best = row.hasPlayerVotes ? `<button class="player-toggle" data-poll-id="${row.id}" aria-expanded="false"
     aria-controls="${panelId}" aria-label="最佳人数，查看各人数投票" title="查看各人数投票">最佳人数<svg class="icon" aria-hidden="true" viewBox="0 0 16 16">
       <path d="M3 13V8m5 5V3m5 10V6"/></svg></button>` : "最佳人数";
   const panel = row.hasPlayerVotes ? `<div class="poll-details" id="${panelId}" hidden>
     <dt>BGG 玩家人数投票</dt><dd aria-live="polite"></dd></div>` : "";
-  const poll = (label,values) => {
-    const conflict = values?.some((n,i) => i%2 === 0 ?
-      row.minPlayers != null && n < row.minPlayers :
-      row.maxPlayers != null && (n == null || n > row.maxPlayers));
-    return pair(label,ranges(values)+(conflict ? "（投票范围超出规则，检索以规则为限）" : ""));
-  };
-  const votes = poll("推荐人数",row.recommended) + poll(best,row.best);
-  const time = pair(pane ? "游戏时长" : "时长", row.time || row.minTime ? range(row.minTime, row.time) + " 分钟" : "暂无数据");
-  const weight = pair("重度", row.weight ? decimal(row.weight) + (pane ? "" : " / 5") : "暂无数据");
+  const votes = pair("推荐人数",ranges(row.recommended,row)) + pair(best,ranges(row.best,row));
+  const time = pair(pane ? "游戏时长" : "时长", row.time || row.minTime ? range(row.minTime, row.time) + " 分钟" : "—");
+  const weight = pair("重度", row.weight ? decimal(row.weight) + (pane ? "" : " / 5") : "—");
   return pair("综合排名", row.rank ? "#" + number(row.rank) : "未排名") +
     pair("BGG 评分", decimal(row.average)) + pair("评分人数", number(row.votes ?? 0)) +
     (pane ? votes + weight + panel + support + time : support + votes + panel + time + weight) +
     pair(rating, decimal(row.geek)) +
-    (row.age !== undefined ? pair("厂商建议年龄",row.age ? row.age+" 岁起" : "资料不足") +
-      pair("玩家建议年龄",row.rage ? row.rage+" 岁起" : "资料不足") +
-      pair("语言依赖度",row.ld ? languageLevels[row.ld-1] : "资料不足") : "") + packaging(row) + (row.pack == null ? "" :
+    (row.age !== undefined ? pair("厂商建议年龄",row.age ? row.age+" 岁起" : "—") +
+      pair("玩家建议年龄",row.rage ? row.rage+" 岁起" : "—") +
+      pair("语言依赖度",row.ld ? languageLevels[row.ld-1] : "—") : "") + packaging(row) + (row.pack == null ? "" :
       '<div hidden data-credits-for="' + row.id + '" data-credit-pack="' + row.pack + '"></div>');
 }
 
