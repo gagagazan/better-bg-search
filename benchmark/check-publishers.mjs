@@ -18,6 +18,35 @@ const server = await serve("dist");
 const base = "http://127.0.0.1:" + server.address().port + "/";
 const browser = await uiBrowser();
 try {
+  if (urls["credits-front"]) {
+    // First publisher click on a fully loaded catalog, with both downloads held.
+    const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+    page.setDefaultTimeout(10000);
+    await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
+    const front = Promise.withResolvers(), tail = Promise.withResolvers();
+    await page.route("**/credits-front.*.json",async route => { await front.promise; await route.continue(); });
+    await page.route("**/credits.*.json",async route => { await tail.promise; await route.continue(); });
+    await page.goto(base + "#q=id:266192");
+    await page.waitForSelector('html[data-index=full] #results[aria-busy=false] .record');
+    await page.locator(".record h2 [data-open]").first().tap();
+    await page.locator('#detail [data-credit^="pub:"]').first().tap();
+    await page.waitForSelector('#results[inert] .record[data-id="266192"]');
+    assert.equal(await page.isVisible("#progress"),false);
+    assert.equal(await page.locator("#count b").count(),0);
+    front.resolve();
+    await page.waitForSelector('#results:not([inert])[aria-busy=true] .record[data-id="266192"]');
+    assert.equal(await page.textContent("#count b"),"1");
+    assert.equal(await page.isVisible("#notice"),false);
+    await page.fill("#query","rp2 60m !x");
+    await page.press("#query","Enter");
+    await page.waitForSelector('#results[aria-busy=false] .record');
+    const countBefore = await page.textContent("#count b");
+    tail.resolve();
+    await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false] .record');
+    assert.equal(await page.textContent("#count b"),countBefore);
+    assert.equal(await page.inputValue("#query"),"rp2 60m !x");
+    await page.close();
+  }
   for (const [variant,width] of [["A",390],["B",320],["C",1280],["D",1280],["E",390]]) {
     const page = await browser.newPage({viewport:{width,height:844},hasTouch:width<500});
     page.setDefaultTimeout(12000);

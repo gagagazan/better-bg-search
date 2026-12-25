@@ -110,7 +110,8 @@ try {
   await slow.goto(url, {waitUntil:"domcontentloaded"});
   await ready(slow);
   await query(slow,compact);
-  await slow.waitForSelector("html[data-wait] #progress");
+  await slow.waitForSelector('#results[inert][aria-busy="true"] .record');
+  assert.equal(await slow.isVisible("#progress"),false);
   await query(slow,"id:" + target);
   await ready(slow);
   await slow.click("#results .record [data-open]");

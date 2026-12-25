@@ -54,6 +54,15 @@ let state = readState();
 let selected = -1, options = [], firstShown = 0, shown = 0, anchor;
 let inFlight = 0, latest;
 const loading = new Set(), failures = new Set();
+// A stalled optional download must not leave a query waiting indefinitely.
+const deadlines = new Map();
+function finishLoad(part) {
+  const guard = deadlines.get(part);
+  if (!guard) return;
+  clearTimeout(guard.timer);
+  guard.controller.abort();
+  deadlines.delete(part);
+}
 let reportIndex;
 // Begin linked covers
 const packs = new Map();
@@ -120,11 +129,15 @@ function status(message = "", action = "") {
   }
 }
 function failure(part) {
+  finishLoad(part);
   reportIndex?.(part,false);
   if (part === "credits") {
     loading.delete(part);
     failures.add(part);
-    if (waitingForCredits || pendingCredit) {
+    if (waitingForCredits && current?.partialCredits) {
+      results.setAttribute("aria-busy","false");
+      status("只显示已载入的匹配，剩余署名加载失败。", "retry");
+    } else if (waitingForCredits || pendingCredit) {
       invalid("署名加载失败");
       status("署名加载失败，仍可使用其他条件检索。", "retry");
     }
@@ -155,11 +168,11 @@ function failure(part) {
     "索引加载失败，请检查网络或静态文件配置。", "retry");
 }
 
-async function fetchData(url, priority = "auto") {
+async function fetchData(url, priority = "auto", signal) {
   // Consume once, including on failure, so a user retry starts a fresh request.
   const early = config.requests?.get(url);
   if (early) config.requests.delete(url);
-  const response = await (early ?? fetch(url, {priority}));
+  const response = await (early ?? fetch(url, {priority,signal}));
   if (!response.ok) throw new Error(String(response.status));
   return response;
 }
@@ -191,21 +204,29 @@ function resumeSearch() {
 async function load(part, priority = part === "rest" ? "low" : "high") {
   if (!urls[part] || loading.has(part)) return;
   loading.add(part);
+  const controller = part === "credits" || part === "boxes" ? new AbortController() : null;
+  if (controller) {
+    const timer = setTimeout(() => failure(part), 20000);
+    deadlines.set(part,{controller,timer});
+  }
+  const signal = controller?.signal;
   try {
     const first = part === "credits" && urls["credits-front"];
-    const previewNames = first && html.dataset.index !== "full";
+    // The catalog can be complete before the first byline search. Its smaller
+    // first batch still answers ranked queries while the remaining names load.
     const [bytes, labels, front, extra] = await Promise.all([
-      fetchData(urls[part], previewNames ? "low" : priority)
+      fetchData(urls[part], first ? "low" : priority, signal)
         .then(response => part === "top" ? response.arrayBuffer() : response.blob()),
       part === "top" ? loadTerms() : null,
-      first ? fetchData(first, "high").then(r => r.blob()).then(bytes => {
-        if (previewNames && !failures.has(part))
+      first ? fetchData(first, "high", signal).then(r => r.blob()).then(bytes => {
+        if (!signal.aborted)
           worker.postMessage({type:part, bytes, meta, partial:true});
         return bytes;
       }) : null,
       part === "rest" && urls["rest-extra"]
         ? fetchData(urls["rest-extra"], priority).then(r => r.blob()) : null,
     ]);
+    if (signal?.aborted) return;
     if (labels) {
       // A shared link may contain an English tag before its dictionary loads.
       if (state.q) controls();
@@ -224,7 +245,7 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
       else load(next,"low");
     }
   } catch {
-    failure(part);
+    if (!signal?.aborted) failure(part);
   }
 }
 function retry() {
@@ -436,7 +457,7 @@ function submit(random = false, previousId) {
   if (!random) {
     controls();
     syncURL();
-    if (!current && !initial) html.dataset.wait = "";
+    if (!current && !initial && !results.inert) html.dataset.wait = "";
     if (!current && initial && !location.hash.startsWith("#s=")) html.removeAttribute("data-wait");
   }
   // A cold homepage already shows real games. Accept a tap while the first
@@ -717,22 +738,28 @@ function paint(data) {
   waitingForBoxes = data.waitingForBoxes;
   waitingForCredits = data.waitingForCredits || data.partialCredits;
   if (data.partialCredits && failures.has("credits")) return failure("credits");
-  if (waitingForBoxes || data.waitingForCredits) {
-    const part = waitingForCredits ? "credits" : "boxes";
+  const part = data.waitingForCredits ? "credits" : waitingForBoxes ? "boxes" : null;
+  if (!part && pending && !failures.has("rest")) load("rest");
+  if (part || (pending && !data.random && !rows.length && !failures.has("rest"))) {
+    // Keep the last painted cards in place, without passing them off as matches.
+    // Never reveal the homepage seed on a cold filtered link.
+    const keep = (current || results.inert) && results.firstElementChild;
     current = null;
     layout.sync();
     if ($("#coverage").open) renderCounts();
-    results.replaceChildren();
     $(".pager").hidden = true;
-    $("#count").textContent = waitingForCredits ? "正在读取署名…" : "正在读取尺寸…";
-    html.dataset.wait = "";
-    $("#progress").textContent = waitingForCredits ? "正在读取署名资料…" : "正在读取包装尺寸…";
-    if (failures.has(part)) return failure(part);
+    results.inert = !!keep;
+    html.toggleAttribute("data-wait", !keep);
+    $("#count").textContent = keep ? "检索中…" : "";
+    if (!keep) {
+      results.replaceChildren();
+      $("#progress").textContent = "正在检索…";
+    }
+    if (part && failures.has(part)) return failure(part);
     status();
-    load(part);
+    if (part) load(part);
     return;
   }
-  if (pending && !failures.has("rest")) load("rest");
   if (data.random) {
     if (!pending && rows.length) openDraw(data);
     else if (failures.has("rest")) return failure("rest");
@@ -773,7 +800,7 @@ function paint(data) {
   $("#next").disabled = page >= pages;
   $(".pager").hidden = pages <= 1 || pending;
   if (failures.has("rest")) failure("rest");
-  else if (pending) status("正在检索其余目录…");
+  else if (pending) status();
   else if (!count) {
     const ranges = rangeSuggestions(state.q);
     status(ranges.length ? "试试把区间改写成以下条件" : "没有找到符合条件的桌游，试试减少一个条件。", "clear");
@@ -823,6 +850,8 @@ worker.onmessage = ({data}) => {
     return;
   }
   if (data.type === "ready") {
+    finishLoad(data.part);
+    failures.delete(data.part);
     reportIndex?.(data.part,true);
     if (data.part === "credits") {
       html.dataset.credits = "ready";
@@ -1099,7 +1128,7 @@ function hideOptions() {
   $("#collapse-options").hidden = true;
   $("#site").style.removeProperty("--options-space");
   suggest.replaceChildren();
-  if (results.inert) {
+  if (results.inert && results.getAttribute("aria-busy") !== "true") {
     results.inert = false;
     results.replaceChildren();
     $("#notice").hidden = false;
