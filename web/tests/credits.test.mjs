@@ -186,6 +186,7 @@ test("community aliases are scoped by role and exact ID", () => {
   assert.deepEqual(ids("複雜哥 顏歐圖"),[1]);
   assert.deepEqual(ids("文森特"),[3]);
   assert.deepEqual(ids("d:RK"),[2]);
+  assert.equal(credits.suggest("designer","rk")[0].alias,"RK");
   assert.deepEqual(ids("a:文森特"),ids("a:#12130"));
   assert.equal(needsCredits("RK"),false);
   assert.equal(needsCredits("!颜欧图"),true);

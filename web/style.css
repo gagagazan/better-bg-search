@@ -268,8 +268,21 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .credit-row details:not([open]) {margin-inline-start:8px}
 .credit-row details summary {min-height:0;padding:0;color:var(--accent);font-size:13px;cursor:pointer}
 .credit-row details[open] summary {float:right;margin-inline-start:8px}
-.publisher-list {display:grid;clear:both;max-height:min(38dvh,320px);overflow:auto;gap:2px;padding:2px 3px}
-.publisher-list small {color:var(--muted);font-size:12px}
+.credit-row details:has(.publisher-list) summary {
+  min-width:44px;min-height:36px;line-height:36px;margin-block:-6px;text-align:center
+}
+.publisher-note {display:block;clear:both;color:var(--muted);font-size:12px;padding-top:6px}
+#reader .publisher-list {--list-bg:var(--paper)}
+.publisher-list {
+  display:grid;max-height:min(38dvh,320px);overflow:auto;gap:2px;padding:4px 3px;
+  --list-bg:var(--surface);--edge:color-mix(in srgb,var(--text) 15%,transparent);
+  /* The local layers cover each shadow only at its end of the scroll range. */
+  background:
+    linear-gradient(var(--list-bg) 50%,transparent) top/100% 24px no-repeat local,
+    linear-gradient(to top,var(--list-bg) 50%,transparent) bottom/100% 24px no-repeat local,
+    linear-gradient(var(--edge),transparent) top/100% 12px no-repeat scroll,
+    linear-gradient(to top,var(--edge),transparent) bottom/100% 12px no-repeat scroll
+}
 .publisher-list button {min-height:32px}
 .publisher-list button:hover {color:var(--accent)}
 .credit-row details[open] summary span:first-child,.credit-row details:not([open]) summary span:last-child {display:none}

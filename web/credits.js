@@ -21,7 +21,7 @@ export class Credits {
     this.roles = meta.credits?.publisher == null ? roles.slice(0,2) : roles;
     if (this.roles.length < 3 && (columns?.publisher || front?.publisher)) invalid();
     for (const [role,id,,aliases] of creditAliases)
-      for (const alias of aliases) this.aliases[role].set(keyOf(alias),id);
+      for (const alias of aliases) this.aliases[role].set(keyOf(alias),{id,alias});
     this.partial = partial;
     if (front) {
       if (partial || !meta.restDetails || !front.names?.length) invalid();
@@ -97,7 +97,9 @@ export class Credits {
     const number = /^#\d+$/.test(needle) ? +needle.slice(1) : null;
     const aliases = this.aliases[role];
     const matches = new Map();
-    if (needle) for (const [alias,id] of aliases) if (alias.startsWith(needle)) matches.set(id,alias);
+    if (needle) for (const [key,{id,alias}] of aliases) {
+      if (key.startsWith(needle) && (!matches.has(id) || key === needle)) matches.set(id,alias);
+    }
     const exact = [], starts = [], rest = [];
     // Bound messages and rendered rows even for a bare d: with 10k+ names.
     const limit = 48;
@@ -140,7 +142,7 @@ export class Credits {
   predicate(role, raw, exclude) {
     if (!this.roles.includes(role)) throw new Error("这份索引暂未收录出版社。");
     const exact = raw.startsWith('"') && raw.endsWith('"');
-    const id = exact ? null : /^#\d+$/.test(raw) ? +raw.slice(1) : this.aliases[role].get(keyOf(raw));
+    const id = exact ? null : /^#\d+$/.test(raw) ? +raw.slice(1) : this.aliases[role].get(keyOf(raw))?.id;
     const needle = keyOf(listName(raw));
     if (!needle) throw new Error("请输入姓名");
     // Fold once per person, not once per game. Zero credits are unknown,
