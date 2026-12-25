@@ -152,7 +152,7 @@ export function attachLibrary(app) {
       // Reuse a known same-document home. Never back out of a direct link.
       if (previous?.sameDocument && previous.url === location.origin + home && !previous.getState()?.bbgsDetail)
         history.back();
-      else history.replaceState(null,"",home);
+      else app.closeShare();
     }
     app.resumeSearch();
   }

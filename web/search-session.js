@@ -84,8 +84,9 @@ export function searchNavigation(getState,orders,defaultOrder) {
     if (write(pendingMethod || "replaceState",{bbgsSearch:entry || ++serial},target)) {
       pendingMethod = null;
       deferred.delete(entry);
-    } else if (retries < 4) {
-      timer = setTimeout(() => sync(true,retries+1),1000 * 2**retries);
+    } else {
+      const delay = retries < 4 ? 1000 * 2**retries : 2000;
+      timer = setTimeout(() => sync(true,retries < 4 ? retries+1 : retries),delay);
     }
   }
   function flushPending() {
@@ -118,10 +119,14 @@ export function searchNavigation(getState,orders,defaultOrder) {
     // Reuse a shared detail, but keep the share itself reachable via Back.
     pendingMethod = history.state?.bbgsDetail ? "replaceState" : "pushState";
   }
+  function closeShare() {
+    pendingMethod = "replaceState";
+    sync(true);
+  }
   function stop() {
     clearTimer();
     pendingMethod = null;
   }
-  return {read,write,sync,flushPending,openDetail,leaveShare,consumeDetail,activeDetail,stop,
+  return {read,write,sync,flushPending,openDetail,leaveShare,closeShare,consumeDetail,activeDetail,stop,
     pending:() => deferred.get(history.state?.bbgsSearch)};
 }

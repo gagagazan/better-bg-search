@@ -186,8 +186,8 @@ export function mountLibrary(app) {
     hideTip();
     more?.disconnect();
     if (shared) {
-      shared = null;
       release();
+      shared = null;
       tab = local("tab") || "list";
       if (!Object.prototype.hasOwnProperty.call(tabs,tab)) tab = "list";
     }

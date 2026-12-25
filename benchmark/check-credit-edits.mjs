@@ -34,6 +34,17 @@ async function release() {
   serve(tail.req,tail);
   tail = null;
 }
+async function limitHistory(page) {
+  await page.evaluate(() => {
+    for (const method of ["replaceState","pushState"]) {
+      const original = history[method].bind(history);
+      history[method] = (...args) => {
+        if (!window.restoreHistory) throw new DOMException("限流","SecurityError");
+        return original(...args);
+      };
+    }
+  });
+}
 async function check(title,run,{width=390,path="",cold=false} = {}) {
   const page = await browser.newPage({viewport:{width,height:844},hasTouch:width < 500});
   page.setDefaultTimeout(10000);
@@ -43,7 +54,7 @@ async function check(title,run,{width=390,path="",cold=false} = {}) {
   try {
     if (cold) hold = true;
     await page.goto(base+path);
-    if (!cold) await page.waitForSelector(ready+" .record");
+    if (!cold && !path.startsWith("#s=")) await page.waitForSelector(ready+" .record");
     await run(page);
     assert.deepEqual(errors,[]);
     console.log(title,"通过");
@@ -58,6 +69,84 @@ async function check(title,run,{width=390,path="",cold=false} = {}) {
   }
 }
 try {
+  for (const [version,hash] of [
+    ["v1","#s=UgAJ5pen5riF5Y2VAAIFbfPcKdITG1o"],
+    ["v2","#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS"]
+  ]) await check("持续限流时，"+version+" 分享连续选择保留全部条件",async page => {
+    const card = '#library [data-game="224517"]:not([data-resolving])';
+    await page.waitForSelector(card);
+    await page.click(card);
+    await limitHistory(page);
+    await publisher(page,/^Roxley$/,"left");
+    await count(page,"83");
+    await open(page);
+    await publisher(page,/^Arclight Games$/,"left");
+    await page.waitForSelector(ready+" .record");
+    assert.equal(await page.inputValue("#query"),'pub:"Roxley" pub:"Arclight Games"');
+    assert.equal(await page.innerText("#count b"),"3");
+    await page.evaluate(() => window.restoreHistory = true);
+    await page.waitForFunction(() => {
+      const q = new URLSearchParams(location.hash.slice(1)).get("q");
+      return q === 'pub:"Roxley" pub:"Arclight Games"';
+    });
+    await page.goBack();
+    await page.waitForSelector(card);
+  },{path:hash});
+  for (const [version,hash] of [
+    ["v1","#s=UgAJ5pen5riF5Y2VAAIFbfPcKdITG1o"],
+    ["v2","#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS"]
+  ]) await check("历史写入失败仍可关闭 "+version+" 分享",async page => {
+    await page.waitForSelector('#library [data-game="224517"]:not([data-resolving])');
+    await limitHistory(page);
+    await page.click("#library [data-action=close]");
+    await page.waitForSelector("#library[hidden]",{state:"attached"});
+    assert.equal(await page.evaluate(() => document.querySelector("#site").inert),false);
+    await page.evaluate(() => window.restoreHistory = true);
+    await page.waitForFunction(() => location.hash === "");
+    await open(page);
+    await page.waitForSelector("#detail[open]");
+  },{path:hash});
+  await check("超过退避窗口后地址栏仍自动恢复",async page => {
+    const card = '#library [data-game="224517"]:not([data-resolving])';
+    await page.waitForSelector(card);
+    await page.click(card);
+    await limitHistory(page);
+    await publisher(page,/^Roxley$/,"left");
+    await count(page,"83");
+    await page.waitForTimeout(16300);
+    await page.evaluate(() => window.restoreHistory = true);
+    await page.waitForFunction(() => new URLSearchParams(location.hash.slice(1)).get("q") === 'pub:"Roxley"',null,{timeout:4000});
+  },{path:"#s=UgAJ5pen5riF5Y2VAAIFbfPcKdITG1o"});
+  await check("详情署名初次加载和重试都有反馈",async page => {
+    let requests = 0, allowFirst, allowSecond;
+    const first = new Promise(resolve => allowFirst = resolve);
+    const second = new Promise(resolve => allowSecond = resolve);
+    await page.route(url => url.origin === new URL(base).origin && /\/people-/.test(url.pathname),async route => {
+      const attempt = ++requests;
+      if (attempt === 1) {
+        await first;
+        return route.fulfill({status:503});
+      }
+      if (attempt === 2) await second;
+      return route.continue();
+    });
+    await page.fill("#query","id:266192");
+    await count(page,"1");
+    await page.click('.record[data-id="266192"] h2 [data-open]');
+    await page.waitForFunction(() => document.querySelector("#detail .bylines")?.innerText.includes("正在读取署名"),null,{timeout:2500});
+    allowFirst();
+    const retryButton = page.locator("#detail .bylines button");
+    await retryButton.waitFor();
+    assert.match(await retryButton.textContent(),/加载失败/);
+    await retryButton.click();
+    await page.waitForFunction(() => {
+      const text = document.querySelector("#detail .bylines")?.innerText || "";
+      return text.includes("正在重新加载") && !document.querySelector("#detail .bylines button");
+    });
+    allowSecond();
+    await page.waitForSelector('#detail [data-credit]');
+    assert.equal(requests,2);
+  },{path:"#q=id%3A266192"});
   for (const blockedOpen of [false,true]) await check("分享详情历史限流后仍能返回原清单"+(blockedOpen?"，未写入详情":""),async page => {
     const hash = "#s=UgAJ5pen5riF5Y2VAAIFbfPcKdITG1o";
     await page.evaluate(hash => location.hash = hash,hash);

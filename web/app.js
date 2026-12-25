@@ -88,6 +88,7 @@ const preview = !!urls["thumb-0"] && localPreviewHost;
 const hasCovers = preview || linkedCovers || !!coverBase;
 const library = attachLibrary({
   worker, update, toggleFilter, showDetail, showModal, coverURL, showCover, cardFiles, shelfRows, resumeSearch,
+  closeShare:() => navigation.closeShare(),
   shareHost:preview && previewHost,
   get query() { return state.q; },
   get failed() { return failures.has("top") || failures.has("worker"); },
@@ -371,14 +372,18 @@ window.addEventListener("online", () => {
 async function hydrateCredits(slot) {
   const pack = +slot.dataset.creditPack, id = +slot.dataset.creditsFor;
   delete slot.dataset.offlineCredits;
-  if (html.dataset.credits && (pack < Math.ceil(meta.top/500) || html.dataset.index === "full")) {
-    worker.postMessage({type:"creditDetail",id});
-    return;
-  }
   // Switching to the wide reader implicitly opens the first result. Avoid a
   // failed background request offline, but keep already loaded names usable.
   if (!navigator.onLine && !creditPacks.has(pack) && slot.closest("#reader")) {
     slot.dataset.offlineCredits = "";
+    return;
+  }
+  const retrying = !!slot.querySelector("button");
+  slot.hidden = false;
+  slot.className = "credit-row";
+  slot.innerHTML = '<dt>署名</dt><dd role="status">'+(retrying ? "正在重新加载…" : "正在读取署名…")+"</dd>";
+  if (html.dataset.credits && (pack < Math.ceil(meta.top/500) || html.dataset.index === "full")) {
+    worker.postMessage({type:"creditDetail",id});
     return;
   }
   try {
@@ -1458,7 +1463,7 @@ function choose(index) {
 function chooseTag(button, negative) {
   const {tag:id,credit} = button.dataset;
   $("#detail").close();
-  if (location.hash.startsWith("#s=")) state.q = "";
+  if (readingShare()) state.q = "";
   if (credit) {
     const resolved = current?.sequence === listSequence ? current.resolvedCredits : null;
     return applyCredit(state.q,{word:credit,negative,id:+button.dataset.creditId,name:button.textContent},resolved);
