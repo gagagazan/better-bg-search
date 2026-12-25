@@ -311,7 +311,7 @@ const layout = appearance({
   get sort() { return state.sort; },
   get result() { return current; },
   get terms() { return terms; },
-  showCover, decorate, large:hasCovers && !!urls["large-0"],
+  showCover, decorate, related, large:hasCovers && !!urls["large-0"],
 });
 
 function readState() {
@@ -530,6 +530,8 @@ async function hydrateCredits(slot) {
 }
 function decorate(scope) {
   library.decorate(scope);
+  const language = scope.querySelector(".tag-language");
+  if (language) language.onclick = () => language.setAttribute("aria-pressed",language.getAttribute("aria-pressed") !== "true");
   const slot = scope.querySelector("[data-box-for]");
   if (slot) hydrateBox(slot);
   const people = creditFiles && scope.querySelector("[data-credits-for]");
@@ -1134,9 +1136,36 @@ detailDialog.addEventListener("cancel", event => {
 detailDialog.addEventListener("close", () => {
   if (!detailDialog.open && history.state?.bbgsDetail) {
     closingDetail = {id:history.state.bbgsDetail, ...state};
-    history.back();
+    history.go(-1 - (history.state.bbgsDepth || 0));
   }
 });
+
+function related(container,row,auto = true) {
+  if (!meta.relationPacks) return;
+  const slot = document.createElement("section");
+  slot.className = "relations";
+  container.insertBefore(slot,container.querySelector(".info-fold"));
+  function offer(label) {
+    slot.innerHTML = '<button type="button">' + label + '</button>';
+    slot.querySelector("button").onclick = load;
+  }
+  async function load() {
+    slot.textContent = "正在加载关联游戏…";
+    try {
+      const {mount} = await import("./relations.js");
+      await mount(slot,row,urls["relation-" + row.id % meta.relationPacks],
+        {fetchData,shelfRows,resolve:library.resolve,showDetail});
+    } catch {
+      offer("关联游戏加载失败，点击重试");
+    }
+  }
+  if (auto) load();
+  else {
+    slot.dataset.requested = "true";
+    offer("查看本体与扩展");
+  }
+}
+
 function showDetail(row, reroll = false, fromHistory = false) {
   if (!fromHistory) {
     const point = {bbgsScroll:window.scrollY,bbgsFocus:row.id};
@@ -1150,6 +1179,12 @@ function showDetail(row, reroll = false, fromHistory = false) {
   const picture = hasCovers && row.pack != null;
   dialog.innerHTML = details(row, terms, current?.active || [], book, {picture, reroll});
   decorate(dialog);
+  const item = dialog.querySelector("#item");
+  if (history.state?.bbgsDepth) {
+    item.insertAdjacentHTML("afterbegin",'<button type="button" class="relation-back">← 返回上一款</button>');
+    item.firstElementChild.onclick = () => history.back();
+  }
+  related(item,row);
   if (book) bookDetail(dialog);
   if (!dialog.open) showModal(dialog);
   else dialog.querySelector("#reroll, .close").focus({preventScroll:true});

@@ -187,8 +187,17 @@ function metrics(row, pane = false) {
     pair(rating, decimal(row.geek)) +
     (row.age !== undefined ? pair("厂商建议年龄",row.age ? row.age+" 岁起" : "—") +
       pair("玩家建议年龄",row.rage ? row.rage+" 岁起" : "—") +
-      pair("语言依赖度",row.ld ? languageLevels[row.ld-1] : "—") : "") + packaging(row) + (row.pack == null ? "" :
-      '<div hidden data-credits-for="' + row.id + '" data-credit-pack="' + row.pack + '"></div>');
+      pair("语言依赖度",row.ld ? languageLevels[row.ld-1] : "—") : "");
+}
+
+function bylines(row) {
+  if (row.pack == null) return "";
+  return `<dl class="bylines"><div hidden data-credits-for="${row.id}" data-credit-pack="${row.pack}"></div></dl>`;
+}
+
+function moreInfo(row) {
+  return '<details class="detail-fold info-fold"><summary>包装与卡套</summary><dl>' +
+    packaging(row) + "</dl></details>";
 }
 
 export function creditInfo(credits) {
@@ -218,7 +227,8 @@ function tags(row, terms, active, pane = false) {
     return pane ? '<section class="glossary">' + heading + '<div>' + items + '</div></section>' :
       heading + '<div class="all-tags">' + items + '</div>';
   }
-  return group("category", "类别") + group("mechanic", "机制");
+  const groups = group("category", "类别") + group("mechanic", "机制");
+  return groups && '<div class="detail-tags"><button type="button" class="tag-language" aria-pressed="false">中英对照</button>' + groups + '</div>';
 }
 
 function packaging(row) {
@@ -258,7 +268,7 @@ export function reader(row, terms, active) {
       </div>
     </div>
     ${personalActions(row)}<dl class="measurements">${metrics(row, true)}</dl>
-    ${tags(row, terms, active, true)}
+    ${bylines(row)}${tags(row, terms, active, true)}${moreInfo(row)}
   </div>`;
 }
 
@@ -281,6 +291,6 @@ export function details(row, terms, active, book = false, {picture = false, rero
       ${personalActions(row)}
     </div>
     <dl class="metrics">${metrics(row)}</dl>
-    ${tags(row, terms, active)}${book || picture ? "" : links(row)}
+    ${bylines(row)}${tags(row, terms, active)}${moreInfo(row)}${book || picture ? "" : links(row)}
     </div>`;
 }
