@@ -609,7 +609,7 @@ test("book and side pane share bilingual terms, links and the selected edition",
     assert.ok(html.includes("示例 &lt;script&gt;"));
     assert.ok(html.includes("Title &amp; &quot;Subtitle&quot;"));
     assert.equal((html.match(/<dt>/g) ?? []).length, 10);
-    assert.match(html,/<details class="detail-fold info-fold"><summary>更多资料[\s\S]*<dt>包装尺寸<\/dt>[\s\S]*boardgameversion\/222[\s\S]*<\/dl>/);
+    assert.match(html,/<details class="detail-fold info-fold"><summary>包装与卡套[\s\S]*<dt>包装尺寸<\/dt>[\s\S]*boardgameversion\/222[\s\S]*<\/dl>/);
     assert.ok(html.includes('popovertarget='));
     assert.doesNotMatch(html,/<h3>包装/);
   }

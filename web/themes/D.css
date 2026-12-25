@@ -63,8 +63,8 @@
   .plate .links a {gap:6px}
   .plate .links svg.icon {width:16px;height:16px}
   .measurements {
-    margin-top:clamp(15px,1.2vw,23px);padding:18px 0;
-    border-block:1px solid var(--rule);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 20px;
+    margin-top:clamp(15px,1.2vw,23px);padding:18px 0 0;
+    border-top:1px solid var(--rule);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 20px;
   }
   .measurements dt {font-size:13px;color:var(--muted);margin:0 0 3px}
   .measurements dd {font-variant-numeric:tabular-nums;font-size:clamp(16px,1.22vw,20px);line-height:1.35;letter-spacing:-.015em}
@@ -96,7 +96,7 @@
   [data-variant=D] #detail[open] {width:100%;max-width:none;height:min(92dvh,890px);max-height:96dvh;border:0;margin:auto 0 0;border-radius:15px 15px 0 0}
   [data-variant=D] #detail .sheet-head {padding-block:22px 11px}
   [data-variant=D] #detail .sheet-head h2 {font-size:24px}
-  [data-variant=D] #detail .original:first-child {font:italic 20px/1.4 var(--roman)}
+  [data-variant=D] #detail .original:has(.copy-name) {font:italic 20px/1.4 var(--roman)}
 }
 @media (max-width:420px) {
   [data-variant=D] .record {column-gap:10px;padding:12px 16px;min-height:76px;grid-template-columns:max-content 44px minmax(0,1fr) auto 9px}

@@ -249,7 +249,7 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 #detail .tag [lang],.glossary .tag [lang] {max-width:100%;font:400 12px/1.25 var(--ui);text-wrap:balance}
 #detail .tag[aria-pressed="false"] [lang] {color:var(--sub)}
 .metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px 12px;
-  margin-top:16px;padding-block:14px;border-block:1px solid var(--line);font-size:15px;font-variant-numeric:tabular-nums}
+  margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:15px;font-variant-numeric:tabular-nums}
 .packaging {grid-column:1/-1;display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px}
 .packaging a {gap:4px}
 .sleeves a {font:500 14px/1.5 var(--ui);letter-spacing:normal}
@@ -257,8 +257,9 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .box-size a {color:inherit}
 .box-size .icon {width:.95em;height:.95em;color:var(--muted)}
 .box-size a:hover,.box-size button {color:var(--accent)}
+.bylines:has(.credit-row:not([hidden])) {display:grid;gap:4px;margin-top:14px}
 .credit-row {grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:12px}
-.credit-row dd,.metrics .credit-row dd,.measurements .credit-row dd {font:400 14px/1.65 var(--ui);color:var(--sub)}
+.credit-row dd {font:400 14px/1.65 var(--ui);color:var(--sub)}
 .credit-row button {display:inline;color:var(--text);overflow-wrap:anywhere;white-space:normal;text-align:left}
 .credit-name {display:inline-block;max-width:100%}
 .credit-row button:is(:focus-visible,:hover) {color:var(--accent);text-decoration:underline;text-underline-offset:3px}
@@ -849,5 +850,6 @@ div:has(> dt > .player-toggle) {position:relative}
 .detail-fold>summary small {margin-left:auto;text-align:right;color:var(--muted);font:400 13px/1.5 var(--ui);letter-spacing:0}
 .detail-fold>summary::after {content:"";width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 4px 0 2px}
 .detail-fold[open]>summary::after {transform:rotate(225deg);margin-top:3px}
+.info-fold>summary::after {margin-left:auto}
 .info-fold>dl {display:grid;gap:10px;margin:6px 0 12px;font:400 14px/1.5 var(--ui)}
 .info-fold dt {color:var(--muted)}

@@ -214,7 +214,6 @@ try {
     await names.goto(origin + "/#q=id:" + id);
     await names.waitForSelector("html[data-index=full] #results[aria-busy=false]");
     await names.locator(".record h2 button").tap();
-    await names.locator("#detail .info-fold > summary").tap();
     await names.waitForSelector("#detail [data-credit]");
     assert.match(await names.locator('#detail .packaging a[href$="/sleeves"]').getAttribute("href"),
       new RegExp("^https://boardgamegeek\\.com/boardgame/" + id + "/[^/]+/sleeves$"));

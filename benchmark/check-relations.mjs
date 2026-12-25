@@ -6,7 +6,7 @@ const server = await serve("dist");
 const base = "http://127.0.0.1:" + server.address().port + "/";
 const browser = await uiBrowser();
 try {
-  for (const [variant,width] of [["A",1280],["B",320],["D",1280],["D",390],["E",1024]]) {
+  for (const [variant,width] of [["A",1280],["B",320],["C",390],["D",1280],["D",390],["E",1024]]) {
     const page = await browser.newPage({viewport:{width,height:800}});
     page.setDefaultTimeout(15000);
     const errors = [];
@@ -31,6 +31,12 @@ try {
     await page.getByText("关联游戏加载失败，点击重试").click();
     const root = page.locator(pane ? ".leaf" : "#detail");
     const related = (id,container = page.locator("#detail")) => container.locator('[data-related="'+id+'"]');
+    if (variant === "D" && !pane) {
+      assert.equal(await root.locator(".imprint .original").evaluate(el => getComputedStyle(el).fontStyle),"normal");
+    }
+    await root.locator(".bylines [data-credit]").first().waitFor();
+    assert.match(await root.locator(".bylines").innerText(),/设计师.*Elizabeth Hargrave/s);
+    assert.ok(!await root.locator(".packaging").isVisible());
     const fold = root.locator(".relations summary");
     await fold.waitFor();
     assert.match(await fold.innerText(),/14 款扩展/);

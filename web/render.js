@@ -190,10 +190,14 @@ function metrics(row, pane = false) {
       pair("语言依赖度",row.ld ? languageLevels[row.ld-1] : "—") : "");
 }
 
+function bylines(row) {
+  if (row.pack == null) return "";
+  return `<dl class="bylines"><div hidden data-credits-for="${row.id}" data-credit-pack="${row.pack}"></div></dl>`;
+}
+
 function moreInfo(row) {
-  return '<details class="detail-fold info-fold"><summary>更多资料<small>包装、卡套与署名</small></summary><dl>' +
-    packaging(row) + (row.pack == null ? "" :
-      '<div hidden data-credits-for="' + row.id + '" data-credit-pack="' + row.pack + '"></div>') + "</dl></details>";
+  return '<details class="detail-fold info-fold"><summary>包装与卡套</summary><dl>' +
+    packaging(row) + "</dl></details>";
 }
 
 export function creditInfo(credits) {
@@ -264,7 +268,7 @@ export function reader(row, terms, active) {
       </div>
     </div>
     ${personalActions(row)}<dl class="measurements">${metrics(row, true)}</dl>
-    ${tags(row, terms, active, true)}${moreInfo(row)}
+    ${bylines(row)}${tags(row, terms, active, true)}${moreInfo(row)}
   </div>`;
 }
 
@@ -287,6 +291,6 @@ export function details(row, terms, active, book = false, {picture = false, rero
       ${personalActions(row)}
     </div>
     <dl class="metrics">${metrics(row)}</dl>
-    ${tags(row, terms, active)}${moreInfo(row)}${book || picture ? "" : links(row)}
+    ${bylines(row)}${tags(row, terms, active)}${moreInfo(row)}${book || picture ? "" : links(row)}
     </div>`;
 }
