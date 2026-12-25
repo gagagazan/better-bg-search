@@ -425,7 +425,7 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
   try {
     const first = part === "credits" && urls["credits-front"];
     const previewNames = first && html.dataset.index !== "full";
-    const [bytes, labels, front] = await Promise.all([
+    const [bytes, labels, front, extra] = await Promise.all([
       fetchData(urls[part], previewNames ? "low" : priority)
         .then(response => part === "top" ? response.arrayBuffer() : response.blob()),
       part === "top" ? loadTerms() : null,
@@ -434,6 +434,8 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
           worker.postMessage({type:part, bytes, meta, partial:true});
         return bytes;
       }) : null,
+      part === "rest" && urls["rest-extra"]
+        ? fetchData(urls["rest-extra"], priority).then(r => r.blob()) : null,
     ]);
     if (labels) {
       // A shared link may contain an English tag before its dictionary loads.
@@ -442,7 +444,7 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
       if (document.activeElement === input && (input.value || !suggest.hidden)) completeText(true);
     }
     // Let the worker materialize the much larger tail buffer off the UI thread.
-    worker.postMessage({type:part, bytes, front, meta, terms:labels}, part === "top" ? [bytes] : []);
+    worker.postMessage({type:part, bytes, front, extra, meta, terms:labels}, part === "top" ? [bytes] : []);
     if ((part === "top" || part === "rest") && !navigator.connection?.saveData) {
       // A failed preview may only need the front of the catalog. Explicit
       // lookups still request the tail or dimensions when needed.

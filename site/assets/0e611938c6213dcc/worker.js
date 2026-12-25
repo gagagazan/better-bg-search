@@ -51,7 +51,10 @@ export async function receive({data,target}) {
       if (personal) engine.setPersonalIndex(personal);
       target.postMessage({type: "ready", part: "top"});
     } else if (data.type === "rest") {
-      engine.complete(unpack(await data.bytes.arrayBuffer(), engine.meta.total - engine.meta.top));
+      const [catalog, extra] = await Promise.all([data.bytes.arrayBuffer(), data.extra?.text()]);
+      const rest = unpack(catalog, engine.meta.total - engine.meta.top);
+      if (extra != null) rest.extra = JSON.parse(extra);
+      engine.complete(rest);
       target.postMessage({type: "ready", part: "rest"});
     } else if (data.type === "boxes") {
       engine.setBoxes(JSON.parse(new TextDecoder().decode(await data.bytes.arrayBuffer())));
