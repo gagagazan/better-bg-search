@@ -1,4 +1,4 @@
-import {creditAliases, creditField, creditRoles, creditWord, fold, listName} from "./query.js";
+import {creditAliases, creditField, creditRoles, creditWord, filterTerm, fold, listName} from "./query.js";
 
 // Loaded in the worker on the first scoped query. Display text always retains
 // BGG's spelling. A plain keyboard can still find Loïc, Łukasz and Jørgen.
@@ -123,6 +123,8 @@ export class Credits {
       const match = tokens[i].match(/^([^:!=<>]+)(?:!=|==|:|=)([^"#].*)$/);
       const role = match && creditField(match[1]);
       if (!role || !/^[\p{L}]/u.test(tokens[i+1])) continue;
+      // Explicit aliases followed by a filter have the same boundary in both batches.
+      if (this.aliases[role].has(keyOf(match[2])) && filterTerm(tokens[i+1]) !== tokens[i+1]) continue;
       // A longer unquoted name may only appear in the second part. Do not
       // temporarily treat its last word as a game-title condition.
       if (this.partial && !/[:()|!=<>"]/.test(tokens[i+1])) return false;

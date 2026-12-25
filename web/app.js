@@ -91,7 +91,7 @@ const library = attachLibrary({
 });
 const layout = appearance({
   get sort() { return state.sort; },
-  get result() { return current ?? previousResults; },
+  get result() { return current ?? (results.inert || !results.firstElementChild ? null : previousResults); },
   get terms() { return terms; },
   showCover, decorate, related, large:hasCovers && !!urls["large-0"],
 });
@@ -185,9 +185,64 @@ async function fetchData(url, priority = "auto", signal) {
   return response;
 }
 
+// Each response has its own inactivity clock. A busy sibling must not mask
+// a stalled file, and a sustained slow transfer must be allowed to finish.
+async function download(url, format, priority, controller = new AbortController()) {
+  let timer;
+  function progress() {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(),20000);
+  }
+  progress();
+  try {
+    const response = await fetchData(url,priority,controller.signal);
+    progress();
+    if (!response.body) return await response[format]();
+    const reader = response.body.getReader();
+    const chunks = [];
+    for (;;) {
+      const {value,done} = await reader.read();
+      if (done) break;
+      if (value.byteLength) progress();
+      chunks.push(value);
+    }
+    // Avoid a second stream and its per-chunk scheduling on cached reads.
+    if (format === "blob") return new Blob(chunks);
+    return await new Response(new Blob(chunks))[format]();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// The two largest files stay as native blobs until the worker consumes them.
+// Progress events avoid copying the entire catalog through the UI thread.
+function catalogBlob(url, controller) {
+  return new Promise((resolve,reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET",url);
+    xhr.responseType = "blob";
+    let timer;
+    const abort = () => xhr.abort();
+    const progress = () => {
+      clearTimeout(timer);
+      timer = setTimeout(abort,20000);
+    };
+    controller.signal.addEventListener("abort",abort,{once:true});
+    xhr.onprogress = progress;
+    xhr.onloadend = () => {
+      clearTimeout(timer);
+      controller.signal.removeEventListener("abort",abort);
+      if (xhr.status === 200 && xhr.response) resolve(xhr.response);
+      else reject(new Error("目录读取失败"));
+    };
+    progress();
+    xhr.send();
+  });
+}
+
 let dictionary;
-function loadTerms(signal) {
-  return dictionary ??= fetchData(urls.terms,"auto",signal).then(res => res.json()).then(data => terms = data)
+function loadTerms(controller) {
+  return dictionary ??= download(urls.terms,"json","auto",controller).then(data => terms = data)
     .catch(error => { dictionary = null; throw error; });
 }
 
@@ -214,8 +269,8 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
   loading.add(part);
   const controller = part === "top" && config.prefetch || new AbortController();
   if (part === "top") delete config.prefetch;
-  const timer = setTimeout(() => failure(part), 20000);
-  deadlines.set(part,{controller,timer});
+  const guard = {controller};
+  deadlines.set(part,guard);
   const signal = controller.signal;
   const attempt = part === "credits" ? ++creditAttempt : undefined;
   try {
@@ -223,18 +278,19 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
     // The catalog can be complete before the first byline search. Its smaller
     // first batch still answers ranked queries while the remaining names load.
     const [bytes, labels, front, extra] = await Promise.all([
-      fetchData(urls[part], first ? "low" : priority, signal)
-        .then(response => part === "top" ? response.arrayBuffer() : response.blob()),
-      part === "top" ? loadTerms(signal) : null,
-      first ? fetchData(first, "high", signal).then(r => r.blob()).then(bytes => {
+      part === "rest" ? catalogBlob(urls.rest,controller) :
+        download(urls[part],part === "top" ? "arrayBuffer" : "blob",first ? "low" : priority,controller),
+      part === "top" ? loadTerms(controller) : null,
+      first ? download(first,"blob","high",controller).then(bytes => {
         if (!signal.aborted)
           worker.postMessage({type:part, bytes, meta, attempt, partial:true});
         return bytes;
       }) : null,
       part === "rest" && urls["rest-extra"]
-        ? fetchData(urls["rest-extra"], priority, signal).then(r => r.blob()) : null,
+        ? catalogBlob(urls["rest-extra"],controller) : null,
     ]);
-    if (signal.aborted) return;
+    if (deadlines.get(part) !== guard) return;
+    guard.timer = setTimeout(() => failure(part),20000);
     if (labels) {
       // A shared link may contain an English tag before its dictionary loads.
       if (state.q) controls();
@@ -253,7 +309,7 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
       else load(next,"low");
     }
   } catch {
-    if (!signal.aborted) failure(part);
+    if (deadlines.get(part) === guard) failure(part);
   }
 }
 function retry() {
@@ -314,7 +370,7 @@ async function hydrateCredits(slot) {
   try {
     if (!creditPacks.has(pack)) {
       const url = creditFiles.prefix + pack + ".json";
-      creditPacks.set(pack, fetchData(url).then(response => response.json()));
+      creditPacks.set(pack, download(url,"json","auto"));
     }
     const rows = await creditPacks.get(pack);
     if (slot.isConnected) slot.outerHTML = creditInfo(rows[id]);
@@ -459,6 +515,10 @@ function submit(random = false, previousId) {
   const request = {...state, random, previousId, sequence:++sequence};
   waitingForBoxes = false;
   waitingForCredits = false;
+  if (failures.delete("top")) {
+    status();
+    load("top");
+  }
   if (inFlight && html.dataset.index) latest = request;
   else send(request);
   const initial = !state.q && state.page === 1 && state.sort === defaultOrder;
@@ -472,6 +532,7 @@ function submit(random = false, previousId) {
   // search is still in flight, without replacing that search in the worker.
   randomButton.disabled = random || !!current || !initial || !meta.details;
   results.setAttribute("aria-busy", "true");
+  if (failures.has("worker")) failure("worker");
 }
 let rewritten;
 function applyRange(q) {
@@ -539,13 +600,14 @@ function invalid(message) {
   markFilters();
   html.removeAttribute("data-wait");
   results.setAttribute("aria-busy", "false");
-  current = previousResults = null;
-  layout.sync();
+  previousResults = current ?? previousResults;
+  current = null;
   if ($("#coverage").open) renderCounts();
   // While a list or tag is incomplete, let the previous cards remain behind the
   // picker. They must not be interactive or counted as matches for this query.
   results.inert = !!(options[0]?.scope || options[0]?.entry || pendingCredit) && !!results.firstElementChild;
   if (!results.inert) results.replaceChildren();
+  layout.sync();
   $(".pager").hidden = true;
   $("#count").textContent = "条件待补全";
   randomButton.disabled = true;
@@ -751,12 +813,14 @@ function paint(data) {
     // Keep the last painted cards in place, without passing them off as matches.
     // Never reveal the homepage seed on a cold filtered link.
     previousResults = current ?? previousResults;
+    if (previousResults?.rows.length && !results.firstElementChild)
+      draw(previousResults.rows,previousResults.active,false);
     const keep = previousResults && results.firstElementChild;
     current = null;
+    results.inert = false;
     layout.sync();
     if ($("#coverage").open) renderCounts();
     $(".pager").hidden = true;
-    results.inert = false;
     html.toggleAttribute("data-wait", !keep);
     $("#count").textContent = keep ? "检索中…" : "";
     if (!keep) {
@@ -857,6 +921,11 @@ worker.onmessage = ({data}) => {
   if (data.type === "creditDetail") {
     for (const slot of document.querySelectorAll('[data-credits-for="' + data.id + '"]'))
       slot.outerHTML = creditInfo(data.credits);
+    return;
+  }
+  if (data.type === "creditsParsed") {
+    // A direct publisher link can finish parsing names before a slow top index.
+    if (data.attempt === creditAttempt) finishLoad("credits");
     return;
   }
   if (data.type === "ready") {
@@ -1478,7 +1547,11 @@ document.addEventListener("click", event => {
     const id = +item.dataset.id;
     const row = (current ?? previousResults)?.rows.find(row => row.id === id);
     if (row) showDetail(row);
-    else { waitingForId = id; status("正在读取游戏详情…"); }
+    else {
+      waitingForId = id;
+      if (failures.has("top") || failures.has("worker")) retry();
+      else status("正在读取游戏详情…");
+    }
     return;
   }
   if (!button) return;

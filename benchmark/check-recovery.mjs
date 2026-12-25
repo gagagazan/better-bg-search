@@ -1,5 +1,7 @@
 // Hold real HTTP requests, including worker imports that page routing may miss.
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {brotliCompressSync,constants} from "node:zlib";
 import {createServer} from "node:http";
 import {staticHandler} from "../web/serve.mjs";
 import {uiBrowser} from "./ui-browser.mjs";
@@ -50,10 +52,12 @@ try {
     await query(page,"pub:FFG 时长<=15");
     await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "1");
     assert.equal(await page.locator(".record").count(),1);
+    await query(page,"pub:FFG rp2 !x");
+    await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "160");
     await query(page,"pub:艾赐魔袋");
     await page.waitForFunction(n => {
       const value = document.querySelector("#count b")?.textContent;
-      return value && value !== "1" && value !== n;
+      return value && value !== "160" && value !== n;
     },initial);
     await query(page,"pub:FFG 时长<=15");
     await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "1");
@@ -80,6 +84,46 @@ try {
     await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false] .record');
     assert.equal(calls.length,2,calls.join(", "));
     assert.equal(await page.innerText("#count b"),"1");
+  });
+  await check("逐字输入署名时仍能打开旧卡片",async page => {
+    intercept = url => url.includes("/credits.") || url.includes("/credits-front.");
+    await page.goto(base+"#q=id:266192");
+    await page.waitForSelector(ready);
+    await page.fill("#query","pub:");
+    await page.waitForFunction(() => document.querySelector("#count").innerText === "条件待补全");
+    await page.locator("#query").pressSequentially("FFG");
+    await page.waitForFunction(() => document.querySelector("#count").innerText === "检索中…");
+    await page.tap('.record[data-id="266192"] h2 [data-open]');
+    await page.waitForSelector("#detail[open]");
+    assert.equal(await page.locator("#count b").count(),0);
+  });
+  await check("详情署名分片超时后重新读取",async page => {
+    await page.clock.install();
+    intercept = url => url.includes("/people-");
+    await page.goto(base+"#q=id:266192");
+    await page.waitForSelector(ready);
+    const request = page.waitForRequest(/\/people-/);
+    await page.tap(".record h2 [data-open]");
+    await request;
+    await page.clock.fastForward(21000);
+    intercept = null;
+    await page.tap("#detail [data-credits-for] button");
+    await page.waitForSelector('#detail [data-credit^="pub:"]');
+  });
+  await check("首页失败后点卡片再换条件",async page => {
+    intercept = (url,res) => {
+      if (!url.includes("/top.")) return false;
+      res.writeHead(503).end();
+      return true;
+    };
+    await page.goto(base);
+    await page.waitForSelector(retry);
+    await page.locator(".record h2 [data-open]").first().tap();
+    await page.waitForSelector(retry);
+    intercept = null;
+    await query(page,"60m");
+    await page.waitForSelector(ready+" .record");
+    assert.equal(await page.isVisible("#detail"),false);
   });
   for (const name of ["top","terms","rest","rest-extra"]) await check(name+" 挂起与恢复",async page => {
     await page.clock.install();
@@ -108,10 +152,37 @@ try {
     if (tail) assert.ok(await page.locator(".record").count());
     intercept = null;
     response.destroy();
-    await page.click(retry);
+    if (name === "top") {
+      await page.locator(".record h2 [data-open]").first().tap();
+      await page.waitForSelector("#detail[open]");
+    } else await page.click(retry);
     await page.waitForSelector(ready,{state:"attached"});
     if (name === "rest") assert.equal(await page.innerText("#count b"),"2,007");
     if (name === "rest-extra") assert.equal(await page.innerText("#count b"),"0");
+  });
+  await check("持续传输超过 20 秒仍获得全库结果",async page => {
+    page.setDefaultTimeout(40000);
+    const completed = [];
+    intercept = (url,res) => {
+      if (!/\/(credits|rest)\..*\.json$/.test(url)) return false;
+      const bytes = brotliCompressSync(readFileSync("dist"+url),{params:{[constants.BROTLI_PARAM_QUALITY]:4}});
+      res.writeHead(200,{"Content-Type":"application/json","Content-Encoding":"br"});
+      let n = 0;
+      const timer = setInterval(() => {
+        res.write(bytes.subarray(Math.floor(n*bytes.length/23),Math.floor((n+1)*bytes.length/23)));
+        if (++n === 23) {
+          completed.push(url);
+          clearInterval(timer);
+          res.end();
+        }
+      },1000);
+      res.on("close",()=>clearInterval(timer));
+      return true;
+    };
+    await page.goto(base+"#q=pub:FFG",{waitUntil:"domcontentloaded"});
+    await page.waitForSelector('html[data-index=full][data-credits=ready] #results[aria-busy=false] .record');
+    assert.equal(completed.length,2);
+    assert.equal(await page.innerText("#count b"),"2,007");
   });
 } finally {
   await browser.close();

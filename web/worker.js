@@ -78,6 +78,7 @@ export async function receive({data,target}) {
       if (data.partial && (pendingCredits || engine?.dictionary.credits)) return;
       pendingCredits = new module.Credits(JSON.parse(text), data.meta,
         {front:front && JSON.parse(front), partial:data.partial});
+      if (!engine && !data.partial) target.postMessage({type:"creditsParsed",attempt:data.attempt});
     } else queued = data;
     // The smaller dictionary can finish first on a direct link. Announce
     // readiness only when the worker can answer queries and completions.

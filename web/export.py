@@ -9,7 +9,7 @@ import re
 import sqlite3
 import xml.etree.ElementTree as ET
 
-from pipeline.details import credits, ROLES
+from pipeline.details import credits, PUBLISHER_SCHEMA_VERSION, ROLES
 from pipeline.expansions import snapshot_path
 from pipeline.versions import measurements, version_sources
 
@@ -218,6 +218,7 @@ def pack_credits(core, tail, sources, caches, publishers=None):
         column[pos].append(keys[person, name])
 
     selected, legacy, missing_publishers = set(), set(), set()
+    known_empty = set()
     for db in sources:
         if db is None:
             continue
@@ -226,12 +227,21 @@ def pack_credits(core, tail, sources, caches, publishers=None):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='game_credits'").fetchone():
             legacy.update(ids)
             continue
+        # Some interim v2 builds already stored publisher rows. A status-only
+        # game in such a snapshot must not acquire a publisher from older XML.
+        supports_publishers = db.execute("PRAGMA user_version").fetchone()[0] >= PUBLISHER_SCHEMA_VERSION
+        published = set()
         for row in db.execute("SELECT game_id,role,person_id,name FROM game_credits ORDER BY game_id,role,position"):
             if row[0] in ids:
+                if row[1] == "publisher":
+                    published.add(row[0])
                 append(*row)
-        # Earlier snapshots stored designers and artists but no publishers.
-        missing_publishers.update(game for game in ids if columns["publisher"][positions[game]] is None)
+        if supports_publishers or published:
+            known_empty.update(ids - published)
+        else:
+            missing_publishers.update(ids)
 
+    selected.difference_update(known_empty)
     missing_publishers.difference_update(publishers or {})
     needed = legacy | missing_publishers
 

@@ -6,7 +6,8 @@ import xml.etree.ElementTree as ET
 from benchmark.data import SUMMARY_LABELS, integer, parse_detail, positive, summarize
 
 
-DETAIL_SCHEMA_VERSION = 2
+PUBLISHER_SCHEMA_VERSION = 3
+DETAIL_SCHEMA_VERSION = PUBLISHER_SCHEMA_VERSION
 ROLES = {"boardgamedesigner": "designer", "boardgameartist": "artist",
          "boardgamepublisher": "publisher"}
 # BGG also files publication statuses as publisher links. None names an organisation.
