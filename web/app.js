@@ -127,52 +127,50 @@ function status(message = "", action = "") {
   notice.textContent = message;
   if (action) {
     const button = document.createElement("button");
-    button.textContent = action === "retry" ? "重新加载" : "清空条件";
+    button.textContent = action !== "retry" ? "清空条件" : failures.has("worker") ? "刷新页面" : "重新加载";
     button.onclick = action === "retry" ? retry : () => update("");
     notice.append(button);
   }
 }
 function failure(part) {
+  if (failures.has("worker")) return;
   finishLoad(part);
   reportIndex?.(part,false);
-  if (part === "credits") {
-    loading.delete(part);
-    failures.add(part);
-    if (waitingForCredits && current?.partialCredits && current.sequence === sequence) {
-      results.setAttribute("aria-busy","false");
-      status("只显示已载入的匹配，剩余署名加载失败。", "retry");
-    } else if (waitingForCredits || pendingCredit) {
-      invalid("署名加载失败");
-      $("#count").textContent = "署名暂不可用";
-      status("署名加载失败，仍可使用其他条件检索。", "retry");
-    }
-    return;
-  }
-  if (part === "boxes") {
-    loading.delete(part);
-    failures.add(part);
-    html.dataset.boxes = "failed";
-    document.querySelectorAll("[data-box-for]").forEach(hydrateBox);
-    if (waitingForBoxes) {
-      html.removeAttribute("data-wait");
-      results.setAttribute("aria-busy", "false");
-      $("#count").textContent = "尺寸暂不可用";
-      status("包装尺寸加载失败，仍可使用其他条件检索。", "retry");
-    }
-    return;
-  }
-  if (!drawIntent?.early) endDraw();
-  library.failed();
   loading.delete(part);
   failures.add(part);
+  if (part === "worker") {
+    clearTimeout(startupTimer);
+    for (const key of deadlines.keys()) finishLoad(key);
+    worker.terminate?.();
+  }
+  if (part === "boxes") {
+    html.dataset.boxes = "failed";
+    document.querySelectorAll("[data-box-for]").forEach(hydrateBox);
+  } else if (part !== "credits") library.failed();
+  showFailure(part);
+}
+
+function showFailure(part) {
+  if (part === "credits" && !waitingForCredits && !pendingCredit) return;
+  if (part === "boxes" && !waitingForBoxes) return;
+  if (!drawIntent?.early) endDraw();
   html.removeAttribute("data-wait");
-  randomButton.disabled = !!drawIntent || (!current?.randomCount && !canDrawEarly());
   results.setAttribute("aria-busy","false");
+  syncRandom();
+  if (part === "credits" || part === "boxes") {
+    if (part === "credits" && current?.partialCredits && current.sequence === sequence)
+      return status("只显示已载入的匹配，剩余署名加载失败。", "retry");
+    keepResults();
+    const label = part === "credits" ? "署名" : "包装尺寸";
+    $("#count").textContent = previousResults?.rows.length ? "上次结果" : label + "暂不可用";
+    return status(label + "加载失败，仍可使用其他条件检索。", "retry");
+  }
   if (!current && (state.q || state.page !== 1 || state.sort !== defaultOrder)) {
     if (!previousResults) results.replaceChildren();
     $("#count").textContent = previousResults ? "上次结果" : "检索未完成";
   }
-  status(part === "rest" ? "其余目录加载失败，当前只能检索已载入的条目。" :
+  status(part === "worker" ? "检索程序启动失败，请刷新页面。" :
+    part === "rest" ? "其余目录加载失败，当前只能检索已载入的条目。" :
     "索引加载失败，请检查网络或静态文件配置。", "retry");
 }
 
@@ -264,28 +262,37 @@ function resumeSearch() {
   }
 }
 
+// The optional tail must never cancel a healthy first batch. Observe its
+// rejection immediately, but deliver the first batch before reporting failure.
+async function downloadCredits(first,controller,attempt) {
+  const tail = new AbortController();
+  controller.signal.addEventListener("abort",() => tail.abort(),{once:true});
+  const remaining = download(urls.credits,"blob","low",tail).catch(() => null);
+  const front = await download(first,"blob","high",controller);
+  if (!controller.signal.aborted)
+    worker.postMessage({type:"credits",bytes:front,meta,attempt,partial:true});
+  const bytes = await remaining;
+  if (!bytes) throw new Error("署名后段加载失败");
+  return [bytes,null,front];
+}
+
 async function load(part, priority = part === "rest" ? "low" : "high") {
-  if (!urls[part] || loading.has(part)) return;
+  if (failures.has("worker") || !urls[part] || loading.has(part)) return;
   loading.add(part);
   const controller = part === "top" && config.prefetch || new AbortController();
   if (part === "top") delete config.prefetch;
   const guard = {controller};
   deadlines.set(part,guard);
-  const signal = controller.signal;
   const attempt = part === "credits" ? ++creditAttempt : undefined;
   try {
     const first = part === "credits" && urls["credits-front"];
     // The catalog can be complete before the first byline search. Its smaller
     // first batch still answers ranked queries while the remaining names load.
-    const [bytes, labels, front, extra] = await Promise.all([
+    const [bytes, labels, front, extra] = first ? await downloadCredits(first,controller,attempt) : await Promise.all([
       part === "rest" ? catalogBlob(urls.rest,controller) :
-        download(urls[part],part === "top" ? "arrayBuffer" : "blob",first ? "low" : priority,controller),
+        download(urls[part],part === "top" ? "arrayBuffer" : "blob",priority,controller),
       part === "top" ? loadTerms(controller) : null,
-      first ? download(first,"blob","high",controller).then(bytes => {
-        if (!signal.aborted)
-          worker.postMessage({type:part, bytes, meta, attempt, partial:true});
-        return bytes;
-      }) : null,
+      null,
       part === "rest" && urls["rest-extra"]
         ? catalogBlob(urls["rest-extra"],controller) : null,
     ]);
@@ -532,7 +539,7 @@ function submit(random = false, previousId) {
   // search is still in flight, without replacing that search in the worker.
   randomButton.disabled = random || !!current || !initial || !meta.details;
   results.setAttribute("aria-busy", "true");
-  if (failures.has("worker")) failure("worker");
+  if (failures.has("worker")) showFailure("worker");
 }
 let rewritten;
 function applyRange(q) {
@@ -667,6 +674,10 @@ const {button:queuedTap,page:queuedPage} = config.takeTap?.() ?? {};
 function canDrawEarly() {
   return shelfFiles && !state.q.trim() && html.dataset.index !== "full";
 }
+function syncRandom() {
+  randomButton.disabled = !!drawIntent || failures.has("worker") ||
+    (current ? current.pending || !current.randomCount : !canDrawEarly());
+}
 function endDraw() {
   if (!drawIntent) return;
   drawIntent.controller?.abort();
@@ -674,7 +685,7 @@ function endDraw() {
   drawIntent = null;
   drawWait.hidden = true;
   randomButton.removeAttribute("aria-busy");
-  randomButton.disabled = current ? !current.randomCount || current.pending : !canDrawEarly();
+  syncRandom();
 }
 // Before the catalog is complete, one small static file contains the chosen
 // game and its neighbours. Pick across all eligible games, not across files.
@@ -727,7 +738,7 @@ async function startDraw(previousId) {
     intent.early = false;
   }
   if (failures.delete("rest")) load("rest","high");
-  if (current) submit(true,previousId);
+  if (current && !current.pending) submit(true,previousId);
   else if (failures.size) endDraw();
   else {
     intent.waitForTop = true;
@@ -801,6 +812,21 @@ async function openDraw({rows, randomCount, sequence:ticket, previousId}) {
   }
 }
 
+function keepResults() {
+  // Keep the last painted cards in place, without passing them off as matches.
+  // Never reveal the homepage seed on a cold filtered link.
+  previousResults = current ?? previousResults;
+  if (previousResults?.rows.length && !results.firstElementChild)
+    draw(previousResults.rows,previousResults.active,false);
+  const keep = previousResults && results.firstElementChild;
+  current = null;
+  results.inert = false;
+  layout.sync();
+  if ($("#coverage").open) renderCounts();
+  $(".pager").hidden = true;
+  randomButton.disabled = true;
+  return keep;
+}
 function paint(data) {
   const {count, page, pages, rows, active, unknown, pending} = data;
   if (!data.random) markFilters(data.filterGroups,active);
@@ -810,35 +836,25 @@ function paint(data) {
   const part = data.waitingForCredits ? "credits" : waitingForBoxes ? "boxes" : null;
   if (!part && pending && !failures.has("rest")) load("rest");
   if (part || (pending && !data.random && !rows.length)) {
-    // Keep the last painted cards in place, without passing them off as matches.
-    // Never reveal the homepage seed on a cold filtered link.
-    previousResults = current ?? previousResults;
-    if (previousResults?.rows.length && !results.firstElementChild)
-      draw(previousResults.rows,previousResults.active,false);
-    const keep = previousResults && results.firstElementChild;
-    current = null;
-    results.inert = false;
-    layout.sync();
-    if ($("#coverage").open) renderCounts();
-    $(".pager").hidden = true;
+    const keep = keepResults();
     html.toggleAttribute("data-wait", !keep);
     $("#count").textContent = keep ? "检索中…" : "";
     if (!keep) {
       results.replaceChildren();
       $("#progress").textContent = "正在检索…";
     }
-    if (failures.has(part ?? "rest")) return failure(part ?? "rest");
+    if (failures.has(part ?? "rest")) return showFailure(part ?? "rest");
     status();
     if (part) load(part);
     return;
   }
   if (data.random) {
     if (!pending && rows.length) openDraw(data);
-    else if (failures.has("rest")) return failure("rest");
+    else if (failures.has("rest")) return showFailure("rest");
     else if (!pending) endDraw();
     if (!drawIntent) randomButton.disabled = pending || !rows.length;
     results.setAttribute("aria-busy", String(pending));
-  if (!pending) restorePoint();
+    if (!pending) restorePoint();
     return;
   }
   results.inert = false;
@@ -852,7 +868,7 @@ function paint(data) {
   layout.sync();
   if ($("#coverage").open) renderCounts();
   html.removeAttribute("data-wait");
-  randomButton.disabled = !!drawIntent || !data.randomCount || pending;
+  syncRandom();
   drawHint(data);
   // Begin local preview
   if (previewDraw && !randomButton.disabled) {
@@ -872,8 +888,8 @@ function paint(data) {
   $("#prev").disabled = page <= 1;
   $("#next").disabled = page >= pages;
   $(".pager").hidden = pages <= 1 || pending;
-  if (incomplete) status("只显示已载入的匹配，剩余署名加载失败。", "retry");
-  else if (failures.has("rest")) status("其余目录加载失败，当前只能检索已载入的条目。", "retry");
+  if (incomplete) showFailure("credits");
+  else if (failures.has("rest")) showFailure("rest");
   else if (pending) status();
   else if (!count) {
     const ranges = rangeSuggestions(state.q);
@@ -915,7 +931,10 @@ function paint(data) {
   }
 }
 
+const startupTimer = setTimeout(() => failure("worker"),20000);
 worker.onmessage = ({data}) => {
+  if (failures.has("worker")) return;
+  if (data.type === "started") return clearTimeout(startupTimer);
   if (data.type === "resolved") return library.resolved(data);
   if (data.type === "creditOptions") return showCreditOptions(data);
   if (data.type === "creditDetail") {
@@ -967,6 +986,7 @@ worker.onmessage = ({data}) => {
   paint(data);
 };
 worker.onerror = () => failure("worker");
+worker.postMessage({type:"startup"});
 
 function showModal(dialog) {
   hideDrawHint();
@@ -1327,7 +1347,7 @@ function showChoices(choices) {
 }
 function requestCredits() {
   if (!html.dataset.index) return;
-  if (failures.has("credits")) return failure("credits");
+  if (failures.has("credits")) return showFailure("credits");
   if (!html.dataset.credits) return load("credits");
   const {role,needle,request} = pendingCredit;
   worker.postMessage({type:"suggestCredits",role,needle,request});
@@ -1379,7 +1399,7 @@ function toggleFilter(word, group, force) {
 }
 function changePage(value) {
   // The pre-rendered homepage already knows its page count.
-  const pages = current?.pages ?? (!html.dataset.index && !state.q && state.sort === defaultOrder
+  const pages = current?.pages ?? (!html.dataset.index && state.sort === defaultOrder
     ? Number($("#pages").textContent.replaceAll(",","")) : 0);
   if (value < 1 || value > pages || !Number.isInteger(value)) return;
   state.page = value;
@@ -1717,7 +1737,8 @@ window.addEventListener("resize", () => {
 if (!composing && (config.edited || (input.value && document.activeElement === input))) state.q = correctInput();
 if (config.exclude != null) state.q = toggleToken(state.q,"!扩展","",config.exclude,terms);
 if ((!composing && config.edited) || config.exclude != null) state.page = 1;
-if (queuedPage && !composing) state.page = Math.min(queuedPage,Number($("#pages").textContent.replaceAll(",","")));
+const initialPage = queuedPage ?? (queuedTap === $("#next") ? state.page + 1 : null);
+if (initialPage && !composing) state.page = Math.min(initialPage,Number($("#pages").textContent.replaceAll(",","")));
 submit();
 const openingShare = library.route();
 if (history.state?.bbgsDetail) Promise.resolve(openingShare).then(async () => {
@@ -1737,8 +1758,8 @@ if (openingShare) {
   if (urls.credits && state.q && needsCredits(state.q)) load("credits");
 }
 if (queuedTap === randomButton) {
-  if (!location.hash && !state.q && !randomButton.disabled) startDraw();
-} else if (queuedTap?.isConnected) queuedTap.click();
+  if (!composing && !openingShare && meta.details) startDraw();
+} else if (!initialPage && queuedTap?.isConnected) queuedTap.click();
 if (!html.hasAttribute("data-wait")) observeCovers();
 
 // WebMCP moved from navigator to document during the browser trials.

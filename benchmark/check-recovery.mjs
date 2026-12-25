@@ -36,6 +36,105 @@ async function query(page,q) {
   await page.press("#query","Enter");
 }
 try {
+  await check("目录失败时不能用随机抽取覆盖未完成的检索",async page => {
+    let rest, tail;
+    intercept = (url,res) => {
+      if (/\/rest\./.test(url)) rest = res;
+      else if (/\/credits\..*json$/.test(url)) tail = res;
+      else return false;
+      return true;
+    };
+    await page.goto(base+"#q=pub:FFG",{waitUntil:"domcontentloaded"});
+    await page.waitForSelector("#count b");
+    rest.writeHead(503).end();
+    await page.waitForSelector(retry);
+    assert.ok(await page.isDisabled("#random"));
+    intercept = null;
+    serve(tail.req,tail);
+    await page.waitForSelector("html[data-credits=ready]");
+    assert.ok(await page.isDisabled("#random"));
+    await page.click(retry);
+    await page.waitForSelector(ready+" .record");
+    assert.equal(await page.innerText("#count b"),"2,007");
+    assert.ok(await page.isVisible(".pager"));
+    await page.tap("#random");
+    await page.tap("#draw[open] .draw-close");
+    assert.equal(await page.innerText("#count b"),"2,007");
+    assert.ok(await page.isEnabled("#random"));
+  });
+  await check("普通检索恢复后同步更新总数和分页",async page => {
+    let rest;
+    intercept = (url,res) => {
+      if (!url.includes("/rest.")) return false;
+      rest = res;
+      return true;
+    };
+    await page.goto(base+"#q=rp2+60m+%21x",{waitUntil:"domcontentloaded"});
+    await page.waitForSelector("#count b");
+    intercept = null;
+    rest.writeHead(503).end();
+    await page.waitForSelector(retry);
+    assert.ok(await page.isDisabled("#random"));
+    await page.click(retry);
+    await page.waitForSelector(ready+" .record");
+    assert.equal(await page.innerText("#count b"),"20,336");
+    assert.ok(await page.isVisible(".pager"));
+    assert.ok(await page.isEnabled("#random"));
+  });
+  await check("Worker 启动挂起后刷新恢复当前条件",async page => {
+    await page.clock.install();
+    let calls = 0;
+    intercept = url => url.endsWith("/worker.js") && ++calls === 1;
+    const script = page.waitForRequest(/\/worker\.js$/);
+    await page.goto(base+"#q=pub:FFG",{waitUntil:"domcontentloaded"});
+    await script;
+    await page.waitForFunction(() => !!document.querySelector("#next").onclick);
+    await page.clock.fastForward(21000);
+    await page.waitForSelector(retry);
+    assert.match(await page.innerText(retry),/刷新/);
+    await page.click(retry);
+    await page.waitForSelector('html[data-credits=ready][data-index=full] #results[aria-busy=false] .record');
+    assert.equal(await page.innerText("#count b"),"2,007");
+    assert.equal(calls,2);
+  });
+  await check("署名后段先失败时前段仍可用",async page => {
+    let front;
+    intercept = (url,res) => {
+      if (url.includes("/credits-front.")) front = res;
+      else if (/\/credits\..*json$/.test(url)) res.writeHead(503).end();
+      else return false;
+      return true;
+    };
+    await page.goto(base+"#q=id:266192");
+    await page.waitForSelector(ready+" .record");
+    const request = page.waitForResponse(r => r.status() === 503);
+    await query(page,"pub:FFG rp2 !x");
+    await request;
+    assert.ok(await page.isVisible('.record[data-id="266192"]'));
+    intercept = null;
+    serve(front.req,front);
+    await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "160");
+    await page.click(retry);
+    await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false]');
+    assert.equal(await page.innerText("#count b"),"193");
+  });
+  await check("署名前段失败保留上次结果",async page => {
+    intercept = (url,res) => {
+      if (!url.includes("/credits-front.")) return false;
+      res.writeHead(503).end();
+      return true;
+    };
+    await page.goto(base+"#q=id:266192");
+    await page.waitForSelector(ready+" .record");
+    await page.tap(".record h2 [data-open]");
+    await page.locator('#detail [data-credit^="pub:"]').first().tap();
+    await page.waitForSelector(retry);
+    assert.equal(await page.innerText("#count"),"上次结果");
+    assert.ok(await page.isVisible('.record[data-id="266192"]'));
+    intercept = null;
+    await page.click(retry);
+    await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false] .record');
+  });
   await check("署名后段失败后继续筛选、换出版社与重试",async page => {
     let tail;
     intercept = (url,res) => {
@@ -64,6 +163,22 @@ try {
     await page.click(retry);
     await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false]');
     assert.equal(await page.innerText("#count b"),"5");
+  });
+  await check("未输完出版社时加载失败可重试补全",async page => {
+    intercept = (url,res) => {
+      if (!/\/credits\..*json$/.test(url)) return false;
+      res.writeHead(503).end();
+      return true;
+    };
+    await page.goto(base);
+    await page.waitForSelector(ready);
+    await page.fill("#query","pub:");
+    const button = page.getByRole("button",{name:"重新加载",exact:true});
+    await button.waitFor();
+    intercept = null;
+    await button.tap();
+    await page.locator("#suggestions button").first().tap();
+    await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false] .record');
   });
   await check("署名模块首次 503 后重试",async page => {
     const calls = [];
@@ -127,6 +242,18 @@ try {
   });
   for (const name of ["top","terms","rest","rest-extra"]) await check(name+" 挂起与恢复",async page => {
     await page.clock.install();
+    // Isolate a stalled data request. Advancing the clock during the
+    // worker import would simulate a second, unrelated startup failure.
+    await page.addInitScript(() => {
+      window.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message",({data}) => {
+            if (data.type === "started") window.workerStarted = true;
+          });
+        }
+      };
+    });
     let response;
     intercept = (url,res) => {
       if (!url.includes("/"+name+".")) return false;
@@ -136,6 +263,7 @@ try {
     const requested = page.waitForRequest(req => req.url().includes("/"+name+"."));
     await page.goto(base + (name === "rest" ? "#q=pub:FFG" : ""),{waitUntil:"domcontentloaded"});
     await requested;
+    await page.waitForFunction(() => window.workerStarted);
     const tail = name.startsWith("rest");
     if (name === "rest") {
       await page.waitForSelector("html[data-credits=ready] .record");

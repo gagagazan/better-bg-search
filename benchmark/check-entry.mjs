@@ -186,6 +186,20 @@ async function shared(type) {
 }
 
 async function earlyTaps() {
+  for (const action of ["page","draw","exclude"]) await visit(base,/\/app\.js$/,async (page,release) => {
+    if (action === "exclude") await page.check("#exclude");
+    else await page.fill("#query","60m");
+    await page.tap(action === "page" ? "#next" : "#random");
+    release();
+    if (action === "page") {
+      await full(page);
+      if (meta.total > 72) assert.equal(await page.inputValue("#jump input"),"2");
+    } else {
+      await page.waitForSelector("#draw[open]");
+      await page.tap("#draw .draw-close");
+    }
+    assert.equal(await page.inputValue("#query"),action === "exclude" ? "!扩展" : "60m");
+  },null,"commit");
   await visit(base,/\/app\.js$/,async (page,release) => {
     await page.fill("#query","60m");
     await page.fill("#jump input","3");

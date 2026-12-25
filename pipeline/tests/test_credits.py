@@ -70,6 +70,10 @@ class CreditTests(unittest.TestCase):
             for source in (None, {11: [(90, "Stale")]}):
                 data = pack_credits({"id":[11,12]}, {"id":[]}, [db], [cache], source)
                 self.assertEqual(data["publisher"], [None,[2]])
+            for stale in ([], [(12, "Wrong publisher")]):
+                data = pack_credits({"id":[11,12]}, {"id":[]}, [db], [cache], {12: stale})
+                self.assertEqual(data["publisher"], [None,[2]])
+                self.assertEqual(data["names"][2], (90, "Publisher"))
             db.execute("DELETE FROM game_credits WHERE role='publisher'")
             self.assertNotIn("publisher", pack_credits({"id":[11,12]}, {"id":[]}, [db], [cache]))
 
@@ -96,8 +100,8 @@ class CreditTests(unittest.TestCase):
                                     "publisher": [[2], None, [2], None]})
             patched = pack_credits(core, tail, [top, old], [cache],
                                    {11: [(19, "Company")], 22: [(19, "Company Ltd."), (90, "Publisher")]})
-            self.assertEqual(patched["publisher"], [[2], None, [2, 3], None])
-            self.assertEqual(patched["names"][2:], [(19, "Company Ltd."), (90, "Publisher")])
+            self.assertEqual(patched["publisher"], [[2], None, [3, 2], None])
+            self.assertEqual(patched["names"][2:], [(90, "Publisher"), (19, "Company Ltd.")])
             with closing(sqlite3.connect(cache)) as db:
                 db.execute("UPDATE cached_details SET xml=? WHERE game_id=22", (game(21),))
                 db.commit()

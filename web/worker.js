@@ -13,6 +13,10 @@ function unpack(bytes, count) {
 // browser forbids Worker creation. Never register a window message handler.
 if (typeof document === "undefined") self.onmessage = receive;
 export async function receive({data,target}) {
+  if (data.type === "startup") {
+    target.postMessage({type:"started"});
+    return;
+  }
   // Keep agent replies off the search channel. They must not replace the
   // user's pending query or alter the visible page, even for concurrent calls.
   if (data.type === "agent") {

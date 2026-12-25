@@ -203,11 +203,6 @@ def pack_credits(core, tail, sources, caches, publishers=None):
     names, keys = [], {}
     columns = {role: [None] * len(games) for role in ROLES.values()}
 
-    def append(game, role, person, name):
-        if role == "publisher" and publishers is not None and game in publishers:
-            return
-        store(game, role, person, name)
-
     def store(game, role, person, name):
         if (person, name) not in keys:
             keys[person, name] = len(names)
@@ -217,31 +212,27 @@ def pack_credits(core, tail, sources, caches, publishers=None):
             column[pos] = []
         column[pos].append(keys[person, name])
 
-    selected, legacy, missing_publishers = set(), set(), set()
-    known_empty = set()
+    legacy, missing_publishers = set(), set()
     for db in sources:
         if db is None:
             continue
         ids = {game for game, in db.execute("SELECT id FROM details") if game in positions}
-        selected.update(ids)
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='game_credits'").fetchone():
             legacy.update(ids)
             continue
         # Some interim v2 builds already stored publisher rows. A status-only
         # game in such a snapshot must not acquire a publisher from older XML.
         supports_publishers = db.execute("PRAGMA user_version").fetchone()[0] >= PUBLISHER_SCHEMA_VERSION
-        published = set()
+        published = False
         for row in db.execute("SELECT game_id,role,person_id,name FROM game_credits ORDER BY game_id,role,position"):
             if row[0] in ids:
                 if row[1] == "publisher":
-                    published.add(row[0])
-                append(*row)
-        if supports_publishers or published:
-            known_empty.update(ids - published)
-        else:
+                    published = True
+                store(*row)
+        if not supports_publishers and not published:
             missing_publishers.update(ids)
 
-    selected.difference_update(known_empty)
+    backfill = legacy | missing_publishers
     missing_publishers.difference_update(publishers or {})
     needed = legacy | missing_publishers
 
@@ -263,21 +254,25 @@ def pack_credits(core, tail, sources, caches, publishers=None):
                     if item.tag != "item" or item.get("id") != str(game):
                         raise ValueError(f"署名缓存与 BGG {game} 不符")
                     for entry in credits(item):
-                        if game in legacy or entry[0] == "publisher":
-                            append(game, *entry)
+                        if entry[0] == "publisher":
+                            if publishers is not None and game in publishers:
+                                continue
+                        elif game not in legacy:
+                            continue
+                        store(game, *entry)
                     needed.remove(game)
     # Backfill game-level publishers for older snapshots without another XML pass.
     # A renamed publisher has one dictionary entry per ID, using its longest label.
     if publishers:
         labels = {}
         for game, entries in publishers.items():
-            if game not in selected:
+            if game not in backfill:
                 continue
             for publisher, name in entries:
                 if len(name) > len(labels.get(publisher, "")):
                     labels[publisher] = name
         for game in games:
-            if game not in selected:
+            if game not in backfill:
                 continue
             for publisher, _ in publishers.get(game, ()):
                 store(game, "publisher", publisher, labels[publisher])

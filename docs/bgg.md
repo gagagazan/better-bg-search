@@ -61,7 +61,7 @@ python3 -B -m pipeline.expansions "$catalog" \
 
 扩展的玩法和版本随同一批请求取回。脚本在 `.data/bgg-expansions/` 单独保存进度，全部收齐后才生成快照。构建时会核对排名文件的指纹，换榜后要重新运行扩展脚本。
 
-新快照直接保存署名。旧快照可复用本地 `state.sqlite` 和 `bgg-expansions/state.sqlite` 中原有的 XML。补充快照的原始缓存放在其他目录时，可以给构建命令追加 `--credit-state 路径/state.sqlite`，有多份就重复传入。构建只读取快照包含的 BGG ID，无需重新请求。详情中的卡套入口直接打开 BGG 网页。
+新快照直接保存署名。支持出版社的快照以快照记录为准，包括空名单。只有不支持出版社的旧快照才从缓存补入出版社。旧快照可复用本地 `state.sqlite` 和 `bgg-expansions/state.sqlite` 中原有的 XML。补充快照的原始缓存放在其他目录时，可以给构建命令追加 `--credit-state 路径/state.sqlite`，有多份就重复传入。构建只读取快照包含的 BGG ID，无需重新请求。详情中的卡套入口直接打开 BGG 网页。
 
 采集完成后，在本地构建并启动预览。
 
