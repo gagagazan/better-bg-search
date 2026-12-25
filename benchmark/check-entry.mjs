@@ -187,6 +187,37 @@ async function shared(type) {
 
 async function earlyTaps() {
   await visit(base,/\/app\.js$/,async (page,release) => {
+    await page.fill("#query","60m");
+    await page.fill("#jump input","3");
+    await page.press("#jump input","Enter");
+    release();
+    await full(page);
+    assert.equal(await page.inputValue("#query"),"60m");
+    if (meta.total > 72) {
+      assert.equal(await page.inputValue("#jump input"),"3");
+      assert.equal(new URL(page.url()).hash,"#q=60m&page=3");
+    }
+  },null,"commit");
+  await visit(base,/\/app\.js$/,async (page,release) => {
+    const input = page.locator("#query");
+    await input.focus();
+    await input.evaluate(el => {
+      el.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));
+      el.value = "出版社：ai";
+      el.dispatchEvent(new InputEvent("input",{bubbles:true,isComposing:true}));
+    });
+    release();
+    await full(page);
+    assert.equal(await input.inputValue(),"出版社：ai");
+    assert.equal(new URL(page.url()).hash,"");
+    await input.evaluate(el => {
+      el.value = "出版社：艾赐魔袋";
+      el.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));
+    });
+    assert.equal(await input.inputValue(),"出版社:艾赐魔袋");
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("q"),"出版社:艾赐魔袋");
+  },null,"commit");
+  await visit(base,/\/app\.js$/,async (page,release) => {
     await page.tap("#help");
     await page.waitForSelector("#draw-wait:not([hidden])");
     await page.tap("#draw-wait button");

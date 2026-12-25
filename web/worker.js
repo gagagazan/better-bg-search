@@ -2,6 +2,7 @@ import {Search} from "./engine.js";
 import {addPairs} from "./query.js";
 
 let engine, queued, personal, pendingCredits;
+let creditAttempt = 0, creditModule, loadedCredits;
 function unpack(bytes, count) {
   const data = JSON.parse(new TextDecoder().decode(bytes));
   if (data.id?.length !== count || data.name?.length !== count) throw new Error("索引条数不符");
@@ -60,13 +61,22 @@ export async function receive({data,target}) {
       engine.setBoxes(JSON.parse(new TextDecoder().decode(await data.bytes.arrayBuffer())));
       target.postMessage({type: "ready", part: "boxes"});
     } else if (data.type === "credits") {
-      const [{Credits}, text, front] = await Promise.all([
-        import("./credits.js"), data.bytes.text(), data.front?.text(),
+      // Browsers cache failed module imports. Share a URL within an attempt,
+      // but use a fresh one on explicit retry, including in the local fallback.
+      if (!creditModule || creditAttempt !== data.attempt) {
+        creditAttempt = data.attempt;
+        creditModule = loadedCredits ?? (data.attempt > 1
+          ? import("./credits.js?retry=" + data.attempt) : import("./credits.js"));
+      }
+      const [module, text, front] = await Promise.all([
+        creditModule, data.bytes.text(), data.front?.text(),
       ]);
       // Blob reads can finish in either order. Never replace a complete index
       // with the optional first batch on a fast connection or a cache hit.
+      if (creditAttempt !== data.attempt) return;
+      loadedCredits = module;
       if (data.partial && (pendingCredits || engine?.dictionary.credits)) return;
-      pendingCredits = new Credits(JSON.parse(text), data.meta,
+      pendingCredits = new module.Credits(JSON.parse(text), data.meta,
         {front:front && JSON.parse(front), partial:data.partial});
     } else queued = data;
     // The smaller dictionary can finish first on a direct link. Announce
@@ -77,7 +87,7 @@ export async function receive({data,target}) {
       if (!engine.dictionary.credits.partial) target.postMessage({type:"ready", part:"credits"});
     }
   } catch (error) {
-    target.postMessage({type: "failed", part: data.type, error: error.message});
+    target.postMessage({type: "failed", part: data.type, attempt:data.attempt, error: error.message});
     return;
   }
   if (!engine || !queued) return;

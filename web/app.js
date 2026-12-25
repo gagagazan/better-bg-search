@@ -48,7 +48,7 @@ function searchWorker() {
 const worker = searchWorker();
 const input = $("#query"), results = $("#results"), popup = $("#popup"), suggest = $("#suggestions");
 const randomButton = $("#random");
-let terms = {}, sequence = 0, current, composing = false, waitingForId, waitingForBoxes, waitingForCredits;
+let terms = {}, sequence = 0, current, composing = !!config.composing, waitingForId, waitingForBoxes, waitingForCredits;
 // Rows kept on screen while a different query awaits an index. Navigation
 // can use them, but totals, paging and random draws must use the new query.
 let previousResults;
@@ -57,7 +57,8 @@ let state = readState();
 let selected = -1, options = [], firstShown = 0, shown = 0, anchor;
 let inFlight = 0, latest;
 const loading = new Set(), failures = new Set();
-// A stalled optional download must not leave a query waiting indefinitely.
+let creditAttempt = 0;
+// A stalled download must not leave a query waiting indefinitely.
 const deadlines = new Map();
 function finishLoad(part) {
   const guard = deadlines.get(part);
@@ -137,11 +138,12 @@ function failure(part) {
   if (part === "credits") {
     loading.delete(part);
     failures.add(part);
-    if (waitingForCredits && current?.partialCredits) {
+    if (waitingForCredits && current?.partialCredits && current.sequence === sequence) {
       results.setAttribute("aria-busy","false");
       status("只显示已载入的匹配，剩余署名加载失败。", "retry");
     } else if (waitingForCredits || pendingCredit) {
       invalid("署名加载失败");
+      $("#count").textContent = "署名暂不可用";
       status("署名加载失败，仍可使用其他条件检索。", "retry");
     }
     return;
@@ -165,8 +167,11 @@ function failure(part) {
   failures.add(part);
   html.removeAttribute("data-wait");
   randomButton.disabled = !!drawIntent || (!current?.randomCount && !canDrawEarly());
-  $("#progress").hidden = true;
-  if (!current && (state.q || state.page !== 1 || state.sort !== defaultOrder)) results.replaceChildren();
+  results.setAttribute("aria-busy","false");
+  if (!current && (state.q || state.page !== 1 || state.sort !== defaultOrder)) {
+    if (!previousResults) results.replaceChildren();
+    $("#count").textContent = previousResults ? "上次结果" : "检索未完成";
+  }
   status(part === "rest" ? "其余目录加载失败，当前只能检索已载入的条目。" :
     "索引加载失败，请检查网络或静态文件配置。", "retry");
 }
@@ -181,8 +186,8 @@ async function fetchData(url, priority = "auto", signal) {
 }
 
 let dictionary;
-function loadTerms() {
-  return dictionary ??= fetchData(urls.terms).then(res => res.json()).then(data => terms = data)
+function loadTerms(signal) {
+  return dictionary ??= fetchData(urls.terms,"auto",signal).then(res => res.json()).then(data => terms = data)
     .catch(error => { dictionary = null; throw error; });
 }
 
@@ -207,12 +212,12 @@ function resumeSearch() {
 async function load(part, priority = part === "rest" ? "low" : "high") {
   if (!urls[part] || loading.has(part)) return;
   loading.add(part);
-  const controller = part === "credits" || part === "boxes" ? new AbortController() : null;
-  if (controller) {
-    const timer = setTimeout(() => failure(part), 20000);
-    deadlines.set(part,{controller,timer});
-  }
-  const signal = controller?.signal;
+  const controller = part === "top" && config.prefetch || new AbortController();
+  if (part === "top") delete config.prefetch;
+  const timer = setTimeout(() => failure(part), 20000);
+  deadlines.set(part,{controller,timer});
+  const signal = controller.signal;
+  const attempt = part === "credits" ? ++creditAttempt : undefined;
   try {
     const first = part === "credits" && urls["credits-front"];
     // The catalog can be complete before the first byline search. Its smaller
@@ -220,16 +225,16 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
     const [bytes, labels, front, extra] = await Promise.all([
       fetchData(urls[part], first ? "low" : priority, signal)
         .then(response => part === "top" ? response.arrayBuffer() : response.blob()),
-      part === "top" ? loadTerms() : null,
+      part === "top" ? loadTerms(signal) : null,
       first ? fetchData(first, "high", signal).then(r => r.blob()).then(bytes => {
         if (!signal.aborted)
-          worker.postMessage({type:part, bytes, meta, partial:true});
+          worker.postMessage({type:part, bytes, meta, attempt, partial:true});
         return bytes;
       }) : null,
       part === "rest" && urls["rest-extra"]
-        ? fetchData(urls["rest-extra"], priority).then(r => r.blob()) : null,
+        ? fetchData(urls["rest-extra"], priority, signal).then(r => r.blob()) : null,
     ]);
-    if (signal?.aborted) return;
+    if (signal.aborted) return;
     if (labels) {
       // A shared link may contain an English tag before its dictionary loads.
       if (state.q) controls();
@@ -237,7 +242,7 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
       if (document.activeElement === input && (input.value || !suggest.hidden)) completeText(true);
     }
     // Let the worker materialize the much larger tail buffer off the UI thread.
-    worker.postMessage({type:part, bytes, front, extra, meta, terms:labels}, part === "top" ? [bytes] : []);
+    worker.postMessage({type:part, bytes, front, extra, meta, attempt, terms:labels}, part === "top" ? [bytes] : []);
     if ((part === "top" || part === "rest") && !navigator.connection?.saveData) {
       // A failed preview may only need the front of the catalog. Explicit
       // lookups still request the tail or dimensions when needed.
@@ -248,7 +253,7 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
       else load(next,"low");
     }
   } catch {
-    if (!signal?.aborted) failure(part);
+    if (!signal.aborted) failure(part);
   }
 }
 function retry() {
@@ -596,7 +601,7 @@ function draw(rows, active, seeded) {
 
 let picker, hintTimer, hintSeen, drawIntent, lastShelf;
 const drawWait = $("#draw-wait");
-const queuedTap = config.takeTap?.();
+const {button:queuedTap,page:queuedPage} = config.takeTap?.() ?? {};
 function canDrawEarly() {
   return shelfFiles && !state.q.trim() && html.dataset.index !== "full";
 }
@@ -739,10 +744,10 @@ function paint(data) {
   if (!data.random) markFilters(data.filterGroups,active);
   waitingForBoxes = data.waitingForBoxes;
   waitingForCredits = data.waitingForCredits || data.partialCredits;
-  if (data.partialCredits && failures.has("credits")) return failure("credits");
+  const incomplete = data.partialCredits && failures.has("credits");
   const part = data.waitingForCredits ? "credits" : waitingForBoxes ? "boxes" : null;
   if (!part && pending && !failures.has("rest")) load("rest");
-  if (part || (pending && !data.random && !rows.length && !failures.has("rest"))) {
+  if (part || (pending && !data.random && !rows.length)) {
     // Keep the last painted cards in place, without passing them off as matches.
     // Never reveal the homepage seed on a cold filtered link.
     previousResults = current ?? previousResults;
@@ -758,7 +763,7 @@ function paint(data) {
       results.replaceChildren();
       $("#progress").textContent = "正在检索…";
     }
-    if (part && failures.has(part)) return failure(part);
+    if (failures.has(part ?? "rest")) return failure(part ?? "rest");
     status();
     if (part) load(part);
     return;
@@ -803,7 +808,8 @@ function paint(data) {
   $("#prev").disabled = page <= 1;
   $("#next").disabled = page >= pages;
   $(".pager").hidden = pages <= 1 || pending;
-  if (failures.has("rest")) failure("rest");
+  if (incomplete) status("只显示已载入的匹配，剩余署名加载失败。", "retry");
+  else if (failures.has("rest")) status("其余目录加载失败，当前只能检索已载入的条目。", "retry");
   else if (pending) status();
   else if (!count) {
     const ranges = rangeSuggestions(state.q);
@@ -836,7 +842,7 @@ function paint(data) {
     if (row && !layout.select(results.querySelector('[data-id="' + row.id + '"]'))) showDetail(row);
     waitingForId = null;
   }
-  results.setAttribute("aria-busy", String(pending));
+  results.setAttribute("aria-busy", String(pending && !incomplete && !failures.has("rest")));
   results.dataset.unknown = unknown;
   results.dataset.sequence = data.sequence;
   if (drawIntent?.waitForTop && !pending) {
@@ -876,7 +882,10 @@ worker.onmessage = ({data}) => {
     layout.covers();
     return;
   }
-  if (data.type === "failed") return failure(data.part);
+  if (data.type === "failed") {
+    if (data.part === "credits" && data.attempt !== creditAttempt) return;
+    return failure(data.part);
+  }
   if (data.sequence === inFlight) {
     inFlight = 0;
     if (latest) {
@@ -1632,9 +1641,10 @@ window.addEventListener("resize", () => {
   if (!popup.contains(document.activeElement)) hideMenu();
 });
 
-if (config.edited || (input.value && document.activeElement === input)) state.q = correctInput();
+if (!composing && (config.edited || (input.value && document.activeElement === input))) state.q = correctInput();
 if (config.exclude != null) state.q = toggleToken(state.q,"!扩展","",config.exclude,terms);
-if (config.edited || config.exclude != null) state.page = 1;
+if ((!composing && config.edited) || config.exclude != null) state.page = 1;
+if (queuedPage && !composing) state.page = Math.min(queuedPage,Number($("#pages").textContent.replaceAll(",","")));
 submit();
 const openingShare = library.route();
 if (history.state?.bbgsDetail) Promise.resolve(openingShare).then(async () => {

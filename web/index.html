@@ -60,10 +60,13 @@
           link.href = "./assets/{{prefix}}" + name + ".js";
           document.head.append(link);
         }
-      } else for (const url of [top, terms]) {
-        const request = fetch(url, {priority:url === top ? "high" : "auto"});
-        request.catch(() => {}); // The module handles even failures that arrive before it loads.
-        config.requests.set(url, request);
+      } else {
+        config.prefetch = new AbortController();
+        for (const url of [top, terms]) {
+          const request = fetch(url, {priority:url === top ? "high" : "auto",signal:config.prefetch.signal});
+          request.catch(() => {}); // The module handles even failures that arrive before it loads.
+          config.requests.set(url, request);
+        }
       }
     }
   </script>
@@ -144,6 +147,7 @@
         if (queued === random) random.disabled = false;
         queued?.removeAttribute("aria-busy");
         queued = null;
+        delete config.page;
         wait.hidden = true;
         wait.firstChild.nodeValue = "正在准备书架…";
       }
@@ -165,6 +169,21 @@
         if (event.target.id === "query") config.edited = true;
         if (event.target.id === "exclude") config.exclude = event.target.checked;
       }
+      function composition(event) {
+        config.composing = event.type === "compositionstart";
+      }
+      const query = document.getElementById("query");
+      query.addEventListener("compositionstart",composition);
+      query.addEventListener("compositionend",composition);
+      function jump(event) {
+        if (event.target.id !== "jump") return;
+        event.preventDefault();
+        const page = event.target.querySelector("input").valueAsNumber;
+        if (!Number.isSafeInteger(page) || page < 1) return;
+        reset();
+        config.page = page;
+      }
+      document.addEventListener("submit",jump);
       // Enter should not navigate away before the search module is ready.
       document.getElementById("search").onsubmit = event => event.preventDefault();
       cancel.onclick = reset;
@@ -173,9 +192,12 @@
       config.takeTap = () => {
         document.removeEventListener("click",capture);
         document.removeEventListener("input",edit);
-        const button = queued;
+        query.removeEventListener("compositionstart",composition);
+        query.removeEventListener("compositionend",composition);
+        document.removeEventListener("submit",jump);
+        const action = {button:queued,page:config.page};
         reset();
-        return button;
+        return action;
       };
     }
   </script>

@@ -217,26 +217,34 @@ def pack_credits(core, tail, sources, caches, publishers=None):
             column[pos] = []
         column[pos].append(keys[person, name])
 
-    legacy = set()
+    selected, legacy, missing_publishers = set(), set(), set()
     for db in sources:
         if db is None:
             continue
+        ids = {game for game, in db.execute("SELECT id FROM details") if game in positions}
+        selected.update(ids)
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='game_credits'").fetchone():
-            legacy.update(game for game, in db.execute("SELECT id FROM details"))
+            legacy.update(ids)
             continue
         for row in db.execute("SELECT game_id,role,person_id,name FROM game_credits ORDER BY game_id,role,position"):
-            append(*row)
+            if row[0] in ids:
+                append(*row)
+        # Earlier snapshots stored designers and artists but no publishers.
+        missing_publishers.update(game for game in ids if columns["publisher"][positions[game]] is None)
+
+    missing_publishers.difference_update(publishers or {})
+    needed = legacy | missing_publishers
 
     # Snapshots made before credits were stored can reuse the original Thing
     # cache. Never include a game outside the selected snapshots or read an
     # edition as a game. Short reads avoid holding up a running collector.
     for path in dict.fromkeys(caches):
-        if not legacy:
+        if not needed:
             break
         if not path.is_file():
             continue
         with database(path) as db:
-            ids = sorted(legacy)
+            ids = sorted(needed)
             for start in range(0, len(ids), 400):
                 batch = ids[start:start + 400]
                 query = "SELECT game_id,xml FROM cached_details WHERE game_id IN (" + ",".join("?" * len(batch)) + ") ORDER BY game_id"
@@ -245,17 +253,22 @@ def pack_credits(core, tail, sources, caches, publishers=None):
                     if item.tag != "item" or item.get("id") != str(game):
                         raise ValueError(f"署名缓存与 BGG {game} 不符")
                     for entry in credits(item):
-                        append(game, *entry)
-                    legacy.remove(game)
+                        if game in legacy or entry[0] == "publisher":
+                            append(game, *entry)
+                    needed.remove(game)
     # Backfill game-level publishers for older snapshots without another XML pass.
     # A renamed publisher has one dictionary entry per ID, using its longest label.
     if publishers:
         labels = {}
-        for entries in publishers.values():
+        for game, entries in publishers.items():
+            if game not in selected:
+                continue
             for publisher, name in entries:
                 if len(name) > len(labels.get(publisher, "")):
                     labels[publisher] = name
         for game in games:
+            if game not in selected:
+                continue
             for publisher, _ in publishers.get(game, ()):
                 store(game, "publisher", publisher, labels[publisher])
     if not any(columns["publisher"]):

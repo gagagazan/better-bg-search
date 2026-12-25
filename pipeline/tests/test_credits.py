@@ -41,6 +41,23 @@ class CreditTests(unittest.TestCase):
         self.assertEqual(split_credits(people, 3), (None, people))
         self.assertEqual(split_credits(people, 0), (None, people))
 
+    def test_publisher_backfill_respects_snapshot_and_preserves_people(self):
+        with tempfile.TemporaryDirectory() as temp, closing(sqlite3.connect(":memory:")) as top:
+            build_details(top, {11: game(11)})
+            top.execute("DELETE FROM game_credits WHERE role='publisher'")
+            cache = Path(temp) / "state.sqlite"
+            with closing(sqlite3.connect(cache)) as db:
+                db.execute("CREATE TABLE cached_details(game_id INTEGER PRIMARY KEY,xml TEXT)")
+                db.execute("INSERT INTO cached_details VALUES (?,?)", (11, game(11)))
+                db.commit()
+            for publishers in (None, {13: [(90, "Outside the selected details")]},
+                               {11: [(90, "Publisher")], 13: [(90, "Outside the selected details")]}):
+                data = pack_credits({"id": [11, 13]}, {"id": []}, [top], [cache], publishers)
+                self.assertEqual(data["designer"], [[0, 1], None])
+                self.assertEqual(data["artist"], [[0], None])
+                self.assertEqual(data["publisher"], [[2], None])
+                self.assertEqual(data["names"][2], (90, "Publisher"))
+
     def test_packed_roles_and_legacy_cache_only_for_selected_games(self):
         core = {"id": [11, 13]}
         tail = {"id": [21, 22, 23], "extra": {"rows": [1, 2]}}
