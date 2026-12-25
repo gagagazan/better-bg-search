@@ -7,6 +7,7 @@ import {brotliCompressSync, constants, gzipSync} from "node:zlib";
 import {createHash} from "node:crypto";
 
 export const hash = bytes => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+const rootFiles = new Set(["index.html","llms.txt","robots.txt","sitemap.xml"]);
 const types = {".html": "text/html; charset=utf-8", ".json": "application/json",
   ".js": "text/javascript; charset=utf-8", ".webp": "image/webp", ".png": "image/png", ".svg": "image/svg+xml", ".css": "text/css"};
 
@@ -19,9 +20,10 @@ export async function staticHandler(root, index) {
         if (["assets", "data"].includes(entry.name) || dir === "assets" && /^[a-f0-9]{16}$/.test(entry.name)) await walk(path);
         continue;
       }
-      const type = path === "llms.txt" || /^assets\/[a-f0-9]{16}\/LICENSE\.txt$/.test(path)
+      const type = path === "sitemap.xml" ? "application/xml; charset=utf-8"
+        : path === "robots.txt" || path === "llms.txt" || /^assets\/[a-f0-9]{16}\/LICENSE\.txt$/.test(path)
         ? "text/plain; charset=utf-8" : types[extname(path)];
-      if (!entry.isFile() || !type || (!dir && entry.name !== "index.html" && entry.name !== "llms.txt")) continue;
+      if (!entry.isFile() || !type || (!dir && !rootFiles.has(entry.name))) continue;
       const raw = path === "index.html" && index ? index : await readFile(join(root, path));
       let br;
       if (path.endsWith(".json")) {
@@ -46,7 +48,7 @@ export async function staticHandler(root, index) {
       "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding",
       ...(file.type.startsWith("text/html") && files.has("/llms.txt") ?
         {Link:'<./llms.txt>; rel="describedby"; type="text/plain"'} : {}),
-      "Cache-Control": file.type.startsWith("text/html") || path === "/llms.txt" ? "no-cache" : "public, max-age=31536000, immutable",
+      "Cache-Control": path === "/" || rootFiles.has(path.slice(1)) ? "no-cache" : "public, max-age=31536000, immutable",
       ...(encoding ? {"Content-Encoding": encoding} : {}),
     }).end(req.method === "HEAD" ? undefined : body);
   };

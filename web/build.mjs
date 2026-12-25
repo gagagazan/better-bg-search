@@ -58,10 +58,10 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     "data-url": {type:"string"}, "cover-url": {type:"string"},
     "linked-covers": {type:"boolean"}, "from-site": {type:"string"}, supplement: {type:"string"},
     "credit-state": {type:"string", multiple:true},
-    "webmcp-tokens": {type:"string"},
+    "webmcp-tokens": {type:"string"}, "site-url": {type:"string"},
   }});
-  if (args["from-site"] && Object.keys(args).some(key => !["from-site","webmcp-tokens"].includes(key)))
-    throw new Error("--from-site 只能搭配 --webmcp-tokens 使用");
+  if (args["from-site"] && Object.keys(args).some(key => !["from-site","webmcp-tokens","site-url"].includes(key)))
+    throw new Error("--from-site 只能搭配 --webmcp-tokens 和 --site-url 使用");
   if (args["linked-covers"] && (args.preview || args.sample || args["cover-url"]))
     throw new Error("--linked-covers 只能用于真实目录，且不能搭配其他封面来源");
   function assetBase(value) {
@@ -71,6 +71,9 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       throw new Error("分离部署请指定不含凭据的 HTTPS 目录，并关闭本地预览模式");
     return base;
   }
+  const home = assetBase(args["site-url"]);
+  if (home && new URL(home).origin + "/" !== home)
+    throw new Error("--site-url 请指定 HTTPS 站点根地址");
   const external = assetBase(args["data-url"]);
   const coverBase = assetBase(args["cover-url"]);
   const output = args.sample ? ".benchmark/web-sample" : args.preview ? ".benchmark/web-preview" : "dist";
@@ -297,6 +300,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     }
     const config = JSON.stringify({meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
     const blocks = {
+      canonical: home ? `<link rel="canonical" href="${home}">` : "",
       trials: await trialTags(args["webmcp-tokens"],args["from-site"]),
       repository: "https://github.com/gagagazan/better-bg-search",
       style: await source("style.css") + await source("themes/A.css"),
@@ -313,6 +317,14 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     await writeFile(join(site, "404.html"), '<!doctype html><html lang="zh-CN"><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width, initial-scale=1"><title>页面不存在 · BBGS</title>' +
       '<p>页面不存在。<a href="/">返回更好的桌游检索</a></p></html>\n');
+    if (home) {
+      await writeFile(join(site, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${home}sitemap.xml\n`);
+      await writeFile(join(site, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>${home}</loc></url>
+</urlset>
+`);
+    }
     await writeFile(join(site, "llms.txt"), await source("llms.txt"));
     await writeFile(join(site, "_headers"), headers.replace("{{prefix}}",prefix));
     await verifyListImport(join(site,"assets",prefix),top,meta,terms);

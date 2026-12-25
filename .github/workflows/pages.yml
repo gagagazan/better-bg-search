@@ -62,7 +62,7 @@ jobs:
           ref: pages
           path: .published
       - name: Build the app with the existing verified index
-        run: node web/build.mjs --from-site .published/site
+        run: node web/build.mjs --from-site .published/site --site-url https://bbgs.a-zan.xyz/
       - name: Publish only the static site
         run: |
           set -euo pipefail

@@ -40,6 +40,10 @@ npm run preview
 
 先按 [BGG 数据指南](bgg.md)申请令牌，下载排名，生成本地快照。具体的数据处理步骤见[构建脚本](../pipeline/README.md)。准备好数据后，可以[核对查询结果，测首屏和连续输入速度](../benchmark/README.md)。
 
+## 搜索引擎收录
+
+部署到独立域名根目录时，构建命令可加 `--site-url https://example.org/`（换成实际站点地址）。构建会生成首页 canonical、允许抓取的 `robots.txt` 和只列首页的 `sitemap.xml`。检索条件和分享内容留在网址片段里。自建站使用 Pages 工作流时，请替换工作流中的正式域名或去掉该参数。默认本地构建不生成这些标记和文件。
+
 ## 给 AI 助手的检索说明
 
 构建后，网页目录里的 [llms.txt](../web/llms.txt) 提供检索链接写法和示例。首页 HTML 和 HTTP 响应头都用 `rel="describedby"` 指向它。网页本身无需加载这份文件。自建时保留它和 `index.html` 的相对位置，即可沿用当前域名、端口和路径。

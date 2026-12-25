@@ -49,7 +49,7 @@ try {
   await mkdir(join(output,".benchmark"));
   await mkdir(".benchmark/web-cache",{recursive:true});
   await symlink(resolve(".benchmark/web-cache"),join(output,".benchmark/web-cache"),"dir");
-  execFileSync(process.execPath,[resolve("web/build.mjs"),"--manifest",manifest,"--data-url",base,"--cover-url",covers],{
+  execFileSync(process.execPath,[resolve("web/build.mjs"),"--manifest",manifest,"--data-url",base,"--cover-url",covers,"--site-url","https://example.org"],{
     cwd:output,env:{...process.env,PYTHONPATH:resolve(".")},stdio:"inherit"
   });
   const root = join(output,"dist"), bucket = join(output,".data/web-r2");
@@ -68,7 +68,8 @@ try {
   assert.ok(headers.includes("/assets/" + bundle + "/*\n  Cache-Control: public, max-age=31536000, immutable"));
   assert.doesNotMatch(headers,/^\/assets\/\*/m);
   assert.doesNotMatch(await readFile(join(root,"404.html"),"utf8"),/<script/i);
-  assert.deepEqual((await readdir(root)).sort(),["404.html","_headers","assets","index.html","llms.txt"]);
+  assert.deepEqual((await readdir(root)).sort(),["404.html","_headers","assets","index.html","llms.txt","robots.txt","sitemap.xml"]);
+  assert.ok(html.includes('<link rel="canonical" href="https://example.org/">'));
   const parts = ["top","rest","terms",...(meta.boxes ? ["boxes"] : []),
     ...(meta.credits ? ["credits"] : []),...(urls["credits-front"] ? ["credits-front"] : [])].sort();
   assert.deepEqual(Object.keys(urls).sort(),parts);
@@ -97,6 +98,12 @@ try {
   }
   server = await serve(root);
   const origin = "http://127.0.0.1:" + server.address().port;
+  const robots = await fetch(origin + "/robots.txt");
+  assert.match(robots.headers.get("content-type"), /^text\/plain/);
+  assert.equal(await robots.text(),"User-agent: *\nAllow: /\n\nSitemap: https://example.org/sitemap.xml\n");
+  const sitemap = await fetch(origin + "/sitemap.xml");
+  assert.match(sitemap.headers.get("content-type"), /^application\/xml/);
+  assert.deepEqual((await sitemap.text()).match(/<loc>.*?<\/loc>/g),["<loc>https://example.org/</loc>"]);
   browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE || undefined});
   const ctx = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,ignoreHTTPSErrors:true});
   ctx.setDefaultTimeout(10000);
