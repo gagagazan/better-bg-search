@@ -215,7 +215,7 @@ export function creditInfo(credits) {
     };
     const namesHTML = items => items.map((entry,j) => j + 1 === items.length ?
       button(entry) : '<span class="credit-name">' + button(entry) + '、</span>').join("");
-    const extra = publisher ? '<small class="publisher-note">汇总各版本，未区分首版或中文版</small><span class="publisher-list">' +
+    const extra = publisher ? '<span class="publisher-list">' +
       names.slice(limit).map(button).join("") + '</span>' : namesHTML(names.slice(limit));
     const more = names.length > limit ? '<details><summary><span>另 ' + (names.length - limit) +
       (publisher ? ' 家' : ' 位') + '</span><span>收起</span></summary>' + extra + '</details>' : "";

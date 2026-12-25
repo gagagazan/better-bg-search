@@ -271,10 +271,9 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .credit-row details:has(.publisher-list) summary {
   min-width:44px;min-height:36px;line-height:36px;margin-block:-6px;text-align:center
 }
-.publisher-note {display:block;clear:both;color:var(--muted);font-size:12px;padding-top:6px}
 #reader .publisher-list {--list-bg:var(--paper)}
 .publisher-list {
-  display:grid;max-height:min(38dvh,320px);overflow:auto;gap:2px;padding:4px 3px;
+  display:grid;clear:both;max-height:min(38dvh,320px);overflow:auto;gap:2px;padding:4px 3px;
   --list-bg:var(--surface);--edge:color-mix(in srgb,var(--text) 15%,transparent);
   /* The local layers cover each shadow only at its end of the scroll range. */
   background:

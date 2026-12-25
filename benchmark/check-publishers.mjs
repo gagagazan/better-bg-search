@@ -45,11 +45,9 @@ try {
     await checkTarget();
     const list = root.locator(".publisher-list");
     assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight <= 320));
-    const note = root.locator(".publisher-note");
-    const before = await note.boundingBox();
+    assert.ok((await list.boundingBox()).y >= (await toggle.boundingBox()).y + 30);
     await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
     assert.ok(await list.evaluate(el => el.scrollTop > 0 && getComputedStyle(el).backgroundAttachment.includes("local")));
-    assert.equal((await note.boundingBox()).y,before.y);
     await toggle.click();
     await toggle.click();
     const company = companies.nth(4);
