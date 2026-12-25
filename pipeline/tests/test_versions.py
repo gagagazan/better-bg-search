@@ -141,6 +141,20 @@ class VersionTests(unittest.TestCase):
             self.assertEqual((self.out / "report.json").read_bytes(), previous)
             self.assertEqual(version_sources(self.root), [self.out])
 
+    def test_network_time_counts_toward_interval_but_not_server_cooldown(self):
+        self.client.getresponse.side_effect = [
+            response([1]), response([2], retry_after="12"), response([3]),
+        ]
+        with state(self.out) as db, patch("pipeline.collect.time.time", return_value=1000) as now:
+            def advance(seconds):
+                now.return_value += seconds
+            self.sleep.side_effect = advance
+            self.client.request.side_effect = lambda *args, **kwargs: advance(2)
+            for game in (1, 2, 3):
+                request_batch(db, "round", [game], "fixture")
+            starts = [r[0] for r in db.execute("SELECT started FROM requests ORDER BY id")]
+        self.assertEqual(starts, [1000, 1005, 1019])
+
     def test_cooldown_and_separate_original_stats_query(self):
         self.client.getresponse.side_effect = [
             response([], 429, "150"), response([1]), response([2]),

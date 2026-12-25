@@ -149,7 +149,8 @@ def request_batch(db, run, ids, token, *, versions=False, stats=None):
                 (run, started, started + REQUEST_INTERVAL),
             ).lastrowid
         response_status = None
-        delay = REQUEST_INTERVAL
+        delay = 0
+        success = False
         try:
             with closing(http.client.HTTPSConnection(API_HOST, timeout=35)) as connection:
                 connection.request("GET", route, headers={
@@ -163,7 +164,9 @@ def request_batch(db, run, ids, token, *, versions=False, stats=None):
                     delay = max(delay, 120)
                 body = response.read()
                 if response_status == 200:
-                    return gzip.decompress(body) if response.getheader("Content-Encoding") == "gzip" else body
+                    result = gzip.decompress(body) if response.getheader("Content-Encoding") == "gzip" else body
+                    success = True
+                    return result
                 if response_status not in (202, 429, 500, 502, 503, 504):
                     raise RuntimeError(f"BGG Thing 返回 HTTP {response_status}")
         except (OSError, http.client.HTTPException):
@@ -171,11 +174,13 @@ def request_batch(db, run, ids, token, *, versions=False, stats=None):
                 raise
         finally:
             ended = time.time()
-            if response_status != 200:
+            if not success:
                 delay = max(delay, REQUEST_INTERVAL * 2 ** attempt)
+            # Include network time in the normal start-to-start interval.
+            wait_until = max(started + REQUEST_INTERVAL, ended + delay)
             with db:
                 db.execute("UPDATE requests SET elapsed=?, status=?, wait_until=? WHERE id=?",
-                           (ended - started, response_status, ended + delay, request_id))
+                           (ended - started, response_status, wait_until, request_id))
     raise RuntimeError(f"BGG Thing 重试后仍返回 HTTP {response_status}")
 
 
