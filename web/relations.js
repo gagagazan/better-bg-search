@@ -38,8 +38,8 @@ export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail
   const dialog = slot.closest("dialog");
   const saved = dialog && history.state?.bbgsPosition;
   // Integration links alone say nothing about standalone play.
-  const play = row.id === 366161 ? "亚洲版可供 1–2 人独立游玩。6–7 人模式需搭配《展翅翱翔》本体。"
-    : [290448,300580,461932].includes(row.id) ? "需搭配《展翅翱翔》本体或《亚洲版》游玩。"
+  const play = row.id === 366161 ? "亚洲篇可供 1–2 人独立游玩。6–7 人模式需搭配《展翅翱翔》本体。"
+    : [290448,300580,461932].includes(row.id) ? "需搭配《展翅翱翔》本体或《亚洲篇》游玩。"
     : mode === "standalone" ? "BGG 简介注明可独立游玩。"
     : mode === "requires" ? "BGG 简介注明不能独立游玩，需搭配本体。"
     : row.expansion && bases.length ? "BGG 将此条目标为扩展，通常需搭配本体游玩。"

@@ -37,7 +37,7 @@ try {
     await more.click();
     await related(290448,root).click();
     await related(266192).waitFor();
-    assert.match(await page.locator("#detail .relations").innerText(),/需搭配/);
+    assert.match(await page.locator("#detail .relations").innerText(),/需搭配.*亚洲篇/);
     assert.ok(await page.locator("#detail .relations").evaluate(el => el.scrollWidth <= el.clientWidth));
     await related(471469).click();
     await page.getByText("关联的前置扩展",{exact:false}).waitFor();
@@ -47,7 +47,7 @@ try {
     await related(366161,root).waitFor();
     assert.equal(await more.getAttribute("aria-expanded"),"true");
     await related(366161,root).click();
-    await page.getByText(/1–2 人独立游玩/).waitFor();
+    await page.getByText(/亚洲篇可供 1–2 人独立游玩/).waitFor();
     await related(266192).click();
     await related(290448).waitFor();
     await page.locator("#detail .close").click();
