@@ -39,6 +39,11 @@ try {
     assert.ok(!await root.locator(".packaging").isVisible());
     const fold = root.locator(".relations summary");
     await fold.waitFor();
+    const accent = await fold.evaluate(el => getComputedStyle(el).color);
+    const headings = await root.locator(".detail-tags h3").evaluateAll(nodes => nodes.map(el => getComputedStyle(el).color));
+    assert.deepEqual(headings,[accent,accent]);
+    assert.equal(await root.locator(".detail-tags .tag").first().evaluate(el => getComputedStyle(el).color),
+      await root.locator("h2").evaluate(el => getComputedStyle(el).color));
     assert.match(await fold.innerText(),/14 款扩展/);
     assert.ok(!await related(300580,root).isVisible());
     await fold.click();

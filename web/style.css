@@ -831,6 +831,7 @@ div:has(> dt > .player-toggle) {position:relative}
 
 /* Compact detail view. Keep the original bilingual grid available on demand. */
 .detail-tags {margin-block:15px 12px}
+.detail-tags h3 {color:var(--accent)}
 .tag-language {float:right;min-height:28px;font:400 12px/1.5 var(--ui);color:var(--sub)}
 .tag-language[aria-pressed=true],.tag-language:hover {color:var(--accent);text-decoration:underline;text-underline-offset:4px}
 :is(#detail,#reader) .detail-tags:not(:has(.tag-language[aria-pressed=true])) :is(.all-tags,.glossary>div) {
