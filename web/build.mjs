@@ -300,6 +300,9 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     }
     const config = JSON.stringify({meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
     const blocks = {
+      verification: home === "https://bbgs.a-zan.xyz/" ? `
+  <meta name="google-site-verification" content="oY99oZ8-4vEJnV_2-0JSacYPNOqtXjZ-5wM2GypgbEU">
+  <meta name="msvalidate.01" content="B1D24F712E01F01A0B8E891540CCE68F">` : "",
       canonical: home ? `<link rel="canonical" href="${home}">` : "",
       trials: await trialTags(args["webmcp-tokens"],args["from-site"]),
       repository: "https://github.com/gagagazan/better-bg-search",
