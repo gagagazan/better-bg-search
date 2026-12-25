@@ -49,6 +49,9 @@ const worker = searchWorker();
 const input = $("#query"), results = $("#results"), popup = $("#popup"), suggest = $("#suggestions");
 const randomButton = $("#random");
 let terms = {}, sequence = 0, current, composing = false, waitingForId, waitingForBoxes, waitingForCredits;
+// Rows kept on screen while a different query awaits an index. Navigation
+// can use them, but totals, paging and random draws must use the new query.
+let previousResults;
 let creditRequest = 0, pendingCredit;
 let state = readState();
 let selected = -1, options = [], firstShown = 0, shown = 0, anchor;
@@ -87,7 +90,7 @@ const library = attachLibrary({
 });
 const layout = appearance({
   get sort() { return state.sort; },
-  get result() { return current; },
+  get result() { return current ?? previousResults; },
   get terms() { return terms; },
   showCover, decorate, related, large:hasCovers && !!urls["large-0"],
 });
@@ -457,7 +460,7 @@ function submit(random = false, previousId) {
   if (!random) {
     controls();
     syncURL();
-    if (!current && !initial && !results.inert) html.dataset.wait = "";
+    if (!current && !previousResults && !initial && !results.inert) html.dataset.wait = "";
     if (!current && initial && !location.hash.startsWith("#s=")) html.removeAttribute("data-wait");
   }
   // A cold homepage already shows real games. Accept a tap while the first
@@ -531,7 +534,7 @@ function invalid(message) {
   markFilters();
   html.removeAttribute("data-wait");
   results.setAttribute("aria-busy", "false");
-  current = null;
+  current = previousResults = null;
   layout.sync();
   if ($("#coverage").open) renderCounts();
   // While a list or tag is incomplete, let the previous cards remain behind the
@@ -593,8 +596,7 @@ function draw(rows, active, seeded) {
 
 let picker, hintTimer, hintSeen, drawIntent, lastShelf;
 const drawWait = $("#draw-wait");
-const queuedTap = !drawWait.hidden;
-if (queuedTap) drawWait.querySelector("button").click();
+const queuedTap = config.takeTap?.();
 function canDrawEarly() {
   return shelfFiles && !state.q.trim() && html.dataset.index !== "full";
 }
@@ -743,12 +745,13 @@ function paint(data) {
   if (part || (pending && !data.random && !rows.length && !failures.has("rest"))) {
     // Keep the last painted cards in place, without passing them off as matches.
     // Never reveal the homepage seed on a cold filtered link.
-    const keep = (current || results.inert) && results.firstElementChild;
+    previousResults = current ?? previousResults;
+    const keep = previousResults && results.firstElementChild;
     current = null;
     layout.sync();
     if ($("#coverage").open) renderCounts();
     $(".pager").hidden = true;
-    results.inert = !!keep;
+    results.inert = false;
     html.toggleAttribute("data-wait", !keep);
     $("#count").textContent = keep ? "检索中…" : "";
     if (!keep) {
@@ -775,6 +778,7 @@ function paint(data) {
   const same = current && current.rows.length === rows.length &&
     rows.every((row, i) => row.id === current.rows[i].id) && current.active.join() === active.join();
   if (!same) draw(rows, active, seeded);
+  previousResults = null;
   current = data;
   layout.sync();
   if ($("#coverage").open) renderCounts();
@@ -1296,7 +1300,10 @@ function toggleFilter(word, group, force) {
   update(toggleToken(state.q, word, group, force, terms));
 }
 function changePage(value) {
-  if (!current || value < 1 || value > current.pages || !Number.isInteger(value)) return;
+  // The pre-rendered homepage already knows its page count.
+  const pages = current?.pages ?? (!html.dataset.index && !state.q && state.sort === defaultOrder
+    ? Number($("#pages").textContent.replaceAll(",","")) : 0);
+  if (value < 1 || value > pages || !Number.isInteger(value)) return;
   state.page = value;
   submit();
   window.scrollTo(0, 0);
@@ -1460,7 +1467,7 @@ document.addEventListener("click", event => {
       (!button && item.matches(".record") && !window.getSelection()?.toString()))) {
     if (results.inert || item.matches(".record") && layout.select(item)) return;
     const id = +item.dataset.id;
-    const row = current?.rows.find(row => row.id === id);
+    const row = (current ?? previousResults)?.rows.find(row => row.id === id);
     if (row) showDetail(row);
     else { waitingForId = id; status("正在读取游戏详情…"); }
     return;
@@ -1625,7 +1632,9 @@ window.addEventListener("resize", () => {
   if (!popup.contains(document.activeElement)) hideMenu();
 });
 
-if (input.value && document.activeElement === input) state.q = correctInput();
+if (config.edited || (input.value && document.activeElement === input)) state.q = correctInput();
+if (config.exclude != null) state.q = toggleToken(state.q,"!扩展","",config.exclude,terms);
+if (config.edited || config.exclude != null) state.page = 1;
 submit();
 const openingShare = library.route();
 if (history.state?.bbgsDetail) Promise.resolve(openingShare).then(async () => {
@@ -1644,7 +1653,9 @@ if (openingShare) {
   load("top");
   if (urls.credits && state.q && needsCredits(state.q)) load("credits");
 }
-if (queuedTap && !location.hash && !state.q && !randomButton.disabled) startDraw();
+if (queuedTap === randomButton) {
+  if (!location.hash && !state.q && !randomButton.disabled) startDraw();
+} else if (queuedTap?.isConnected) queuedTap.click();
 if (!html.hasAttribute("data-wait")) observeCovers();
 
 // WebMCP moved from navigator to document during the browser trials.

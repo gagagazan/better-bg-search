@@ -30,7 +30,10 @@ try {
     await page.waitForSelector('html[data-index=full] #results[aria-busy=false] .record');
     await page.locator(".record h2 [data-open]").first().tap();
     await page.locator('#detail [data-credit^="pub:"]').first().tap();
-    await page.waitForSelector('#results[inert] .record[data-id="266192"]');
+    await page.waitForFunction(() => document.querySelector("#count").textContent === "检索中…");
+    await page.locator('#results .record[data-id="266192"] h2 [data-open]').tap();
+    await page.waitForSelector("#detail[open]");
+    await page.tap("#detail .close");
     assert.equal(await page.isVisible("#progress"),false);
     assert.equal(await page.locator("#count b").count(),0);
     front.resolve();

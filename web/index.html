@@ -133,25 +133,49 @@
   </header>
   <div id="draw-wait" role="status" hidden>正在准备书架…<button>取消</button></div>
   <script>
-    // The homepage is usable before the module graph finishes downloading.
-    // Keep a single cancellable tap. Filtered links must first resolve the query.
-    if (!location.hash && document.getElementById("config").data.meta.details) {
-      const button = document.getElementById("random"), wait = document.getElementById("draw-wait");
-      button.disabled = false;
-      button.onclick = () => {
-        button.disabled = true;
+    // Keep the latest tap on the static page until its handlers are attached.
+    {
+      const config = document.getElementById("config"), wait = document.getElementById("draw-wait");
+      const random = document.getElementById("random"), cancel = wait.querySelector("button");
+      if (!location.hash && config.data.meta.details) random.disabled = false;
+      let queued, timer;
+      function reset() {
+        clearTimeout(timer);
+        if (queued === random) random.disabled = false;
+        queued?.removeAttribute("aria-busy");
+        queued = null;
+        wait.hidden = true;
+        wait.firstChild.nodeValue = "正在准备书架…";
+      }
+      function capture(event) {
+        const button = event.target.closest("button");
+        if (!button || button === cancel || !button.closest("#site,#collection")) return;
+        reset();
+        queued = button;
+        if (button === random) random.disabled = true;
+        else wait.firstChild.nodeValue = "正在准备页面…";
         button.setAttribute("aria-busy","true");
         wait.hidden = false;
-        const timer = setTimeout(() => {
+        timer = setTimeout(() => {
           wait.firstChild.nodeValue = "加载较慢，可刷新或在浏览器中打开";
         },6000);
-        wait.querySelector("button").onclick = () => {
-          clearTimeout(timer);
-          wait.hidden = true;
-          wait.firstChild.nodeValue = "正在准备书架…";
-          button.removeAttribute("aria-busy");
-          button.disabled = false;
-        };
+      }
+      function edit(event) {
+        reset();
+        if (event.target.id === "query") config.edited = true;
+        if (event.target.id === "exclude") config.exclude = event.target.checked;
+      }
+      // Enter should not navigate away before the search module is ready.
+      document.getElementById("search").onsubmit = event => event.preventDefault();
+      cancel.onclick = reset;
+      document.addEventListener("click",capture);
+      document.addEventListener("input",edit);
+      config.takeTap = () => {
+        document.removeEventListener("click",capture);
+        document.removeEventListener("input",edit);
+        const button = queued;
+        reset();
+        return button;
       };
     }
   </script>

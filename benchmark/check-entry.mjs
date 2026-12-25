@@ -185,6 +185,29 @@ async function shared(type) {
   });
 }
 
+async function earlyTaps() {
+  await visit(base,/\/app\.js$/,async (page,release) => {
+    await page.tap("#help");
+    await page.waitForSelector("#draw-wait:not([hidden])");
+    await page.tap("#draw-wait button");
+    await page.fill("#query","60m");
+    await page.press("#query","Enter");
+    await page.check("#exclude");
+    await page.tap('[data-filter="players"]');
+    release();
+    await page.waitForSelector('#popup[data-kind="players"]:visible');
+    assert.equal(await page.isVisible("#guide"),false);
+    assert.equal(await page.inputValue("#query"),"60m !扩展");
+  },null,"commit");
+  await visit(base,/\/top\./,async (page,release) => {
+    await page.tap("#next");
+    assert.equal(new URL(page.url()).hash,"#page=2");
+    release();
+    await full(page);
+    assert.equal(await page.inputValue("#jump input"),"2");
+  });
+}
+
 async function tapDraw() {
   // The pre-rendered homepage can receive a real tap before app.js arrives.
   await visit(base,/\/app\.js$/,async (page,release) => {
@@ -311,6 +334,7 @@ try {
     console.log("清单、夯拉榜在检索索引和本地库未就绪时可读，详情和存副本通过。");
   }
   if (select !== "share") {
+    await earlyTaps();
     await tapDraw();
     console.log("手机点随机后立即反馈，目录和书架可并行加载。");
   }
