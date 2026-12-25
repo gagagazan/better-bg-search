@@ -19,7 +19,7 @@ function group(title, rows, index, expanded) {
     ${more > 0 ? `<button type="button" data-more="${index}" aria-expanded="${!!open}">${open ? "收起" : "再显示 " + more + " 款"}</button>` : ""}</div>`;
 }
 
-export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail}) {
+export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail,writeHistory}) {
   if (!requests.has(url)) requests.set(url,fetchData(url).then(r => r.json()).catch(error => {
     requests.delete(url);
     throw error;
@@ -88,8 +88,8 @@ export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail
         const bbgsPosition = {target:id,expanded,open:slot.querySelector("details")?.open,
           bilingual:!!dialog.querySelector('.tag-language[aria-pressed="true"]'),info:dialog.querySelector(".info-fold").open,
           item:dialog.querySelector("#item").scrollTop,dialog:dialog.scrollTop};
-        history.replaceState({...point,bbgsPosition},"");
-        history.pushState({...point,bbgsPosition:null,bbgsDetail:id,bbgsDepth:(point.bbgsDepth || 0)+1},"");
+        if (point?.bbgsDetail && writeHistory("replaceState",{...point,bbgsPosition}))
+          writeHistory("pushState",{...point,bbgsPosition:null,bbgsDetail:id,bbgsDepth:(point.bbgsDepth || 0)+1});
       }
       showDetail(next,false,!!dialog);
     } catch {

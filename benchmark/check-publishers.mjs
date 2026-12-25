@@ -49,6 +49,10 @@ try {
     await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
     await page.goto(base+"#q="+encodeURIComponent("pub:"+token));
     await page.waitForSelector('html[data-index=full][data-credits=ready] #results[aria-busy=false] .record');
+    if (token === "Fantasy Flight Games") {
+      await page.click("#random");
+      await page.click("#draw[open] .draw-close");
+    }
     await page.locator(".record h2 [data-open]").first().click();
     const company = page.locator('#detail [data-credit^="pub:"]').filter({hasText:"Fantasy Flight Games"}).first();
     await company.waitFor({state:"attached"});
@@ -59,6 +63,47 @@ try {
     await page.waitForFunction(n => document.querySelector("#count b")?.textContent === n,
       (fuzzy ? rows.filter(row => row?.some(n => /fantasy/i.test(names[n][1])) &&
         !row.some(n => names[n][0] === 17)).length : meta.credits.publisher-count(17)).toLocaleString("en-US"));
+    await page.close();
+  }
+  for (const [q,role,id,expected] of [
+    ["a:The Mico","a",70533,"75,914"],["复杂哥","d",12396,"127,348"],
+    ["颜欧图","a",64844,"76,065"],["!!pub:FFG","pub",17,"160,902"],
+    ["!pub!=FFG","pub",17,"160,902"],["pub:Roxley","pub",21765,"162,826"]
+  ]) {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    page.setDefaultTimeout(10000);
+    await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
+    await page.goto(base+"#q="+encodeURIComponent(q));
+    await page.waitForSelector('html[data-index=full][data-credits=ready] #results[aria-busy=false] .record');
+    if (q === "pub:Roxley") {
+      await page.click("#random");
+      await page.click("#draw[open] .draw-close");
+    }
+    await page.locator(".record h2 [data-open]").first().click();
+    const credit = page.locator('#detail [data-credit^="'+role+':"][data-credit-id="'+id+'"]').first();
+    await credit.waitFor({state:"attached"});
+    if (!await credit.isVisible()) await credit.locator("xpath=ancestor::details/summary").click();
+    const word = await credit.getAttribute("data-credit");
+    await credit.click({button:"right"});
+    assert.equal(await page.inputValue("#query"),"!"+word);
+    await page.waitForSelector('#results[aria-busy=false] .record');
+    assert.equal(await page.innerText("#count b"),expected);
+    await page.close();
+    console.log(q,"切换排除通过");
+  }
+  {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    page.setDefaultTimeout(10000);
+    await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
+    await page.goto(base);
+    for (const [name,n] of [["Level 99 Games","251"],["Selchow & Righter","207"],
+      ["Salt & Pepper Games","106"],["Competo / Marektoy","132"],["Thames & Kosmos","93"]]) {
+      await page.fill("#query","pub:"+name);
+      await page.waitForFunction(n => document.querySelector("#count b")?.textContent === n,n);
+      await page.locator("#suggestions button").filter({hasText:name}).first().click();
+      assert.equal((await page.inputValue("#query")).trim(),'pub:"'+name+'"');
+      console.log(name,"搜索和补全通过");
+    }
     await page.close();
   }
   if (urls["credits-front"]) for (const waitForTail of [false,true]) {

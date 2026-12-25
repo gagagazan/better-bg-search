@@ -197,7 +197,12 @@ function phraseIndex(terms) {
   return index;
 }
 
-export function joinTagPhrases(tokens, terms) {
+function mergePhrase(tokens, spans, start, end) {
+  tokens.splice(start,end-start+1,tokens.slice(start,end+1).join(" "));
+  if (spans) spans.splice(start,end-start+1,{from:spans[start].from,to:spans[end].to});
+}
+
+export function joinTagPhrases(tokens, terms, spans) {
   for (let i = 0; i + 1 < tokens.length; i++) {
     if (!/^[a-z/&]/i.test(tokens[i+1])) continue;
     const word = tokens[i].replace(/^!/, "");
@@ -206,66 +211,100 @@ export function joinTagPhrases(tokens, terms) {
     if (!/^[a-z]/i.test(head)) continue;
     const tails = phraseIndex(terms).get(head.toLowerCase());
     const tail = tails?.find(parts => parts.every((part,j) => tokens[i+1+j]?.toLowerCase() === part));
-    if (tail) tokens.splice(i, tail.length + 1, tokens.slice(i, i + tail.length + 1).join(" "));
+    if (tail) mergePhrase(tokens,spans,i,i+tail.length);
   }
   return tokens;
 }
 
+// Quoted names may contain operators. A bare continuation cannot cross one.
+// A token can already contain spaces when it matches a tag such as Card Game.
+export const creditPart = word => !!word && !/[:()|!=<>"]/.test(word);
+export function creditToken(word) {
+  const match = word.match(/^([^\s:!=<>"]+)(!=|==|:|=)(.*)$/);
+  const role = match && creditField(match[1]);
+  if (role) return {role,prefix:match[1]+match[2],exclude:match[2]==="!=",raw:match[3]};
+}
+
 // A complete, known multi-word name can also be pasted without quotes.
 // Stop before other fields and never consume arbitrary free text.
-export function joinCreditPhrases(tokens,namesFor,partial = false) {
+function joinCreditPhrases(tokens,spans,credits) {
   for (let i = 0; i + 1 < tokens.length; i++) {
-    const match = tokens[i].replace(/^!/,"").match(/^([^:!=<>]+)(?:!=|==|:|=)([^"#].*)$/);
-    const role = match && creditField(match[1]);
-    if (!role || !/^[\p{L}]/u.test(tokens[i+1])) continue;
-    // Explicit aliases followed by a filter have the same boundary in both batches.
-    if (creditAliasIndex[role].has(creditKey(match[2])) && filterTerm(tokens[i+1]) !== tokens[i+1]) continue;
-    // A longer unquoted name may only appear in the second part. Do not
-    // temporarily treat its last word as a game-title condition.
-    if (partial && !/[:()|!=<>"]/.test(tokens[i+1])) return false;
-    const names = namesFor(role);
-    if (!names) continue;
-    let name = match[2], end = i;
-    for (let j = i + 1; j < tokens.length && !/[:()|!=<>"]/.test(tokens[j]); j++) {
-      name += " " + tokens[j];
-      if (names.has(creditKey(name))) end = j;
+    const field = creditToken(tokens[i]);
+    if (!field || !field.raw || /^["#]/.test(field.raw) || !creditPart(tokens[i+1])) continue;
+    const {role,raw} = field;
+    const aliases = creditAliasIndex[role];
+    if (aliases.has(creditKey(raw)) && filterTerm(tokens[i+1]) !== tokens[i+1]) continue;
+    // A longer name may only appear in the remaining dictionary.
+    if (credits?.partial) return false;
+    const names = credits?.phrasesFor(role);
+    let name = raw, end = i;
+    for (let j = i+1; j < tokens.length && creditPart(tokens[j]); j++) {
+      name += " "+tokens[j];
+      const key = creditKey(name);
+      if (names?.has(key) || aliases.has(key)) end = j;
     }
-    if (end > i) tokens.splice(i,end-i+1,tokens.slice(i,end+1).join(" "));
+    if (end > i) mergePhrase(tokens,spans,i,end);
   }
   return true;
 }
 
-function tokenize(query, terms) {
-  if (query.length > 1024) throw new Error("检索条件太长，请减少条件");
-  const input = compactSpacing(normalizeSyntax(query));
+function tokenize(input, terms, spans) {
+  if (input.length > 1024) throw new Error("检索条件太长，请减少条件");
   const tokens = [];
   let token = "", quoted = false;
-  const flush = () => {
+  const flush = end => {
+    if (token && spans) spans.push({from:end-token.length,to:end});
     // Only !x is reserved. Keep bare "x" available as a name search.
     if (token) tokens.push(tokens[tokens.length-1] === "!" && /^(x|exp)$/i.test(token) ? "扩展" : token);
     token = "";
   };
-  for (const c of input) {
+  for (let i = 0; i < input.length; i++) {
+    const c = input[i];
     if (c === '"') quoted = !quoted;
     if (!quoted && (/\s/.test(c) || "()|".includes(c) || (c === "!" && !token))) {
-      flush();
-      if (!/\s/.test(c)) tokens.push(c);
+      flush(i);
+      if (!/\s/.test(c)) {
+        tokens.push(c);
+        spans?.push({from:i,to:i+1});
+      }
     } else token += c;
   }
   if (quoted) throw new Error("请补上右引号");
-  flush();
+  flush(input.length);
   if (tokens.length > 160) throw new Error("检索条件太长，请减少条件");
-  return joinTagPhrases(tokens, terms);
+  return joinTagPhrases(tokens, terms, spans);
+}
+
+// Offsets refer to the normalized source, not the joined dictionary spelling.
+// Keep incomplete fields even inside groups so a click can fill them in place.
+export function parseCreditQuery(query,terms,credits) {
+  const source = compactSpacing(normalizeSyntax(query));
+  const spans = [];
+  const tokens = tokenize(source,terms,spans);
+  const pendingName = tokens.length > 1 && !joinCreditPhrases(tokens,spans,credits);
+  const fields = [];
+  let depth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token === "(") depth++;
+    if (token === ")") depth--;
+    const field = creditToken(bareCredit(token) || token);
+    if (!field) continue;
+    let start = i;
+    while (tokens[start-1] === "!") start--;
+    fields.push({...field,...creditReference(field.role,field.raw),index:i,
+      from:spans[start].from,to:spans[i].to,negative:field.exclude !== ((i-start)%2 === 1),
+      grouped:depth !== 0 || tokens[start-1] === "|" || tokens[i+1] === "|"});
+  }
+  return {tokens,pendingName,resolvedCredits:fields.length ? {source,fields} : null};
 }
 
 // Cold links can fetch the name index alongside the first results. Use the
 // same tokens as the worker so a quoted title or list name never opts in.
 export function needsCredits(query) {
   try {
-    return tokenize(query, {}).some(token => {
-      const field = token.match(/^([^:!=<>]+)(?:!=|==|:|=).+/);
-      return field ? creditField(field[1]) : bareCredit(token);
-    });
+    return tokenize(compactSpacing(normalizeSyntax(query)), {}).some(token =>
+      creditToken(bareCredit(token) || token)?.raw);
   } catch {
     return false;
   }
@@ -306,10 +345,9 @@ function includesPlayer(ranges, count) {
 }
 
 export function compile(query, {terms, lookup, personal, credits}) {
-  const tokens = tokenize(query, terms);
-  const pendingName = credits && tokens.length > 1 && !credits.joinNames(tokens);
+  if (query.length > 1024) throw new Error("检索条件太长，请减少条件");
+  const {tokens,pendingName,resolvedCredits} = parseCreditQuery(query,terms,credits);
   const active = new Set(), filterGroups = new Set();
-  let resolvedCredits;
   let at = 0, usesBox = false, usesCredits = false, needsCatalog = false, scope;
   const nameTest = (text, original = false) => {
     scope = "catalog";
@@ -361,7 +399,7 @@ export function compile(query, {terms, lookup, personal, credits}) {
       if (op !== "=" && op !== "!=") throw new Error(label + "请用 : 或 !=");
       if (!value) throw new Error("请输入" + label + "，或从下拉菜单中选择。");
       usesCredits = true;
-      return credits ? credits.predicate(key,match[3],op === "!=",resolvedCredits ??= []) : () => null;
+      return credits ? credits.predicate(resolvedCredits.fields.find(field => field.index === at-1)) : () => null;
     }
     if (!value) throw new Error("请补充「" + match[1] + "」的值");
     if (key === "personal") {

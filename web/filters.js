@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {languageLevels, compactSpacing, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, joinCreditPhrases, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {languageLevels, compactSpacing, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, creditPart, creditToken, parseCreditQuery, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -52,15 +52,9 @@ function equivalent(raw) {
 }
 
 // Preserve the spelling of unrelated filters, quoted titles and grouped expressions.
-function standalone(q, terms, resolved) {
+function standalone(q, terms) {
   const parts = compactSpacing(normalizeSyntax(q)).match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
   if (terms) joinTagPhrases(parts, terms);
-  // Respect the same word boundaries as the parser before checking groups.
-  if (resolved?.length) {
-    const names = {};
-    for (const {role,raw} of resolved) (names[role] ??= new Set()).add(creditKey(raw));
-    joinCreditPhrases(parts,role => names[role]);
-  }
   let depth = 0;
   return parts.map((raw, i) => {
     const bare = raw.replace(/"[^"]*"/g, "");
@@ -87,30 +81,55 @@ export function toggleToken(q, word, group = "", force, terms) {
   return toggle(standalone(q, terms), word, group, force);
 }
 
-// A trailing field belongs to the query, even after focus leaves the picker.
+// Only reuse dictionary identities for the expression that produced them.
+// Incomplete queries have no worker response, but use the same grammar.
+function editableCredits(q,terms,resolved) {
+  const source = compactSpacing(normalizeSyntax(q));
+  if (resolved?.source === source) return resolved;
+  try {
+    return parseCreditQuery(q,terms).resolvedCredits ?? {source,fields:[]};
+  } catch {
+    return {source,fields:[]};
+  }
+}
+
+function trailingDraft({source,fields}) {
+  const last = fields.at(-1);
+  return last && !last.raw && !source.slice(last.to).trim() ? last : null;
+}
+
 export function unfinishedCredit(q,terms) {
   if (!/[:：=＝]\s*$/.test(q)) return null;
-  const key = standalone(q,terms).at(-1)?.key.replace(/^!/,"");
-  return key?.endsWith(":") ? creditField(key.slice(0,-1)) : null;
+  return trailingDraft(editableCredits(q,terms))?.role ?? null;
 }
 
 export function toggleCredit(q, word, negative, terms, id, resolved) {
-  const parts = standalone(q,terms,resolved);
-  const key = equivalent(word);
-  const scope = key.slice(0,key.indexOf(":")+1);
+  const parsed = editableCredits(q,terms,resolved);
+  const {source,fields} = parsed;
+  const draft = trailingDraft(parsed);
+  const signed = (negative ? "!" : "") + word;
+  if (draft?.grouped) return source.slice(0,draft.from)+signed+source.slice(draft.to);
+
+  const {role,raw} = creditToken(word);
+  const ref = creditReference(role,raw);
   // Older detail packs omit IDs for unique names.
-  const identity = id || creditAliases.find(([role,n,name]) => role+":" === scope &&
-    (key === scope+"#"+n || key === scope+JSON.stringify(creditKey(name))))?.[1];
-  const same = new Set(identity ? [scope+"#"+identity] : []);
-  for (const entry of resolved ?? []) {
-    if (entry.id === identity && entry.role+":" === scope) same.add(scope+creditKey(entry.raw));
+  const identity = id || ref.id || creditAliases.find(([r,,name]) =>
+    r === role && ref.exact && ref.needle === creditKey(name))?.[1];
+  const kept = [];
+  let cursor = 0, selected = false;
+  for (const field of fields) {
+    if (field !== draft) {
+      if (field.grouped || field.role !== role) continue;
+      if (!(identity && field.id === identity) &&
+          !(ref.exact && field.exact && field.needle === ref.needle)) continue;
+      if (field.negative === negative) selected = true;
+    }
+    kept.push(source.slice(cursor,field.from).trim());
+    cursor = field.to;
   }
-  for (const part of parts) {
-    if (same.has(part.key.replace(/^!/,""))) part.key = (part.key.startsWith("!") ? "!" : "")+key;
-  }
-  // A click supplies the missing value. The click determines the polarity.
-  if (parts.at(-1)?.key.replace(/^!/,"") === scope) parts.pop();
-  return toggle(parts,(negative ? "!" : "")+word);
+  kept.push(source.slice(cursor).trim());
+  if (draft || !selected) kept.push(signed);
+  return kept.filter(Boolean).join(" ");
 }
 
 function toggle(parts, word, group, force) {
@@ -385,18 +404,18 @@ export function suggestions(text, terms, caret = text.length, browse = false, pe
     from,to,value:"ld"+(language[2] || "")+(i+1),hint,display:hint,shortcut:"ld"+(language[2] || "")+(i+1)
   }));
   let continuation = false;
-  if (withCredits && extendName && from && /^[\p{L}.'’-]+$/u.test(word)) {
-    // A user may type the start of a surname before choosing the full name.
-    const previous = text.slice(0,from).match(/([^\s():!|=<>"]+)(:|!=|==|=)[\p{L}.'’ -]+\s+$/u);
-    if (previous && creditField(previous[1])) {
+  if (withCredits && extendName && from && creditPart(word) && filterTerm(word) === word) {
+    const previous = text.slice(0,from).match(/([^\s():!|=<>"]+)(:|!=|==|=)([^():!|=<>"#]+)\s+$/u);
+    if (previous && creditField(previous[1]) &&
+        previous[3].trim().split(/\s+/).every(part => creditPart(part) && filterTerm(part) === part)) {
       continuation = true;
       from -= previous[0].length;
       word = text.slice(from,caret);
     }
   }
+  const credit = withCredits && creditToken(word);
+  if (credit) return [{from,to,role:credit.role,prefix:credit.prefix,needle:credit.raw,continuation}];
   const field = word.match(fieldPattern);
-  const role = withCredits && field && creditField(field[1]);
-  if (role) return [{from,to,role,prefix:field[1]+field[2],needle:field[3],continuation}];
   const scope = field && tagField(field[1]);
   const mine = word.startsWith("@") || (field && personalField(field[1]));
   const choices = [];

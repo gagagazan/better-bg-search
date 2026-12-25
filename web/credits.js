@@ -1,4 +1,4 @@
-import {creditAliasIndex, creditKey, creditReference, creditRoles, creditWord, joinCreditPhrases} from "./query.js";
+import {creditAliasIndex, creditKey, creditRoles, creditWord} from "./query.js";
 
 const roles = creditRoles.map(([key]) => key);
 const invalid = () => { throw new Error("署名索引与目录不符"); };
@@ -104,25 +104,21 @@ export class Credits {
     });
   }
 
-  joinNames(tokens) {
-    return joinCreditPhrases(tokens,role => {
-      this.phrases ??= {};
-      return this.phrases[role] ??= new Set([
-        ...this.order(role).map(e => e.key), ...creditAliasIndex[role].keys(),
-      ]);
-    },this.partial);
+  phrasesFor(role) {
+    this.phrases ??= {};
+    return this.phrases[role] ??= new Set(this.order(role).map(e => e.key));
   }
 
-  predicate(role, raw, exclude, resolved) {
+  predicate(field) {
+    const {role,exclude,id,exact,needle} = field;
     if (!this.roles.includes(role)) throw new Error("这份索引暂未收录出版社。");
-    const {id,exact,needle} = creditReference(role,raw);
     if (!needle) throw new Error("请输入姓名");
     // Fold once per person, not once per game. Zero credits are unknown,
     // including when the user explicitly excludes a name.
     const matches = new Uint8Array(this.entries.length);
     // A bare name is a substring query. It can be toggled as one identity
     // only when the complete dictionary proves it is a unique full name.
-    const checkName = !this.partial && !exact && id == null && resolved;
+    const checkName = !this.partial && !exact && id == null;
     let unique;
     for (let j = 0; j < matches.length; j++) {
       const entry = this.entries[j];
@@ -130,7 +126,7 @@ export class Credits {
       if (checkName && matches[j] && entry[role])
         unique = unique === undefined && entry.key === needle ? entry.id : null;
     }
-    if (unique) resolved.push({role,raw,id:unique});
+    if (unique) field.id = unique;
     return (data,i) => {
       const row = data[role]?.[i];
       if (!row) return null;

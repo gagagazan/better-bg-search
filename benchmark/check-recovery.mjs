@@ -36,6 +36,33 @@ async function query(page,q) {
   await page.press("#query","Enter");
 }
 try {
+  await check("高频输入后详情仍可打开和返回，历史记录被限流时也能查看",async page => {
+    await page.goto(base);
+    await page.waitForSelector(ready);
+    const text = "rp2"+" ".repeat(105);
+    await page.evaluate(text => {
+      const input = document.querySelector("#query");
+      for (let i=3;i<=text.length;i++) {
+        input.value = text.slice(0,i);
+        input.dispatchEvent(new InputEvent("input",{bubbles:true}));
+      }
+    },text);
+    await page.waitForSelector(ready+" .record");
+    const open = page.locator(".record h2 [data-open]").first();
+    await open.tap();
+    await page.waitForSelector("#detail[open]");
+    assert.ok(await page.evaluate(() => history.state?.bbgsDetail));
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("q"),text);
+    await page.goBack();
+    await page.waitForSelector("#detail",{state:"hidden"});
+    assert.equal(await page.inputValue("#query"),text);
+    await page.evaluate(() => {
+      history.replaceState = () => { throw new DOMException("rate limit","SecurityError"); };
+    });
+    await open.tap();
+    await page.tap("#detail .close");
+    assert.equal(await page.inputValue("#query"),text);
+  });
   await check("条件链接首段失败隐藏全库分页，重试后显示匹配页数",async page => {
     intercept = (url,res) => {
       if (!url.includes("/top.")) return false;
@@ -51,7 +78,7 @@ try {
     assert.equal(await page.innerText("#pages"),"84");
     assert.ok(await page.isVisible(".pager"));
   });
-  for (const action of ["retry","left","right"]) await check("空署名字段从详情返回或改选 "+action,async page => {
+  for (const action of ["retry","left","right","or-left","or-right"]) await check("空署名字段从详情返回或改选 "+action,async page => {
     intercept = (url,res) => {
       if (!/\/credits\..*json$/.test(url)) return false;
       res.writeHead(503).end();
@@ -78,18 +105,26 @@ try {
       // Start with Roxley in the last successful result set.
       await query(page,"pub:#21765");
       await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "31");
-      await page.fill("#query","pub:");
+      const prefix = action.startsWith("or-") ? "pub:FFG | " : "";
+      const exclude = action.endsWith("right");
+      await page.fill("#query",prefix+"pub:");
       await page.waitForSelector('#results:not([inert])[aria-busy=false] .record[data-id="224517"]');
+      if (prefix) {
+        await page.tap('.record[data-id="224517"] h2 [data-open]');
+        await page.tap("#detail .close");
+        await page.waitForFunction(() => !history.state?.bbgsDetail);
+        assert.equal(await page.innerText(retry),"重新加载");
+      }
       await page.tap('.record[data-id="224517"] h2 [data-open]');
       const publisher = page.locator('#detail [data-credit^="pub:"]').filter({hasText:/^Roxley$/});
       await publisher.waitFor({state:"attached"});
       if (!await publisher.isVisible()) await page.click("#detail .credit-row:has(.publisher-list) summary");
-      await publisher.click({button:action});
-      assert.equal(await page.inputValue("#query"),(action === "right" ? "!" : "")+'pub:"Roxley"');
+      await publisher.click({button:exclude ? "right" : "left"});
+      assert.equal(await page.inputValue("#query"),prefix+(exclude ? "!" : "")+'pub:"Roxley"');
       intercept = null;
       await page.click(retry);
       await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false] .record');
-      assert.equal(await page.innerText("#count b"),action === "right" ? "162,826" : "83");
+      assert.equal(await page.innerText("#count b"),exclude ? "162,826" : prefix ? "2,090" : "83");
       return;
     }
     intercept = null;

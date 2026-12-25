@@ -256,9 +256,53 @@ test("selection shares the parser's identity rules and completes only standalone
   const q = "d:Martin Wallace rp2";
   const names = index.page({q}).resolvedCredits;
   assert.equal(toggleCredit(q,'d:"Martin Wallace"',true,{},6,names),'rp2 !d:"Martin Wallace"');
-  assert.equal(toggleCredit("!"+q,'d:"Martin Wallace"',false,{},6,names),'rp2 d:"Martin Wallace"');
+  assert.equal(toggleCredit("!"+q,'d:"Martin Wallace"',false,{},6,index.page({q:"!"+q}).resolvedCredits),'rp2 d:"Martin Wallace"');
   const group = "d:Martin Wallace | d:#19";
   assert.equal(toggleCredit(group,'d:"Martin Wallace"',true,{},6,names),group+' !d:"Martin Wallace"');
   assert.equal(toggleCredit("d:Wallace",'d:"Martin Wallace"',true,{},6,index.page({q:"d:Wallace"}).resolvedCredits),
     'd:Wallace !d:"Martin Wallace"');
+});
+
+test("detail edits share resolved alias spans, role and negation with search", () => {
+  const word = 'pub:"Fantasy Flight Games"';
+  for (const q of ["!!pub:FFG","!pub!=FFG","!!!!出版社:#017"])
+    assert.equal(toggleCredit(q,word,true,{},17),"!"+word);
+  assert.equal(toggleCredit("!!!pub:FFG",word,true,{},17),"");
+  assert.equal(toggleCredit("复杂哥 rp2",'d:"Vital Lacerda"',true,{},12396),'rp2 !d:"Vital Lacerda"');
+  assert.equal(toggleCredit("!顏歐圖",'a:"Ian O\'Toole"',true,{},64844),"");
+  assert.equal(toggleCredit("a:The Mico !x",'a:"Mihajlo Dimitrievski"',true,{},70533),'!x !a:"Mihajlo Dimitrievski"');
+  assert.equal(toggleCredit('名称:"复杂哥" (复杂哥|颜欧图)','d:"Vital Lacerda"',true,{},12396),
+    '名称:"复杂哥" (复杂哥|颜欧图) !d:"Vital Lacerda"');
+  const q = "!x d:Martin  Wallace rp2";
+  const parsed = ready().page({q}).resolvedCredits;
+  assert.equal(toggleCredit(q,'d:"Martin Wallace"',true,{},6,parsed),'!x rp2 !d:"Martin Wallace"');
+  assert.equal(toggleCredit("d:Martin",'d:"Martin Wallace"',true,{},6,parsed),'d:Martin !d:"Martin Wallace"');
+});
+
+test("an unfinished alternative is filled in place, a duplicate standalone choice is retained once", () => {
+  for (const prefix of ["pub:FFG | ","pub:FFG|","(pub:FFG | ","rp2 ("]) {
+    const q = prefix+"pub:";
+    assert.equal(unfinishedCredit(q,{}),"publisher");
+    assert.equal(toggleCredit(q,'pub:"Roxley"',true,{},21765),prefix+'!pub:"Roxley"');
+  }
+  assert.equal(toggleCredit("pub:FFG pub:",'pub:"Fantasy Flight Games"',false,{},17),'pub:"Fantasy Flight Games"');
+  assert.equal(unfinishedCredit('名称:"x | pub:"',{}),null);
+});
+
+test("known credit phrases include numbers and punctuation without swallowing another condition", () => {
+  for (const name of ["Level 99 Games","Salt & Pepper Games","Competo / Marektoy","Thames & Kosmos","Example Card Game"]) {
+    const data = structuredClone(parts);
+    data.names[0][1] = name;
+    const terms = {42:{kind:"category",english:"Card Game",title:"卡牌游戏",aliases:[],count:1}};
+    const index = new Search(structuredClone(top),meta,terms);
+    const credits = new Credits(data,meta);
+    index.setCredits(credits);
+    index.complete(structuredClone(rest));
+    const q = "d:"+name+" !x";
+    assert.deepEqual(find(index,q),find(index,'d:"'+name+'" !x'));
+    const text = "!d:"+name;
+    const [hint] = suggestions(text,terms,text.length,false,[],true);
+    assert.equal(hint.needle,name);
+    assert.equal(insertSuggestion(text,{...hint,value:hint.prefix+credits.suggest(hint.role,hint.needle)[0].token}).text,'!d:"'+name+'"');
+  }
 });

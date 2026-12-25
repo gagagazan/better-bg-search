@@ -48,7 +48,7 @@ function searchWorker() {
 const worker = searchWorker();
 const input = $("#query"), results = $("#results"), popup = $("#popup"), suggest = $("#suggestions");
 const randomButton = $("#random");
-let terms = {}, sequence = 0, current, composing = !!config.composing, waitingForId, waitingForBoxes, waitingForCredits;
+let terms = {}, sequence = 0, listSequence = 0, current, composing = !!config.composing, waitingForId, waitingForBoxes, waitingForCredits;
 // Rows kept on screen while a different query awaits an index. Navigation
 // can use them, but totals, paging and random draws must use the new query.
 let previousResults;
@@ -113,17 +113,42 @@ function searchChanged(other) {
   return other.q !== state.q || other.page !== state.page || other.sort !== state.sort;
 }
 
-function syncURL() {
-  if (location.hash.startsWith("#s=")) return;
+// WebKit limits history writes across the whole page, including detail navigation.
+// Coalesce bursts without delaying the search or ordinary edits.
+let urlTimer;
+const recentWrites = [];
+function writeHistory(method,point,url) {
+  try {
+    history[method](point,"",url);
+    return true;
+  } catch (error) {
+    if (error.name !== "SecurityError") throw error;
+    return false;
+  }
+}
+
+function searchURL() {
   const params = new URLSearchParams();
   if (state.q) params.set("q", state.q);
   if (state.sort !== defaultOrder) params.set("sort", state.sort);
   if (state.page > 1) params.set("page", state.page);
   const hash = params.size ? "#" + params : "";
-  if (hash !== location.hash) {
-    try { history.replaceState(null, "", location.pathname + location.search + hash); }
-    catch { /* A browser's history rate limit must never interrupt typing. */ }
+  return location.pathname + location.search + hash;
+}
+
+function syncURL(flush = false) {
+  clearTimeout(urlTimer);
+  if (location.hash.startsWith("#s=")) return;
+  const url = searchURL();
+  if (url === location.pathname + location.search + location.hash) return;
+  const now = performance.now();
+  while (recentWrites.length && recentWrites[0] <= now-1000) recentWrites.shift();
+  if (!flush && recentWrites.length >= 6) {
+    urlTimer = setTimeout(() => syncURL(true),180);
+    return;
   }
+  recentWrites.push(now);
+  writeHistory("replaceState",null,url);
 }
 
 function status(message = "", action = "") {
@@ -163,7 +188,7 @@ function showFailure(part) {
   results.setAttribute("aria-busy","false");
   syncRandom();
   if (part === "credits" || part === "boxes") {
-    if (part === "credits" && current?.partialCredits && current.sequence === sequence)
+    if (part === "credits" && current?.partialCredits && current.sequence === listSequence)
       return status("只显示已载入的匹配，剩余署名加载失败。", "retry");
     keepResults();
     const label = part === "credits" ? "署名" : "包装尺寸";
@@ -526,6 +551,8 @@ function submit(random = false, previousId) {
   if (!random) endDraw();
   // Keep just the newest input if the worker has not returned the previous result.
   const request = {...state, random, previousId, sequence:++sequence};
+  // A draw has its own worker request but leaves the list and its identities intact.
+  if (!random) listSequence = request.sequence;
   waitingForBoxes = false;
   waitingForCredits = false;
   if (failures.delete("top")) {
@@ -592,11 +619,11 @@ function setQuery(q, typing = false, keepMenu = false) {
   if (location.hash.startsWith("#s=")) {
     // Keep exactly one return point for exploration, even from a shared detail.
     const method = history.state?.bbgsDetail ? "replaceState" : "pushState";
-    history[method](null,"",location.pathname+location.search);
+    writeHistory(method,null,location.pathname+location.search);
     library.leaveShare();
     resumeSearch();
   } else if (history.state?.bbgsDetail && !$("#detail").open) {
-    history.replaceState(null,"");
+    writeHistory("replaceState",null);
   }
   const scroll = window.scrollY;
   state.q = q;
@@ -1064,7 +1091,7 @@ function related(container,row,auto = true) {
     try {
       const {mount} = await import("./relations.js");
       await mount(slot,row,urls["relation-" + row.id % meta.relationPacks],
-        {fetchData,shelfRows,resolve:library.resolve,showDetail});
+        {fetchData,shelfRows,resolve:library.resolve,showDetail,writeHistory});
     } catch {
       offer("关联游戏加载失败，点击重试");
     }
@@ -1089,10 +1116,11 @@ async function openRequestedCard(id) {
 function showDetail(row, reroll = false, fromHistory = false) {
   if (!fromHistory) {
     const point = {bbgsScroll:window.scrollY,bbgsFocus:row.id};
+    clearTimeout(urlTimer);
     if (!history.state?.bbgsDetail) {
-      history.replaceState(point,"");
-      history.pushState({...point,bbgsDetail:row.id},"");
-    } else history.replaceState({...point,bbgsDetail:row.id},"");
+      const url = location.hash.startsWith("#s=") ? undefined : searchURL();
+      if (writeHistory("replaceState",point,url)) writeHistory("pushState",{...point,bbgsDetail:row.id});
+    } else writeHistory("replaceState",{...point,bbgsDetail:row.id});
   }
   const dialog = $("#detail");
   const book = html.dataset.variant === "A";
@@ -1405,7 +1433,7 @@ function chooseTag(button, negative) {
   $("#detail").close();
   if (location.hash.startsWith("#s=")) state.q = "";
   if (credit) {
-    const resolved = current?.sequence === sequence ? current.resolvedCredits : null;
+    const resolved = current?.sequence === listSequence ? current.resolvedCredits : null;
     return update(toggleCredit(state.q,credit,negative,terms,+button.dataset.creditId,resolved));
   }
   update(terms[id] ? toggleTag(state.q, id, terms, negative)
@@ -1501,6 +1529,7 @@ $("#search").onsubmit = event => {
   event.preventDefault();
   hideOptions();
   if (!composing) {
+    syncURL(true);
     input.blur();
     if (current && !randomButton.disabled) drawHint(current);
   }
@@ -1696,6 +1725,7 @@ function restorePoint() {
   window.scrollTo(0,bbgsScroll);
 }
 async function navigate() {
+  clearTimeout(urlTimer);
   const ticket = ++restoring;
   rewritten = null;
   const point = history.state;
@@ -1739,7 +1769,7 @@ window.addEventListener("popstate", () => {
   // may race a new search. Keep the newer input, including focus and caret.
   if (closed && !detailDialog.open && history.state?.bbgsFocus === closed.id &&
       !history.state.bbgsDetail && searchChanged(closed)) {
-    if (location.hash.startsWith("#s=")) history.pushState(null,"",location.pathname+location.search);
+    if (location.hash.startsWith("#s=")) writeHistory("pushState",null,location.pathname+location.search);
     syncURL();
     return;
   }
