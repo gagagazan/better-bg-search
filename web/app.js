@@ -1,5 +1,5 @@
 import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
-import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleCredit, toggleToken, unfinishedCredit} from "./filters.js";
+import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, editCredit, toggleToken, unfinishedCredit} from "./filters.js";
 import {creditRoles, personalWord, needsCredits, normalizeSyntax} from "./query.js";
 import {appearance, bookDetail} from "./appearance.js";
 import {attachLibrary} from "./library-bridge.js";
@@ -54,9 +54,9 @@ let terms = {}, sequence = 0, listSequence = 0, current, composing = !!config.co
 let previousResults;
 // A completion request ends on blur. The query's missing field survives
 // detail navigation and still owns the retry action until the query changes.
-let creditRequest = 0, pendingCredit;
+let creditRequest = 0, pendingCredit, pendingEdit;
 function needsCreditOptions() {
-  return pendingCredit || unfinishedCredit(state.q,terms);
+  return pendingEdit || pendingCredit || unfinishedCredit(state.q,terms);
 }
 let state = readState();
 let selected = -1, options = [], firstShown = 0, shown = 0, anchor;
@@ -115,7 +115,10 @@ function searchChanged(other) {
 
 // WebKit limits history writes across the whole page, including detail navigation.
 // Coalesce bursts without delaying the search or ordinary edits.
-let urlTimer;
+let urlTimer, searchEntry = history.state?.bbgsSearch || 0;
+// Same-document navigation (including a pasted share hash) can leave before
+// the trailing URL write. Remember the edit on that history entry only.
+const deferredSearches = new Map();
 const recentWrites = [];
 function writeHistory(method,point,url) {
   try {
@@ -136,19 +139,28 @@ function searchURL() {
   return location.pathname + location.search + hash;
 }
 
-function syncURL(flush = false) {
+function syncURL(flush = false, retries = 0) {
   clearTimeout(urlTimer);
   if (location.hash.startsWith("#s=")) return;
+  const entry = history.state?.bbgsSearch;
   const url = searchURL();
-  if (url === location.pathname + location.search + location.hash) return;
+  if (url === location.pathname + location.search + location.hash) {
+    deferredSearches.delete(entry);
+    return;
+  }
   const now = performance.now();
   while (recentWrites.length && recentWrites[0] <= now-1000) recentWrites.shift();
-  if (!flush && recentWrites.length >= 6) {
+  if (entry) deferredSearches.set(entry,{...state});
+  if (!flush && entry && recentWrites.length >= 6) {
     urlTimer = setTimeout(() => syncURL(true),180);
     return;
   }
   recentWrites.push(now);
-  writeHistory("replaceState",null,url);
+  if (writeHistory("replaceState",{bbgsSearch:entry || ++searchEntry},url)) {
+    deferredSearches.delete(entry);
+  } else if (retries < 4) {
+    urlTimer = setTimeout(() => syncURL(true,retries+1),1000 * 2**retries);
+  }
 }
 
 function status(message = "", action = "") {
@@ -181,6 +193,10 @@ function failure(part) {
 }
 
 function showFailure(part) {
+  if (part === "credits" && pendingEdit) {
+    results.setAttribute("aria-busy","false");
+    return status("署名加载失败，重试后继续筛选。","retry");
+  }
   if (part === "credits" && !waitingForCredits && !needsCreditOptions()) return;
   if (part === "boxes" && !waitingForBoxes) return;
   if (!drawIntent?.early) endDraw();
@@ -356,6 +372,7 @@ function retry() {
   status("正在重新加载…");
   for (const part of failures) load(part);
   failures.clear();
+  if (pendingEdit) return resumeCreditEdit();
   submit();
   if (resumeNames) {
     input.focus({preventScroll:true});
@@ -615,6 +632,7 @@ function update(q, typing = false, keepMenu = false) {
   setQuery(q,typing,keepMenu);
 }
 function setQuery(q, typing = false, keepMenu = false) {
+  pendingEdit = null;
   rewritten = null;
   if (location.hash.startsWith("#s=")) {
     // Keep exactly one return point for exploration, even from a shared detail.
@@ -966,6 +984,14 @@ worker.onmessage = ({data}) => {
   if (failures.has("worker")) return;
   if (data.type === "started") return clearTimeout(startupTimer);
   if (data.type === "resolved") return library.resolved(data);
+  if (data.type === "creditEdit") {
+    if (pendingEdit?.request !== data.request) return;
+    const edit = pendingEdit;
+    pendingEdit = null;
+    if (composing || edit.original !== state.q) return;
+    if (data.error || !data.resolved?.complete) return invalid(data.error || "未能确认署名，请重新选择。");
+    return applyCredit(edit.q,edit.choice,data.resolved);
+  }
   if (data.type === "creditOptions") return showCreditOptions(data);
   if (data.type === "creditDetail") {
     for (const slot of document.querySelectorAll('[data-credits-for="' + data.id + '"]'))
@@ -983,6 +1009,7 @@ worker.onmessage = ({data}) => {
     reportIndex?.(data.part,true);
     if (data.part === "credits") {
       html.dataset.credits = "ready";
+      if (pendingEdit) return resumeCreditEdit();
       if (pendingCredit) requestCredits();
       return;
     }
@@ -1012,7 +1039,7 @@ worker.onmessage = ({data}) => {
       latest = null;
     }
   }
-  if (data.sequence !== sequence) return;
+  if (data.sequence !== sequence || pendingEdit) return;
   if (data.type === "invalid") return invalid(data.error);
   paint(data);
 };
@@ -1118,8 +1145,12 @@ function showDetail(row, reroll = false, fromHistory = false) {
     const point = {bbgsScroll:window.scrollY,bbgsFocus:row.id};
     clearTimeout(urlTimer);
     if (!history.state?.bbgsDetail) {
+      const entry = history.state?.bbgsSearch;
       const url = location.hash.startsWith("#s=") ? undefined : searchURL();
-      if (writeHistory("replaceState",point,url)) writeHistory("pushState",{...point,bbgsDetail:row.id});
+      if (writeHistory("replaceState",point,url)) {
+        deferredSearches.delete(entry);
+        writeHistory("pushState",{...point,bbgsDetail:row.id});
+      }
     } else writeHistory("replaceState",{...point,bbgsDetail:row.id});
   }
   const dialog = $("#detail");
@@ -1418,10 +1449,43 @@ function completeText(browse = false) {
   pendingCredit = {...choices[0],request:++creditRequest};
   requestCredits();
 }
+// A click can arrive while only the first batch is available, or while
+// an incomplete field has no search result. Keep the intent across retries.
+function resumeCreditEdit() {
+  if (failures.has("worker")) return showFailure("worker");
+  if (failures.has("credits")) return showFailure("credits");
+  results.setAttribute("aria-busy","true");
+  randomButton.disabled = true;
+  if (!html.dataset.credits) {
+    status("正在确认署名…");
+    return load("credits");
+  }
+  const {request,q,resolve} = pendingEdit;
+  worker.postMessage({type:"resolveCreditEdit",request,q,...resolve});
+}
+
+function applyCredit(q,choice,resolved) {
+  const {text,caret,resolve} = editCredit(q,choice,terms,resolved);
+  if (resolve) {
+    hideOptions();
+    // As with an immediate selection, consume the detail history entry.
+    if (history.state?.bbgsDetail && !$("#detail").open) writeHistory("replaceState",null);
+    pendingEdit = {q,choice,resolve,original:state.q,request:++creditRequest};
+    return resumeCreditEdit();
+  }
+  update(text);
+  if (caret != null) {
+    input.focus({preventScroll:true});
+    input.setSelectionRange(caret,caret);
+  }
+}
+
 function choose(index) {
   const option = options[index];
   if (!option) return;
   const {text, caret} = insertSuggestion(input.value, option);
+  const person = option.person || option.alias;
+  if (person) return applyCredit(text,{word:option.value,caret,name:person.name,id:person.identity || person.id});
   if (option.range) applyRange(text);
   else update(text);
   input.focus({preventScroll:true});
@@ -1434,7 +1498,7 @@ function chooseTag(button, negative) {
   if (location.hash.startsWith("#s=")) state.q = "";
   if (credit) {
     const resolved = current?.sequence === listSequence ? current.resolvedCredits : null;
-    return update(toggleCredit(state.q,credit,negative,terms,+button.dataset.creditId,resolved));
+    return applyCredit(state.q,{word:credit,negative,id:+button.dataset.creditId,name:button.textContent},resolved);
   }
   update(terms[id] ? toggleTag(state.q, id, terms, negative)
     : toggleToken(state.q, (negative ? "!" : "") + button.textContent.trim()));
@@ -1486,10 +1550,14 @@ input.addEventListener("beforeinput", event => {
   }
   beforeEdit = {...querySnapshot(),type:event.inputType};
 });
-input.addEventListener("blur", () => { typingRun = null; });
+input.addEventListener("blur", () => {
+  typingRun = null;
+  if (deferredSearches.has(history.state?.bbgsSearch)) syncURL(true);
+});
 input.addEventListener("compositionstart", () => {
   beforeEdit = querySnapshot();
   composing = true;
+  if (pendingEdit) { pendingEdit = null; submit(); }
   hideDrawHint();
   hideOptions();
 });
@@ -1726,6 +1794,7 @@ function restorePoint() {
 }
 async function navigate() {
   clearTimeout(urlTimer);
+  pendingEdit = null;
   const ticket = ++restoring;
   rewritten = null;
   const point = history.state;
@@ -1740,7 +1809,8 @@ async function navigate() {
     const route = library.route();
     // The catalogue behind a share belongs to its URL too. Invalidate any
     // pending search on entry, before the reader can close the shared panel.
-    const next = readState();
+    const deferred = deferredSearches.get(point?.bbgsSearch);
+    const next = deferred || readState();
     const changed = searchChanged(next);
     const failedDraft = failures.has("credits") && needsCreditOptions();
     if (changed || (!route && !current && !failedDraft)) {
@@ -1752,6 +1822,7 @@ async function navigate() {
       waitingForId = null;
       submit();
     }
+    if (deferred) syncURL(true);
     if (route) await route;
     if (ticket === restoring && !changed) restorePoint();
   }

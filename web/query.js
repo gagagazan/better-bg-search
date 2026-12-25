@@ -230,10 +230,11 @@ export function creditToken(word) {
 function joinCreditPhrases(tokens,spans,credits) {
   for (let i = 0; i + 1 < tokens.length; i++) {
     const field = creditToken(tokens[i]);
-    if (!field || !field.raw || /^["#]/.test(field.raw) || !creditPart(tokens[i+1])) continue;
+    if (!field || !field.raw || field.raw.startsWith('"') || !creditPart(tokens[i+1])) continue;
     const {role,raw} = field;
     const aliases = creditAliasIndex[role];
-    if (aliases.has(creditKey(raw)) && filterTerm(tokens[i+1]) !== tokens[i+1]) continue;
+    if ((/^#\d+$/.test(raw) || aliases.has(creditKey(raw))) &&
+        filterTerm(tokens[i+1]) !== tokens[i+1]) continue;
     // A longer name may only appear in the remaining dictionary.
     if (credits?.partial) return false;
     const names = credits?.phrasesFor(role);
@@ -296,7 +297,7 @@ export function parseCreditQuery(query,terms,credits) {
       from:spans[start].from,to:spans[i].to,negative:field.exclude !== ((i-start)%2 === 1),
       grouped:depth !== 0 || tokens[start-1] === "|" || tokens[i+1] === "|"});
   }
-  return {tokens,pendingName,resolvedCredits:fields.length ? {source,fields} : null};
+  return {tokens,pendingName,resolvedCredits:fields.length ? {source,fields,complete:!!credits && !credits.partial} : null};
 }
 
 // Cold links can fetch the name index alongside the first results. Use the

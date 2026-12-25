@@ -63,6 +63,55 @@ try {
     await page.tap("#detail .close");
     assert.equal(await page.inputValue("#query"),text);
   });
+  for (const hash of ["#s=UgAJ5pen5riF5Y2VAAIFbfPcKdITG1o","#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS"]) {
+    await check("连续输入后立即进入分享并返回最后一次检索 "+hash.slice(3,6),async page => {
+      await page.goto(base);
+      await page.waitForSelector(ready);
+      await page.evaluate(hash => {
+        const input = document.querySelector("#query");
+        for (const q of [...Array.from({length:12},(_,i) => "rp2"+" ".repeat(i)),"rp2 60m !x"]) {
+          input.value = q;
+          input.dispatchEvent(new InputEvent("input",{bubbles:true}));
+        }
+        location.hash = hash;
+      },hash);
+      await page.waitForSelector('#library [data-game="224517"]:not([data-resolving])');
+      await page.goBack();
+      await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "20,336");
+      assert.equal(await page.inputValue("#query"),"rp2 60m !x");
+      assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("q"),"rp2 60m !x");
+    });
+  }
+  for (const mode of ["delay","retry","draft","cancel"]) await check("前段裸名称切换排除 "+mode,async page => {
+    let tail;
+    intercept = (url,res) => {
+      if (!/\/credits\..*json$/.test(url)) return false;
+      if (mode === "retry" || mode === "draft") res.writeHead(503).end();
+      else tail = res;
+      return true;
+    };
+    await page.goto(base);
+    await page.waitForSelector(ready);
+    await query(page,"pub:Roxley");
+    await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "31");
+    if (!tail) await page.waitForSelector(retry);
+    if (mode === "draft") await page.fill("#query","pub:Roxley pub:");
+    await page.tap('.record[data-id="224517"] h2 [data-open]');
+    const company = page.locator('#detail [data-credit^="pub:"][data-credit-id="21765"]');
+    await company.waitFor({state:"attached"});
+    if (!await company.isVisible()) await page.click("#detail .credit-row:has(.publisher-list) summary");
+    await company.click({button:"right"});
+    assert.doesNotMatch(await page.inputValue("#query"),/!pub:/);
+    intercept = null;
+    if (mode === "cancel") await query(page,"rp2 60m !x");
+    if (tail) await serve(tail.req,tail);
+    else await page.click(retry);
+    const expected = mode === "cancel" ? "rp2 60m !x" : '!pub:"Roxley"';
+    await page.waitForFunction(q => document.querySelector("#query").value === q,expected);
+    await page.waitForSelector("html[data-credits=ready] #results[aria-busy=false] .record");
+    assert.equal(await page.innerText("#count b"),mode === "cancel" ? "20,336" : "162,826");
+    assert.equal(await page.inputValue("#query"),expected);
+  });
   await check("条件链接首段失败隐藏全库分页，重试后显示匹配页数",async page => {
     intercept = (url,res) => {
       if (!url.includes("/top.")) return false;

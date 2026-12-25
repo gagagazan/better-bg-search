@@ -97,13 +97,25 @@ try {
     await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
     await page.goto(base);
     for (const [name,n] of [["Level 99 Games","251"],["Selchow & Righter","207"],
-      ["Salt & Pepper Games","106"],["Competo / Marektoy","132"],["Thames & Kosmos","93"]]) {
+      ["Salt & Pepper Games","106"],["Competo / Marektoy","132"],["Thames & Kosmos","93"],
+      ["2M Giochi","1"],["P24 Solutions","1"],["#14 Productions","2"]]) {
       await page.fill("#query","pub:"+name);
       await page.waitForFunction(n => document.querySelector("#count b")?.textContent === n,n);
       await page.locator("#suggestions button").filter({hasText:name}).first().click();
       assert.equal((await page.inputValue("#query")).trim(),'pub:"'+name+'"');
       console.log(name,"搜索和补全通过");
     }
+    for (const [q,prefix,n] of [
+      ["pub:FFG pub:","","2,007"],["pub:FFG !pub:","!","160,902"],
+      ["pub:Fantasy Flight Games pub:","","2,007"],["pub:FFG | pub:","pub:FFG | ","2,007"]
+    ]) {
+      await page.fill("#query",q);
+      await page.locator("#suggestions button").filter({hasText:"Fantasy Flight Games"}).first().click();
+      await page.waitForFunction(q => document.querySelector("#query").value === q,prefix+'pub:"Fantasy Flight Games"');
+      await page.waitForSelector("#results[aria-busy=false] .record");
+      assert.equal(await page.innerText("#count b"),n);
+    }
+    console.log("下拉补全去重、排除和保留或条件通过");
     await page.close();
   }
   if (urls["credits-front"]) for (const waitForTail of [false,true]) {

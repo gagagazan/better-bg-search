@@ -35,6 +35,17 @@ export async function receive({data,target}) {
       target.postMessage({type:"creditDetail", id:data.id, credits:engine.creditDetail(data.id)});
       return;
     }
+    if (data.type === "resolveCreditEdit") {
+      const {credits,terms} = engine.dictionary;
+      const {q,role,needle,request} = data;
+      try {
+        const resolved = credits.resolveEdit(q,terms,role,needle);
+        target.postMessage({type:"creditEdit",request,resolved});
+      } catch (error) {
+        target.postMessage({type:"creditEdit",request,error:error.message});
+      }
+      return;
+    }
     if (data.type === "suggestCredits") {
       const choices = engine?.dictionary.credits?.suggest(data.role, data.needle) ?? [];
       target.postMessage({type:"creditOptions", request:data.request, choices});

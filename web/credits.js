@@ -1,4 +1,4 @@
-import {creditAliasIndex, creditKey, creditRoles, creditWord} from "./query.js";
+import {creditAliasIndex, creditKey, creditRoles, creditWord, parseCreditQuery} from "./query.js";
 
 const roles = creditRoles.map(([key]) => key);
 const invalid = () => { throw new Error("署名索引与目录不符"); };
@@ -100,7 +100,7 @@ export class Credits {
     }
     return exact.concat(starts,rest).slice(0,limit).map(({id,name,key,[role]:count}) => {
       const disambiguate = this.duplicate[role].has(key);
-      return {name, count, ...(matches.has(id) ? {alias:matches.get(id)} : {}), id:disambiguate ? id : null, token:creditWord(name, disambiguate ? id : null)};
+      return {name, count, identity:id, ...(matches.has(id) ? {alias:matches.get(id)} : {}), id:disambiguate ? id : null, token:creditWord(name, disambiguate ? id : null)};
     });
   }
 
@@ -109,24 +109,42 @@ export class Credits {
     return this.phrases[role] ??= new Set(this.order(role).map(e => e.key));
   }
 
-  predicate(field) {
-    const {role,exclude,id,exact,needle} = field;
+  // An unfinished field may prevent compilation. Resolve just the competing
+  // spelling against the full dictionary without running a catalog search.
+  resolveEdit(query,terms,role,needle) {
+    const {resolvedCredits} = parseCreditQuery(query,terms,this);
+    const matches = resolvedCredits?.fields.filter(field => field.role === role &&
+      !field.exact && field.id == null && field.needle === needle);
+    if (matches?.length) {
+      const id = this.matchEntries(matches[0]);
+      if (id) for (const field of matches) field.id = id;
+    }
+    return resolvedCredits;
+  }
+
+  // Return an identity only for an unambiguous full name. A search also
+  // requests the match mask, a detail edit only needs the identity.
+  matchEntries({role,id,exact,needle},matches) {
     if (!this.roles.includes(role)) throw new Error("这份索引暂未收录出版社。");
     if (!needle) throw new Error("请输入姓名");
-    // Fold once per person, not once per game. Zero credits are unknown,
-    // including when the user explicitly excludes a name.
-    const matches = new Uint8Array(this.entries.length);
-    // A bare name is a substring query. It can be toggled as one identity
-    // only when the complete dictionary proves it is a unique full name.
     const checkName = !this.partial && !exact && id == null;
     let unique;
-    for (let j = 0; j < matches.length; j++) {
+    for (let j = 0; j < this.entries.length; j++) {
       const entry = this.entries[j];
-      matches[j] = id != null ? entry.id === id : exact ? entry.key === needle : entry.key.includes(needle);
-      if (checkName && matches[j] && entry[role])
+      const hit = id != null ? entry.id === id : exact ? entry.key === needle : entry.key.includes(needle);
+      if (matches) matches[j] = hit;
+      if (checkName && hit && entry[role])
         unique = unique === undefined && entry.key === needle ? entry.id : null;
     }
+    return unique;
+  }
+
+  predicate(field) {
+    const {role,exclude} = field;
+    const matches = new Uint8Array(this.entries.length);
+    const unique = this.matchEntries(field,matches);
     if (unique) field.id = unique;
+    // Zero credits are unknown even when explicitly excluding a name.
     return (data,i) => {
       const row = data[role]?.[i];
       if (!row) return null;

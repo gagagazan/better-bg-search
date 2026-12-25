@@ -4,7 +4,11 @@ import {Search} from "../engine.js";
 import {Credits} from "../credits.js";
 import {creditWord, needsCredits, normalizeSyntax} from "../query.js";
 import {cards, creditInfo, details, reader} from "../render.js";
-import {insertSuggestion, suggestions, toggleCredit, toggleToken, unfinishedCredit} from "../filters.js";
+import {insertSuggestion, suggestions, editCredit, toggleToken, unfinishedCredit} from "../filters.js";
+
+function toggleCredit(q,word,negative,terms,id,resolved) {
+  return editCredit(q,{word,negative,id},terms,resolved).text;
+}
 
 const meta = {total:7, top:4, details:5, missingDetails:[3], expansionDetails:1,
   restTypes:[2,1,0], restDetails:2, restDetailTypes:[1,1,0], credits:{designer:4,artist:3}};
@@ -258,7 +262,7 @@ test("selection shares the parser's identity rules and completes only standalone
   assert.equal(toggleCredit(q,'d:"Martin Wallace"',true,{},6,names),'rp2 !d:"Martin Wallace"');
   assert.equal(toggleCredit("!"+q,'d:"Martin Wallace"',false,{},6,index.page({q:"!"+q}).resolvedCredits),'rp2 d:"Martin Wallace"');
   const group = "d:Martin Wallace | d:#19";
-  assert.equal(toggleCredit(group,'d:"Martin Wallace"',true,{},6,names),group+' !d:"Martin Wallace"');
+  assert.equal(toggleCredit(group,'d:"Martin Wallace"',true,{},6,index.page({q:group}).resolvedCredits),group+' !d:"Martin Wallace"');
   assert.equal(toggleCredit("d:Wallace",'d:"Martin Wallace"',true,{},6,index.page({q:"d:Wallace"}).resolvedCredits),
     'd:Wallace !d:"Martin Wallace"');
 });
@@ -290,7 +294,7 @@ test("an unfinished alternative is filled in place, a duplicate standalone choic
 });
 
 test("known credit phrases include numbers and punctuation without swallowing another condition", () => {
-  for (const name of ["Level 99 Games","Salt & Pepper Games","Competo / Marektoy","Thames & Kosmos","Example Card Game"]) {
+  for (const name of ["Level 99 Games","Salt & Pepper Games","Competo / Marektoy","Thames & Kosmos","Example Card Game","2M Giochi","P24 Solutions","#14 Productions"]) {
     const data = structuredClone(parts);
     data.names[0][1] = name;
     const terms = {42:{kind:"category",english:"Card Game",title:"卡牌游戏",aliases:[],count:1}};
@@ -300,9 +304,48 @@ test("known credit phrases include numbers and punctuation without swallowing an
     index.complete(structuredClone(rest));
     const q = "d:"+name+" !x";
     assert.deepEqual(find(index,q),find(index,'d:"'+name+'" !x'));
+    const draft = "d:"+name+" d:";
+    const choice = {word:'d:"'+name+'"',id:6,negative:true};
+    const {resolve} = editCredit(draft,choice,terms);
+    assert.equal(editCredit(draft,choice,terms,
+      credits.resolveEdit(draft,terms,resolve.role,resolve.needle)).text,"!"+choice.word);
     const text = "!d:"+name;
     const [hint] = suggestions(text,terms,text.length,false,[],true);
     assert.equal(hint.needle,name);
     assert.equal(insertSuggestion(text,{...hint,value:hint.prefix+credits.suggest(hint.role,hint.needle)[0].token}).text,'!d:"'+name+'"');
+  }
+});
+
+
+test("a partial or missing dictionary defers only ambiguous edits, including drafts", () => {
+  const full = new Credits(parts,meta);
+  const partial = new Credits({names:parts.names.slice(0,4),designer:parts.designer.slice(0,4),
+    artist:parts.artist.slice(0,4)},meta,{partial:true});
+  const index = new Search(structuredClone(top),meta,{});
+  index.setCredits(partial);
+  for (const q of ["d:林詠","d:林詠 d:","d:Martin Wallace d:"]) {
+    const choice = q.includes("Martin") ? {word:'d:"Martin Wallace"',id:6,negative:true}
+      : {word:'d:"林詠"',id:2,negative:true};
+    const parsed = q.endsWith(":") ? null : index.page({q}).resolvedCredits;
+    const {resolve} = editCredit(q,choice,{},parsed);
+    const verified = full.resolveEdit(q,{},resolve.role,resolve.needle);
+    assert.equal(editCredit(q,choice,{},verified).text,"!"+choice.word);
+  }
+  const choice = {word:'d:"Morgan"',id:33,negative:true};
+  const q = "d:Morgan";
+  assert.equal(editCredit(q,choice,{},full.resolveEdit(q,{},"designer","morgan")).text,q+' !d:"Morgan"');
+});
+
+test("credit completion preserves caret, negation and alternatives when deduplicating identities", () => {
+  const word = 'pub:"Fantasy Flight Games"';
+  for (const prefix of ["pub:FFG ","!pub:#17 ","pub:FFG !"]) {
+    const q = prefix+word+" rp2";
+    const caret = prefix.length+word.length;
+    const kept = (prefix.endsWith("!") ? "!" : "")+word;
+    assert.deepEqual(editCredit(q,{word,id:17,caret},{}),{text:kept+" rp2",caret:kept.length});
+  }
+  for (const prefix of ["pub:FFG | ","(pub:#17 | ","d:#17 ","pub:Fantasy "]) {
+    const q = prefix+word;
+    assert.deepEqual(editCredit(q,{word,id:17,caret:q.length},{}),{text:q,caret:q.length});
   }
 });

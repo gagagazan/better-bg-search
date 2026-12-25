@@ -103,33 +103,60 @@ export function unfinishedCredit(q,terms) {
   return trailingDraft(editableCredits(q,terms))?.role ?? null;
 }
 
-export function toggleCredit(q, word, negative, terms, id, resolved) {
+// Only the full dictionary knows whether the remaining words belong to
+// this name or start another condition (including names like #14 Productions).
+function maySpellName(field,source,needle) {
+  if (field.exact || !field.needle) return false;
+  if (field.needle === needle) return field.id == null;
+  return needle.startsWith(field.needle+" ") &&
+    creditKey(source.slice(field.to)).startsWith(needle.slice(field.needle.length+1));
+}
+
+// Details toggle a condition. A completion already occupies its chosen
+// position, so keep it there and drop only other standalone occurrences.
+export function editCredit(q,{word,id,negative,caret,name},terms,resolved) {
   const parsed = editableCredits(q,terms,resolved);
   const {source,fields} = parsed;
-  const draft = trailingDraft(parsed);
+  const completing = caret != null;
+  const end = completing ? compactSpacing(normalizeSyntax(q.slice(0,caret))).length : 0;
+  const chosen = completing && fields.find(field => field.to === end);
+  if (completing && (!chosen || chosen.grouped)) return {text:q,caret};
+  const draft = !completing && trailingDraft(parsed);
   const signed = (negative ? "!" : "") + word;
-  if (draft?.grouped) return source.slice(0,draft.from)+signed+source.slice(draft.to);
+  if (draft?.grouped) return {text:source.slice(0,draft.from)+signed+source.slice(draft.to)};
 
   const {role,raw} = creditToken(word);
   const ref = creditReference(role,raw);
+  const needle = name ? creditKey(name) : ref.needle;
   // Older detail packs omit IDs for unique names.
   const identity = id || ref.id || creditAliases.find(([r,,name]) =>
     r === role && ref.exact && ref.needle === creditKey(name))?.[1];
-  const kept = [];
-  let cursor = 0, selected = false;
+  const remove = [];
+  let selected = false;
   for (const field of fields) {
+    if (field === chosen || field.grouped) continue;
     if (field !== draft) {
-      if (field.grouped || field.role !== role) continue;
+      if (field.role !== role) continue;
+      // A partial dictionary cannot prove that a bare name isn't a
+      // substring of some other name. Do not append a contradiction.
+      if (!parsed.complete && identity && maySpellName(field,source,needle))
+        return {resolve:{role,needle}};
       if (!(identity && field.id === identity) &&
           !(ref.exact && field.exact && field.needle === ref.needle)) continue;
       if (field.negative === negative) selected = true;
     }
-    kept.push(source.slice(cursor,field.from).trim());
-    cursor = field.to;
+    remove.push(field);
   }
-  kept.push(source.slice(cursor).trim());
-  if (draft || !selected) kept.push(signed);
-  return kept.filter(Boolean).join(" ");
+  if (completing && !remove.length) return {text:q,caret};
+  let text = source, position = end;
+  for (const {from,to} of remove.reverse()) {
+    const left = text.slice(0,from).trimEnd(), right = text.slice(to).trimStart();
+    const next = left + (left && right ? " " : "") + right;
+    if (to <= end) position -= text.length-next.length;
+    text = next;
+  }
+  if (completing) return {text,caret:position};
+  return {text:[text.trim(),(draft || !selected) && signed].filter(Boolean).join(" ")};
 }
 
 function toggle(parts, word, group, force) {
@@ -405,9 +432,9 @@ export function suggestions(text, terms, caret = text.length, browse = false, pe
   }));
   let continuation = false;
   if (withCredits && extendName && from && creditPart(word) && filterTerm(word) === word) {
-    const previous = text.slice(0,from).match(/([^\s():!|=<>"]+)(:|!=|==|=)([^():!|=<>"#]+)\s+$/u);
+    const previous = text.slice(0,from).match(/([^\s():!|=<>"]+)(:|!=|==|=)([^():!|=<>"]+)\s+$/u);
     if (previous && creditField(previous[1]) &&
-        previous[3].trim().split(/\s+/).every(part => creditPart(part) && filterTerm(part) === part)) {
+        previous[3].trim().split(/\s+/).slice(1).every(part => creditPart(part) && filterTerm(part) === part)) {
       continuation = true;
       from -= previous[0].length;
       word = text.slice(from,caret);
