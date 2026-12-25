@@ -527,7 +527,7 @@ function send(query) {
   inFlight = query.sequence;
   worker.postMessage(query);
 }
-function submit(random = false, previousId) {
+function submit(random = false, previousId, merge = false) {
   hideDrawHint();
   if (!random) endDraw();
   // Keep just the newest input if the worker has not returned the previous result.
@@ -545,7 +545,7 @@ function submit(random = false, previousId) {
   const initial = !state.q && state.page === 1 && state.sort === defaultOrder;
   if (!random) {
     controls();
-    navigation.sync();
+    navigation.sync(!merge);
     if (!current && !previousResults && !initial && !results.inert) html.dataset.wait = "";
     if (!current && initial && !location.hash.startsWith("#s=")) html.removeAttribute("data-wait");
   }
@@ -591,11 +591,12 @@ function restoreQuery(redo) {
   input.setSelectionRange(entry.start,entry.end,entry.direction);
 }
 function update(q, typing = false, keepMenu = false) {
+  const merge = typing && typingRun && performance.now()-typingRun.time <= 1000;
   if (q !== state.q) rememberQuery(typing);
   beforeEdit = null;
-  setQuery(q,typing,keepMenu);
+  setQuery(q,typing,keepMenu,merge);
 }
-function setQuery(q, typing = false, keepMenu = false) {
+function setQuery(q, typing = false, keepMenu = false, merge = false) {
   credits.cancel();
   rewritten = null;
   if (location.hash.startsWith("#s=")) {
@@ -610,7 +611,7 @@ function setQuery(q, typing = false, keepMenu = false) {
   waitingForId = null;
   if (!keepMenu) hideMenu();
   if (!typing) hideOptions();
-  submit();
+  submit(false,undefined,merge);
   if (scroll > 0) window.scrollTo(0, 0);
 }
 

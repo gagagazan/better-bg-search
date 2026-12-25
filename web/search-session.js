@@ -127,6 +127,11 @@ export function searchNavigation(getState,orders,defaultOrder) {
     clearTimer();
     pendingMethod = null;
   }
-  return {read,write,sync,flushPending,openDetail,leaveShare,closeShare,consumeDetail,activeDetail,stop,
-    pending:() => deferred.get(history.state?.bbgsSearch)};
+  function pending() {
+    const entry = history.state?.bbgsSearch;
+    if (entry != null) return deferred.get(entry);
+    const values = [...deferred.values()];
+    return values[values.length-1];
+  }
+  return {read,write,sync,flushPending,openDetail,leaveShare,closeShare,consumeDetail,activeDetail,stop,pending};
 }

@@ -69,6 +69,26 @@ async function check(title,run,{width=390,path="",cold=false} = {}) {
   }
 }
 try {
+  await check("限流时进入分享仍保留未写入检索",async page => {
+    await page.fill("#query","rp2");
+    await page.waitForFunction(() => location.hash === "#q=rp2");
+    await limitHistory(page);
+    await page.fill("#query","rp2 60m !x");
+    await count(page,"20,336");
+    const hash = "#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS";
+    await page.evaluate(hash => location.hash = hash,hash);
+    const card = '#library [data-game="224517"]:not([data-resolving])';
+    await page.waitForSelector(card);
+    assert.equal(await page.inputValue("#query"),"rp2 60m !x");
+    await page.click(card);
+    await publisher(page,/^Roxley$/,"left");
+    await count(page,"83");
+    await page.goBack();
+    await count(page,"20,336");
+    assert.equal(await page.inputValue("#query"),"rp2 60m !x");
+    await page.evaluate(() => window.restoreHistory = true);
+    await page.waitForFunction(() => new URLSearchParams(location.hash.slice(1)).get("q") === "rp2 60m !x");
+  });
   for (const [version,hash] of [
     ["v1","#s=UgAJ5pen5riF5Y2VAAIFbfPcKdITG1o"],
     ["v2","#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS"]
