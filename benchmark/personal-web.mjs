@@ -15,7 +15,7 @@ const {values:args} = parseArgs({options:{
 }});
 const changes = args.smoke ? 6 : 100;
 const {meta,urls,sizes} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
-for (const path of Object.values(urls)) assert.match(path,/^\.\/data\/(top|rest(?:-extra)?|terms|boxes|credits(?:-front)?|poll-\d+)\.[a-f0-9]+\.json$/);
+for (const path of Object.values(urls)) assert.match(path,/^\.\/data\/(top|rest(?:-extra)?|terms|boxes|credits(?:-front)?|(?:poll|relation)-\d+)\.[a-f0-9]+\.json$/);
 const data = key => JSON.parse(readFileSync(join("dist",urls[key])));
 const top = data("top"), rest = data("rest");
 if (urls["rest-extra"]) rest.extra = data("rest-extra");

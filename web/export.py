@@ -367,6 +367,8 @@ def main(*, version_folders=version_sources, print_covers=None):
     parser.add_argument("--credit-state", type=Path, action="append", default=[])
     parser.add_argument("--versions", type=Path, action="append")
     parser.add_argument("--preview-covers", action="store_true")
+    parser.add_argument("--relation-state", type=Path, action="append", default=[])
+    parser.add_argument("--relation-xml", type=Path, action="append", default=[])
     parser.add_argument("--polls", type=Path)
     parser.add_argument("--sample", type=Path)
     args = parser.parse_args()
@@ -465,6 +467,12 @@ def main(*, version_folders=version_sources, print_covers=None):
                     image_meta["printBase"] = base
                 for part, data in packs.items():
                     dump(out / f"print-{part}.json", data)
+    if args.relation_state:
+        from web.relations import export_relations
+        with ExitStack() as stack:
+            caches = [stack.enter_context(database(path)) for path in args.relation_state]
+            credit_meta["relationPacks"] = export_relations(
+                caches, args.relation_xml, source["detail_version"], core, tail, out, dump)
     rest_boxes = len(tail["box"])
     boxes = len(core["box"]) + rest_boxes
     if boxes:

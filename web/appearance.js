@@ -196,12 +196,13 @@ function mountReader({app, wide, covers}) {
       marked = item;
     }
     // A size filter may select a different edition of the same game.
-    const key = row && row.id + "/" + (row.box?.[0] || "") + "/" + result.active.join();
+    const key = row && row.id + "/" + (row.box?.[0] || "") + "/" + result.active.join() + "/" + !!selected;
     if (lastKey === key) return;
     lastKey = key;
     if (!row) return pane.replaceChildren();
     pane.innerHTML = reader(row, app.terms, result.active);
     app.decorate(pane);
+    app.related(pane.querySelector(".leaf"),row,!!selected);
     pane.scrollTop = 0;
     const cover = pane.querySelector("[data-pack]");
     if (cover) app.showCover(cover);

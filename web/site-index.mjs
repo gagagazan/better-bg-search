@@ -6,7 +6,7 @@ import {hash} from "./serve.mjs";
 import {Search} from "./engine.js";
 import {Credits} from "./credits.js";
 
-const part = /^(?:top|terms|rest(?:-extra)?|boxes|credits(?:-front)?|(?:thumb|large|poll)-\d+|print-(?:\d+|rest))$/;
+const part = /^(?:top|terms|rest(?:-extra)?|boxes|credits(?:-front)?|(?:thumb|large|poll|relation)-\d+|print-(?:\d+|rest))$/;
 const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
 
 export async function restoreIndex(site, output) {
@@ -24,6 +24,11 @@ export async function restoreIndex(site, output) {
       (urls["credits-front"] && !urls.credits) ||
       (meta.total > meta.top) !== !!urls.rest)
     throw new Error("只支持完整的同源正式索引");
+  const relationCount = meta.relationPacks ?? 0;
+  if (![0,64].includes(relationCount) ||
+      Object.keys(urls).filter(key => key.startsWith("relation-")).length !== relationCount ||
+      Array.from({length:relationCount}, (_,i) => !urls["relation-"+i]).some(Boolean))
+    throw new Error("关联分块不完整");
   const pollCount = meta.pollPacks ?? 0;
   if (![0,64].includes(pollCount) || Object.keys(urls).filter(k => k.startsWith("poll-")).length !== pollCount ||
       Array.from({length:pollCount}, (_,i) => !urls["poll-"+i]).some(Boolean))

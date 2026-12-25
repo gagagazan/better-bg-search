@@ -57,6 +57,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     sample: {type:"string"}, preview: {type:"boolean"}, "preview-host": {type:"string"},
     "data-url": {type:"string"}, "cover-url": {type:"string"},
     "linked-covers": {type:"boolean"}, "from-site": {type:"string"}, supplement: {type:"string"},
+    "relation-state": {type:"string", multiple:true}, "relation-xml": {type:"string", multiple:true},
     "credit-state": {type:"string", multiple:true},
     "webmcp-tokens": {type:"string"}, "site-url": {type:"string"},
   }});
@@ -88,11 +89,12 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
   // Share URLs only contain IDs. Resolve the visible tiles directly, without
   // downloading the search columns, and without one request per identifiable ID.
   // Regenerate from the verified site inputs even on a UI-only rebuild.
-  async function entryFiles(dir, index, urls, credits) {
+  async function entryFiles(dir, index, urls, credits, emit) {
     const {meta,top,rest} = index;
     const buckets = Array.from({length:Math.ceil(meta.total / 360)},() => ({}));
     const shelves = Array.from({length:Math.max(1,Math.floor(meta.details/80))},() => []);
     const eligible = [];
+    const related = new Map();
     const byPack = credits && Array.from({length:Math.ceil(meta.top/500) + Math.ceil((meta.restDetails || 0)/500)}, () => ({}));
     function add(data, i) {
       const id = data.id[i];
@@ -109,9 +111,28 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
         card[4] = eligible.length % shelves.length;
         eligible.push(id);
       }
+      if (meta.relationPacks)
+        related.set(id,[id,card[0],card[1],data.year[i],data.expansion[i],card[4]]);
     }
     top.id.forEach((_,i) => add(top,i));
     rest?.id.forEach((_,i) => add(rest,i));
+    // Refresh names and shelf offsets even when rebuilding from published packs.
+    for (let i = 0; i < meta.relationPacks; i++) {
+      const key = "relation-" + i;
+      const pack = await read(key);
+      for (const [id,groups] of Object.entries(pack)) {
+        if (!related.has(+id) || +id % meta.relationPacks !== i || !Array.isArray(groups) ||
+            !(groups.length === 3 || (groups.length === 4 && ["requires","standalone"].includes(groups[3]))))
+          throw new Error("无效的关联条目 " + id);
+        pack[id] = groups.slice(0,3).map(group => group.map(value => {
+          const target = Array.isArray(value) ? value[0] : value;
+          if (!related.has(target) || target === +id) throw new Error("无效的关联目标 " + target);
+          return related.get(target);
+        }));
+        if (groups[3]) pack[id].push(groups[3]);
+      }
+      await emit(key,Buffer.from(JSON.stringify(pack)));
+    }
     if (eligible.length !== meta.details) throw new Error("抽取范围与玩法详情数不符");
     for (const key of Object.keys(urls)) if (key.startsWith("thumb-")) {
       for (const [id,url] of Object.entries(await read(key))) {
@@ -160,6 +181,8 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       ...(args.preview || args["linked-covers"] ? ["--preview-covers"] : []),
       ...(args.polls ? ["--polls", args.polls] : []),
       ...(args.supplement ? ["--supplement", args.supplement] : []),
+      ...(args["relation-state"] ?? []).flatMap(path => ["--relation-state", path]),
+      ...(args["relation-xml"] ?? []).flatMap(path => ["--relation-xml", path]),
       ...(args["credit-state"] ?? []).flatMap(path => ["--credit-state", path]),
       ...(args.manifest ? ["--manifest", args.manifest] : []),
       ...(args.sample ? ["--sample", args.sample] : []),
@@ -184,7 +207,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
           input = join(tmp, key + ".json");
           await writeFile(input, bytes);
         }
-        execFileSync("brotli", ["-q", /^(thumb|large|print)-/.test(key) ? "5" : "11", "-o", join(tmp, digest), input]);
+        execFileSync("brotli", ["-q", /^(thumb|large|print|relation)-/.test(key) ? "5" : "11", "-o", join(tmp, digest), input]);
         await rename(join(tmp, digest), cached);
       }
       const br = await readFile(cached);
@@ -194,7 +217,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     }
     let tail;
     for (const file of (await readdir(exported)).sort()) {
-      if (file === "meta.json") continue;
+      if (file === "meta.json" || file.startsWith("relation-")) continue;
       const key = file.slice(0, -5);
       const input = join(exported, file);
       let bytes = await readFile(input);
@@ -241,7 +264,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       {front:urls["credits-front"] && await read("credits-front")});
     if (credits) for (const {name} of credits.entries)
       for (const char of name.match(/\p{Script=Han}/gu) ?? []) used.add(char);
-    const {cardFiles,shelfFiles,creditFiles} = await entryFiles(dataDir,index,urls,credits);
+    const {cardFiles,shelfFiles,creditFiles} = await entryFiles(dataDir,index,urls,credits,emit);
     // Keep the variants of any character the user can find, in either direction.
     const query = await source("query.js");
     for (const c of query.match(/\p{Script=Han}/gu)) used.add(c);
@@ -268,6 +291,8 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       "share.js","share-image.js","share-qr.js"]) {
       assets[file] = await readFile(new URL(file, import.meta.url));
     }
+    assets["relations.js"] = Buffer.from("const css = " + JSON.stringify(await source("relations.css")) + ";\n" +
+      await source("relations.js"));
     const bridge = await source("library-bridge.js");
     let app = (await source("app.js"))
       .replace('import {attachLibrary} from "./library-bridge.js";', () => bridge);

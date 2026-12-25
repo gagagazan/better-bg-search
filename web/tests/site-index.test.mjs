@@ -118,3 +118,19 @@ test("a published index cannot silently lose vote packs", async t => {
   await writeFile(join(site,urls.top),data);
   await assert.rejects(restore(),/汇总列/);
 });
+
+test("relation packs are optional but must be complete and hashed", async t => {
+  const {site,urls,meta,restore} = await release(t);
+  meta.relationPacks = 64;
+  await assert.rejects(restore(),/关联分块/);
+  for (let i = 0; i < 64; i++) {
+    const key = "relation-" + i;
+    const data = i === 1 ? '{"1":[[],[[2,"Expansion",null,2020,1,0]],[]]}' : "{}";
+    urls[key] = "./data/" + key + "." + hash(data) + ".json";
+    await writeFile(join(site,urls[key]),data);
+  }
+  const out = await restore();
+  assert.deepEqual(await readFile(join(out,"relation-1.json")),await readFile(join(site,urls["relation-1"])));
+  await writeFile(join(site,urls["relation-1"]),"{}");
+  await assert.rejects(restore(),/校验失败/);
+});

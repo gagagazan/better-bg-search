@@ -1,0 +1,12 @@
+.relations {grid-column:1/-1;margin-top:20px;padding-top:16px;border-top:1px solid var(--rule);font:400 14px/1.5 var(--ui);color:var(--text);min-width:0}
+.relations h3 {margin:0 0 6px;font:600 17px/1.5 var(--ui)}
+.relations h4 {margin:15px 0 4px;color:var(--sub);font:600 13px/1.5 var(--ui)}
+.relations p {margin:4px 0;color:var(--sub);font:400 13px/1.5 var(--ui)}
+.relations p:empty {display:none}
+.relations button,.relation-back {min-height:40px;color:var(--accent);font:500 14px/1.4 var(--ui)}
+.relations [data-related]:not([hidden]) {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;border-top:1px solid var(--line);padding:9px 4px;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;color:var(--text)}
+.relations [data-related]:hover {background:var(--tint);color:var(--accent)}
+.relations small {display:block;color:var(--muted);font:400 12px/1.5 var(--ui)}
+.relations [aria-hidden] {font-size:20px;color:var(--accent)}
+.relations [data-more] {width:100%;border-top:1px solid var(--line)}
+.relation-back {grid-column:1/-1;justify-self:start}
