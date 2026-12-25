@@ -15,6 +15,7 @@ const fields = {
   best: "最佳人数|最佳|最优人数|bp|zj", expansion: "扩展|扩展包|exp|x", name: "名称|名字|游戏名|标题|n",
   original: "原名|英文名|o", category: "类别|分类|题材|主题|c", mechanic: "机制|玩法|m", tag: "标签",
   designer: "设计师|设计|作者|游戏设计师|author|d", artist: "艺术家|美术师|美术|插画师|画师|插画|illustrator|a",
+  publisher: "出版社|出版商|出版方|pub",
   personal: "清单|清单名|list|个人标签|我的标签|我的|my",
   length: "长|长度|盒长", width: "宽|宽度|盒宽", height: "高|高度|厚度|厚|深|盒高|depth",
   abstracts: "抽象排名", cgs: "集换排名", childrensgames: "儿童排名", familygames: "家庭排名",
@@ -28,9 +29,12 @@ export function tagField(field) {
   const key = keys.get(fold(field));
   return key === "mechanic" || key === "category" || key === "tag" ? key : null;
 }
+export const creditRoles = [
+  ["designer","d","设计师"], ["artist","a","艺术家"], ["publisher","pub","出版社"],
+];
 export function creditField(field) {
   const key = keys.get(fold(field));
-  return key === "designer" || key === "artist" ? key : null;
+  return key === "designer" || key === "artist" || key === "publisher" ? key : null;
 }
 export const creditWord = (name, id) => id ? "#" + id : '"' + name.replace(/["“”「」『』＂]/g,'""') + '"';
 const detailKeys = new Set(["age","rage","ld","weight", "weightVotes", "minPlayers", "maxPlayers", "time", "minTime"]);
@@ -95,11 +99,15 @@ export const creditAliases = [
   ["designer",789,"Vlaada Chvátil",["VC"]],
   ["designer",48762,"KayaK",["K神"]],
   ["artist",48762,"KayaK",["K神"]],
+  ["publisher",157,"asmodee",["艾赐魔袋"]],
+  ["publisher",17,"Fantasy Flight Games",["FFG"]],
+  ["publisher",28415,"GoKids 玩樂小子",["玩乐小子"]],
+  ["publisher",38209,"Gameland 游戏大陆",["游戏大陆"]],
   ["artist",70533,"Mihajlo Dimitrievski",["The Mico"]],
 ];
 const bareAliases = new Map();
 for (const [role,id,,aliases] of creditAliases) for (const alias of aliases) {
-  if (/^[\p{Script=Han}·]+$/u.test(alias))
+  if (role !== "publisher" && /^[\p{Script=Han}·]+$/u.test(alias))
     bareAliases.set(alias,bareAliases.has(alias) ? null : role + ":#" + id);
 }
 const bareCredit = word => bareAliases.get(/[\u3400-\u9fff]/.test(word) ? simplified(word) : word);
@@ -304,9 +312,10 @@ export function compile(query, {terms, lookup, personal, credits}) {
       throw new Error("只能检索公开目录，不能通过工具查询本机清单。");
     if (!value && key === "personal")
       throw new Error(personal?.size ? "请输入清单名，或从下拉菜单中选择。" : "还没有清单，可以在「我的桌游」里新建。");
-    if (key === "designer" || key === "artist") {
-      if (op !== "=" && op !== "!=") throw new Error("姓名请用 : 或 !=");
-      if (!value) throw new Error("请输入姓名，或从下拉菜单中选择。");
+    if (key === "designer" || key === "artist" || key === "publisher") {
+      const label = key === "publisher" ? "出版社名称" : "姓名";
+      if (op !== "=" && op !== "!=") throw new Error(label + "请用 : 或 !=");
+      if (!value) throw new Error("请输入" + label + "，或从下拉菜单中选择。");
       usesCredits = true;
       return credits ? credits.predicate(key,match[3],op === "!=") : () => null;
     }

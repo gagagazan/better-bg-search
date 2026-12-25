@@ -1,4 +1,4 @@
-import {languageLevels, creditWord} from "./query.js";
+import {languageLevels, creditRoles, creditWord} from "./query.js";
 
 const entities = {"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"};
 export const escape = value => String(value).replace(/[&<>"']/g, symbol => entities[symbol]);
@@ -204,18 +204,23 @@ export function creditInfo(credits) {
   if (!credits) return "";
   return credits.map((names,i) => {
     if (!names?.length) return "";
-    const role = i ? "艺术家" : "设计师";
+    const [key,short,role] = creditRoles[i];
+    const publisher = key === "publisher";
+    const limit = publisher ? 2 : 4;
     const button = entry => {
       const [name,id] = Array.isArray(entry) ? entry : [entry];
-      const word = (i ? "a:" : "d:") + creditWord(name,id);
+      const word = short + ":" + creditWord(name,id);
       return '<button type="button" data-credit="' + escape(word) + '" title="' + role +
         (id ? " #" + id : "") + ' · 点击筛选，右键排除">' + escape(name) + '</button>';
     };
     const namesHTML = items => items.map((entry,j) => j + 1 === items.length ?
       button(entry) : '<span class="credit-name">' + button(entry) + '、</span>').join("");
-    const more = names.length > 4 ? '<details><summary><span>另 ' + (names.length - 4) +
-      ' 位</span><span>收起</span></summary>' + namesHTML(names.slice(4)) + '</details>' : "";
-    return '<div class="credit-row"><dt>' + role + '</dt><dd>' + namesHTML(names.slice(0,4)) + more + '</dd></div>';
+    const extra = publisher ? '<span class="publisher-list"><small>汇总各版本，未区分首版或中文版</small>' +
+      names.slice(limit).map(button).join("") + '</span>' : namesHTML(names.slice(limit));
+    const more = names.length > limit ? '<details><summary><span>另 ' + (names.length - limit) +
+      (publisher ? ' 家' : ' 位') + '</span><span>收起</span></summary>' + extra + '</details>' : "";
+    const note = publisher ? ' title="BGG 收录的各版本出版社，顺序不代表首版或中文版"' : "";
+    return '<div class="credit-row"><dt' + note + '>' + role + '</dt><dd>' + namesHTML(names.slice(0,limit)) + more + '</dd></div>';
   }).join("");
 }
 

@@ -1,6 +1,6 @@
 import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
 import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleToken} from "./filters.js";
-import {personalWord, needsCredits, normalizeSyntax} from "./query.js";
+import {creditRoles, personalWord, needsCredits, normalizeSyntax} from "./query.js";
 import {appearance, bookDetail} from "./appearance.js";
 import {attachLibrary} from "./library-bridge.js";
 
@@ -726,7 +726,7 @@ function paint(data) {
     $(".pager").hidden = true;
     $("#count").textContent = waitingForCredits ? "正在读取署名…" : "正在读取尺寸…";
     html.dataset.wait = "";
-    $("#progress").textContent = waitingForCredits ? "正在读取设计师和艺术家…" : "正在读取包装尺寸…";
+    $("#progress").textContent = waitingForCredits ? "正在读取署名资料…" : "正在读取包装尺寸…";
     if (failures.has(part)) return failure(part);
     status();
     load(part);
@@ -1017,6 +1017,7 @@ function showCoverage(event) {
 }
 
 const moreCodes = $("#codes details");
+if (!meta.credits?.publisher) document.querySelector("[data-publisher]")?.remove();
 if (!urls.credits) for (const row of document.querySelectorAll("[data-byline]")) row.remove();
 moreCodes.ontoggle = () => {
   if (moreCodes.open) moreCodes.scrollIntoView({block:"start"});
@@ -1186,7 +1187,7 @@ function showOptions(start) {
   // and replacement offsets still come from the current query.
   const cacheable = !needle && tags === options.length && (scope === "mechanic" || scope === "category");
   suggest.innerHTML = tags || person ? '<div class="suggest-head" aria-hidden="true"><span>' +
-    (person ? (scope === "artist" ? "艺术家" : "设计师") : tags + ' 个' + label) +
+    (person ? creditRoles.find(([key]) => key === scope)[2] : tags + ' 个' + label) +
     '</span><span class="desktop-tip">↑ ↓ 选择　回车填入</span><span>收录款数</span></div>' : "";
   if (!tags || options.some(x => x.entry)) return extendOptions();
   let list = cacheable && tagMenus.get(scope);
@@ -1235,6 +1236,7 @@ function showCreditOptions({request,choices}) {
 function completeText(browse = false) {
   if (composing || input.selectionStart !== input.selectionEnd || document.activeElement !== input) return hideOptions();
   const choices = suggestions(input.value, terms, input.selectionStart, browse, library.labels, !!urls.credits)
+    .filter(({value,browse}) => meta.credits?.publisher || !browse || !/^(pub|publisher|出版社):$/i.test(value))
     .filter(({shortcut}) => meta.pollPacks || !shortcut)
     .filter(({alias}) => !alias || aliasCounts?.[alias.role+alias.id]);
   pendingCredit = null;

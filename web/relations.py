@@ -3,6 +3,8 @@ from collections import Counter, defaultdict
 import re
 import xml.etree.ElementTree as ET
 
+from pipeline.details import credits
+
 
 # Only explicit statements about the described game. Never infer standalone
 # support from an integration link or from the absence of a parent.
@@ -25,10 +27,12 @@ def play_mode(description):
     return None
 
 
-def links(game, xml, modes=None):
+def links(game, xml, modes=None, publishers=None):
     item = ET.fromstring(xml)
     if int(item.attrib["id"]) != game:
         raise ValueError("详情缓存的 BGG ID 不一致")
+    if publishers is not None:
+        publishers[game] = [(i, name) for role, i, name in credits(item) if role == "publisher"]
     if modes is not None:
         mode = play_mode(item.findtext("description") or "")
         if mode:
@@ -46,7 +50,7 @@ def links(game, xml, modes=None):
             yield "child", peer
 
 
-def collect(databases, games, version, modes=None):
+def collect(databases, games, version, modes=None, publishers=None):
     # Choose the latest complete record for each ID before interpreting edges.
     latest = {}
     for db in databases:
@@ -56,7 +60,8 @@ def collect(databases, games, version, modes=None):
                 relevant = b'boardgameexpansion' in xml or b'boardgameintegration' in xml
                 if modes is not None:
                     modes.pop(game, None)
-                latest[game] = (fetched, list(links(game, xml, modes)) if relevant else [])
+                latest[game] = (fetched, list(links(game, xml, modes, publishers))
+                                if relevant or publishers is not None else [])
     return {game: edges for game, (_, edges) in latest.items()}
 
 
@@ -95,13 +100,13 @@ def graph(records, games):
     return dict(result), stats
 
 
-def export_relations(databases, archives, version, core, tail, out, dump):
+def export_relations(databases, archives, version, core, tail, out, dump, publishers=None):
     from pipeline.supplement import read_fallbacks
     games = {i: kind for part in (core, tail) for i, kind in zip(part["id"], part["expansion"])}
     modes = {}
-    records = collect(databases, games, version, modes)
+    records = collect(databases, games, version, modes, publishers)
     for game, xml in read_fallbacks(archives, games, records).items():
-        records[game] = list(links(game, xml, modes))
+        records[game] = list(links(game, xml, modes, publishers))
     relations, counts = graph(records, games)
     counts.update(mode for game, mode in modes.items() if game in relations)
     print("BGG 关联", dict(counts))

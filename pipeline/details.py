@@ -7,7 +7,10 @@ from benchmark.data import SUMMARY_LABELS, integer, parse_detail, positive, summ
 
 
 DETAIL_SCHEMA_VERSION = 2
-ROLES = {"boardgamedesigner": "designer", "boardgameartist": "artist"}
+ROLES = {"boardgamedesigner": "designer", "boardgameartist": "artist",
+         "boardgamepublisher": "publisher"}
+# BGG also files publication statuses as publisher links. None names an organisation.
+PUBLICATION_STATUS = {4, 171, 772, 1001, 3320, 14029}
 
 SCHEMA = """
 CREATE TABLE details (
@@ -72,6 +75,8 @@ def credits(item):
         person = positive(link.get("id"))
         name = (link.get("value") or "").strip()
         if not person or not name or name.casefold() in {"(uncredited)", "(public domain)"}:
+            continue
+        if role == "publisher" and person in PUBLICATION_STATUS:
             continue
         if (role, person) not in seen:
             seen.add((role, person))

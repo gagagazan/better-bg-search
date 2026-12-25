@@ -182,7 +182,7 @@ export class Search {
     if (query.filterGroups.has("more") && !this.top.age)
       throw new Error("这份索引暂未收录建议年龄和语言依赖度。");
     if (query.usesCredits && (!this.dictionary.credits || query.pendingName)) {
-      if (!this.meta.credits) throw new Error("这份索引暂未收录设计师和艺术家。");
+      if (!this.meta.credits) throw new Error("这份索引暂未收录署名资料。");
       return {waitingForCredits:true};
     }
     if (query.matchBox && this.waitingForBoxes) return {waitingForBoxes:true};

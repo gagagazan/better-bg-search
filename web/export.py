@@ -196,7 +196,7 @@ def add_supplement(db, core, tail, terms, loaded, *, expansions_only):
     return len(games)
 
 
-def pack_credits(core, tail, sources, caches):
+def pack_credits(core, tail, sources, caches, publishers=None):
     """Align credits with the top rows and packed tail, leaving the search files unchanged."""
     games = core["id"] + [tail["id"][i] for i in tail.get("extra", {}).get("rows", [])]
     positions = {game: i for i, game in enumerate(games)}
@@ -204,6 +204,11 @@ def pack_credits(core, tail, sources, caches):
     columns = {role: [None] * len(games) for role in ROLES.values()}
 
     def append(game, role, person, name):
+        if role == "publisher" and publishers is not None and game in publishers:
+            return
+        store(game, role, person, name)
+
+    def store(game, role, person, name):
         if (person, name) not in keys:
             keys[person, name] = len(names)
             names.append((person, name))
@@ -242,13 +247,27 @@ def pack_credits(core, tail, sources, caches):
                     for entry in credits(item):
                         append(game, *entry)
                     legacy.remove(game)
+    # Backfill game-level publishers for older snapshots without another XML pass.
+    # A renamed publisher has one dictionary entry per ID, using its longest label.
+    if publishers:
+        labels = {}
+        for entries in publishers.values():
+            for publisher, name in entries:
+                if len(name) > len(labels.get(publisher, "")):
+                    labels[publisher] = name
+        for game in games:
+            for publisher, _ in publishers.get(game, ()):
+                store(game, "publisher", publisher, labels[publisher])
+    if not any(columns["publisher"]):
+        del columns["publisher"]
     return {"names": names, **columns}
 
 
 def split_credits(people, top):
     """Keep a single dictionary, putting names used in the top rows first."""
     names = people["names"]
-    first = {i for role in ROLES.values() for row in people[role][:top] if row for i in row}
+    roles = [role for role in ROLES.values() if role in people]
+    first = {i for role in roles for row in people[role][:top] if row for i in row}
     # Don't add a request for small catalogs where the front already contains
     # most of the dictionary. Both parts use the same global person offsets.
     if not first or len(first) * 2 >= len(names):
@@ -257,7 +276,7 @@ def split_credits(people, top):
     positions = {old: new for new, old in enumerate(order)}
     front = {"names": [names[i] for i in order[:len(first)]]}
     rest = {"names": [names[i] for i in order[len(first):]]}
-    for role in ROLES.values():
+    for role in roles:
         rows = [[positions[i] for i in row] if row else None for row in people[role]]
         front[role], rest[role] = rows[:top], rows[top:]
     return front, rest
@@ -427,14 +446,20 @@ def main(*, version_folders=version_sources, print_covers=None):
             # A row with missing votes still has details. Keep just the holes
             # in the ranked segment, independent of which fields are populated.
             missing = [i for i, game in enumerate(core["id"]) if game not in loaded]
+            publishers = {}
+            if args.relation_state:
+                from web.relations import export_relations
+                caches = [stack.enter_context(database(path)) for path in args.relation_state]
+                credit_meta["relationPacks"] = export_relations(
+                    caches, args.relation_xml, source["detail_version"], core, tail, out, dump, publishers)
             people = pack_credits(core, tail, [detail_db, extra_db],
-                                  [*args.credit_state, root / "state.sqlite", root / "bgg-expansions/state.sqlite"])
+                                  [*args.credit_state, root / "state.sqlite", root / "bgg-expansions/state.sqlite"], publishers)
             if people["names"]:
                 front, rest = split_credits(people, len(core["id"]))
                 if front:
                     dump(out / "credits-front.json", front)
                 dump(out / "credits.json", rest)
-                credit_meta["credits"] = {role: sum(map(bool, people[role])) for role in ROLES.values()}
+                credit_meta["credits"] = {role: sum(map(bool, people[role])) for role in ROLES.values() if role in people}
         deduplicate_names(core)
         deduplicate_names(tail)
         if len(core["id"]) + len(tail["id"]) != artifacts["catalog"]["rows"] or details != artifacts["details"]["rows"]:
@@ -467,12 +492,6 @@ def main(*, version_folders=version_sources, print_covers=None):
                     image_meta["printBase"] = base
                 for part, data in packs.items():
                     dump(out / f"print-{part}.json", data)
-    if args.relation_state:
-        from web.relations import export_relations
-        with ExitStack() as stack:
-            caches = [stack.enter_context(database(path)) for path in args.relation_state]
-            credit_meta["relationPacks"] = export_relations(
-                caches, args.relation_xml, source["detail_version"], core, tail, out, dump)
     rest_boxes = len(tail["box"])
     boxes = len(core["box"]) + rest_boxes
     if boxes:

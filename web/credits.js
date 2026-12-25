@@ -1,4 +1,4 @@
-import {creditAliases, creditField, creditWord, fold, listName} from "./query.js";
+import {creditAliases, creditField, creditRoles, creditWord, fold, listName} from "./query.js";
 
 // Loaded in the worker on the first scoped query. Display text always retains
 // BGG's spelling. A plain keyboard can still find Loïc, Łukasz and Jørgen.
@@ -9,21 +9,24 @@ function keyOf(name) {
     .replace(/ß/g,"ss").replace(/ø/g,"o").replace(/ł/g,"l").trim().replace(/\s+/g," ");
 }
 
-const roles = ["designer","artist"];
+const roles = creditRoles.map(([key]) => key);
 const invalid = () => { throw new Error("署名索引与目录不符"); };
 
 export class Credits {
   constructor(columns, meta, {front, partial = false} = {}) {
     // A large index puts the top games and their names in a smaller part.
     // Person numbers in both files refer to the concatenated dictionary.
-    this.aliases = {designer:new Map(),artist:new Map()};
+    this.aliases = Object.fromEntries(roles.map(role => [role,new Map()]));
+    // Older releases have only the two personal credit columns.
+    this.roles = meta.credits?.publisher == null ? roles.slice(0,2) : roles;
+    if (this.roles.length < 3 && (columns?.publisher || front?.publisher)) invalid();
     for (const [role,id,,aliases] of creditAliases)
       for (const alias of aliases) this.aliases[role].set(keyOf(alias),id);
     this.partial = partial;
     if (front) {
       if (partial || !meta.restDetails || !front.names?.length) invalid();
       const combined = {};
-      for (const key of ["names", ...roles]) {
+      for (const key of ["names", ...this.roles]) {
         if (!Array.isArray(front[key]) || !Array.isArray(columns?.[key]) ||
             (key !== "names" && front[key].length !== meta.top)) invalid();
         combined[key] = front[key].concat(columns[key]);
@@ -36,14 +39,14 @@ export class Credits {
       if (!Array.isArray(pair) || pair.length !== 2 || !Number.isSafeInteger(pair[0]) || pair[0] < 1
           || typeof pair[1] !== "string" || !pair[1].trim()) invalid();
       const [id, name] = pair;
-      return {id, name, key:keyOf(name), designer:0, artist:0};
+      return {id, name, key:keyOf(name), designer:0, artist:0, publisher:0};
     });
     this.ranked = {};
     this.duplicate = {};
     this.columns = columns;
     this.top = meta.top;
     const missing = new Set(meta.missingDetails);
-    for (const role of roles) {
+    for (const role of this.roles) {
       const column = columns[role];
       if (!Array.isArray(column) || column.length !== size) invalid();
       let count = 0;
@@ -69,7 +72,7 @@ export class Credits {
   }
 
   attach(top, tail) {
-    for (const role of roles) {
+    for (const role of this.roles) {
       if (top) top[role] = this.columns[role].slice(0,this.top);
       if (tail && !this.partial) tail[role] = this.columns[role].slice(this.top);
     }
@@ -78,7 +81,7 @@ export class Credits {
   // Detail views can use a small shard without pulling the search dictionary.
   // A homonym needs the BGG person ID to make a click unambiguous.
   detail(index) {
-    return roles.map(role => this.columns[role][index]?.map(n => {
+    return this.roles.map(role => this.columns[role][index]?.map(n => {
       const {id,name,key} = this.entries[n];
       return this.duplicate[role].has(key) ? [name,id] : name;
     }) ?? null);
@@ -89,7 +92,7 @@ export class Credits {
   }
 
   suggest(role, raw) {
-    if (!roles.includes(role)) return [];
+    if (!this.roles.includes(role)) return [];
     const needle = keyOf(raw.replace(/^"|"$/g,"").replaceAll('""','"'));
     const number = /^#\d+$/.test(needle) ? +needle.slice(1) : null;
     const aliases = this.aliases[role];
@@ -135,6 +138,7 @@ export class Credits {
   }
 
   predicate(role, raw, exclude) {
+    if (!this.roles.includes(role)) throw new Error("这份索引暂未收录出版社。");
     const exact = raw.startsWith('"') && raw.endsWith('"');
     const id = exact ? null : /^#\d+$/.test(raw) ? +raw.slice(1) : this.aliases[role].get(keyOf(raw));
     const needle = keyOf(listName(raw));

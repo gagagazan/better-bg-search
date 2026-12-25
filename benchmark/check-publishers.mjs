@@ -1,0 +1,62 @@
+// Run against a complete local export. Counts come from the source columns,
+// independently of the search engine and of the small detail packs.
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {join} from "node:path";
+import {uiBrowser} from "./ui-browser.mjs";
+import {serve} from "../web/serve.mjs";
+
+const {urls,meta} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
+const part = key => JSON.parse(readFileSync(join("dist",urls[key])));
+const packs = [urls["credits-front"] && part("credits-front"),part("credits")].filter(Boolean);
+const names = packs.flatMap(p => p.names);
+const rows = packs.flatMap(p => p.publisher);
+assert.equal(rows.filter(Boolean).length,meta.credits.publisher);
+const count = id => rows.filter(row => row?.some(n => names[n][0] === id)).length;
+const wingspan = rows[part("top").id.indexOf(266192)];
+const server = await serve("dist");
+const base = "http://127.0.0.1:" + server.address().port + "/";
+const browser = await uiBrowser();
+try {
+  for (const [variant,width] of [["A",390],["B",320],["C",1280],["D",1280],["E",390]]) {
+    const page = await browser.newPage({viewport:{width,height:844},hasTouch:width<500});
+    page.setDefaultTimeout(12000);
+    const errors = [], requests = [];
+    page.on("pageerror",e => errors.push(e.message));
+    page.on("request",r => { if (/\/credits(?:-front)?\./.test(r.url())) requests.push(r.url()); });
+    await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
+    await page.goto(base + "?variant=" + variant + "#q=id:266192");
+    const choose = page.locator('.record[data-id="266192"] h2 [data-open]');
+    await choose.click();
+    const root = page.locator(variant === "D" ? "#reader" : "#detail");
+    const companies = root.locator('[data-credit^="pub:"]');
+    await companies.first().waitFor();
+    assert.equal(requests.length,0);
+    assert.equal(await companies.count(),wingspan.length);
+    assert.equal(await root.locator('[data-credit^="pub:"]:visible').count(),2);
+    const toggle = root.locator(".credit-row:has(.publisher-list) summary");
+    assert.match(await toggle.innerText(),new RegExp("另 " + (wingspan.length-2) + " 家"));
+    await toggle.click();
+    const list = root.locator(".publisher-list");
+    assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight <= 320));
+    await toggle.click();
+    await toggle.click();
+    const company = companies.nth(4);
+    await company.click({button:variant === "B" ? "right" : "left"});
+    await page.waitForSelector('html[data-credits="ready"] #results[aria-busy="false"]',{state:"attached"});
+    assert.equal(await page.inputValue("#query"),'id:266192 ' + (variant === "B" ? "!" : "") + 'pub:"asmodee"');
+    await page.fill("#query","出版社:艾");
+    const option = page.locator("#suggestions [role=option]").first();
+    await option.waitFor();
+    assert.match(await option.innerText(),/asmodee.*艾赐魔袋/i);
+    await option.click();
+    await page.waitForFunction(n => Number(document.querySelector("#count b")?.textContent.replaceAll(",","")) === n,count(157));
+    assert.equal(await page.locator("#results").getAttribute("data-unknown"),String(meta.total-meta.credits.publisher));
+    assert.deepEqual(errors,[]);
+    console.log(variant,width,"出版社展示、展开、筛选与补全通过");
+    await page.close();
+  }
+} finally {
+  await browser.close();
+  server.close();
+}

@@ -39,6 +39,7 @@ python3 -B -m pipeline.update "$catalog" \
 | 玩法详情 | [更新脚本](../pipeline/update.py) 选取综合排名 1–10,000 的本体，按 BGG ID 请求 [XML API2](https://boardgamegeek.com/wiki/page/BGG_XML_API2) 的 `thing?stats=1` |
 | 人数 | [详情解析](../pipeline/details.py) 用 `minplayers` 和 `maxplayers` 记录支持人数，推荐和最佳人数分别取自 BGG 玩家投票 `suggested_numplayers` 的两项摘要，缺少摘要时保持未知 |
 | 署名 | 只读游戏本身的 `boardgamedesigner` 和 `boardgameartist` 链接，保留人物编号、原名和角色。单个发行版本的艺术家不并入游戏署名 |
+| 出版社 | 取游戏本身的 `boardgamepublisher` 链接，按 BGG 出版社编号去重。跳过自行出版、公版、网络发布、寻找出版商、未知和自行开发电子游戏等状态。仅代表游戏级关联 |
 
 ## 4. 补充尺寸、扩展并构建预览
 

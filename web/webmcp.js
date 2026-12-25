@@ -14,7 +14,7 @@ const search = {
     playerMode:choice(Object.keys(mode),"supported 规则支持，recommended 玩家推荐，best 玩家票选最佳。与 players 一起用。"),
     maxMinutes:integer(1,99999,"最长游戏时间上限，单位为分钟"),
     kind:choice(Object.keys(kind),"all 全部（默认），base 本体，expansion 扩展"),
-    query:{type:"string",maxLength:960,description:'可选的 BBGS 条件，与其他参数同时满足。空格表示同时满足，| 表示任选，! 排除。例子有 r<=100 s>=7 w<3、合作|推理、c:动物 m:手牌管理、n:"Ark Nova"、id:342942、d:"Martin Wallace"（设计师）、a:Loic（艺术家）。'},
+    query:{type:"string",maxLength:960,description:'可选的 BBGS 条件，与其他参数同时满足。空格表示同时满足，| 表示任选，! 排除。例子有 r<=100 s>=7 w<3、合作|推理、c:动物 m:手牌管理、n:"Ark Nova"、id:342942、d:"Martin Wallace"（设计师）、a:Loic（艺术家）、pub:Asmodee（各版本出版社）。'},
     sort:choice([...orders.keys()],[...orders].map(([key,title]) => key+" "+title).join("，")),
     page:integer(1,100000,"从 1 开始，默认第 1 页"),
   }),

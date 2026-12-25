@@ -106,7 +106,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       if (data === top ? !index.missing.has(i) : data.slot?.[i]) {
         if (credits) {
           const names = credits.detail(data === top ? i : meta.top + data.slot[i] - 1);
-          if (names[0] || names[1]) byPack[pack][id] = names;
+          if (names.some(Boolean)) byPack[pack][id] = names;
         }
         card[4] = eligible.length % shelves.length;
         eligible.push(id);
@@ -337,7 +337,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       throw new Error("仅本地预览可指定局域网分享地址");
     const aliasCounts = {};
     if (credits) for (const [role,id] of [...creditAliases,...creditHints]) {
-      const count = credits.entries.find(entry => entry.id === id)?.[role];
+      const count = credits.entries.find(entry => entry.id === id && entry[role])?.[role];
       if (count) aliasCounts[role + id] = count;
     }
     const config = JSON.stringify({meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");

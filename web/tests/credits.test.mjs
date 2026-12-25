@@ -193,3 +193,36 @@ test("community aliases are scoped by role and exact ID", () => {
   assert.equal(suggestions("RK",{},2,false,[],true)[0].value,"d:#2");
   assert.equal(credits.suggest("artist","颜")[0].name,"Ian O'Toole");
 });
+
+test("publisher queries cover all editions and keep person IDs, player counts and missing rows separate", () => {
+  const m = {...meta, credits:{...meta.credits,publisher:4}};
+  const data = {...parts, names:[...parts.names,[157,"asmodee"],[6,"Studio Games"],[99,"Studio Games"]],
+    publisher:[[7,8],[9],null,null,[7],[8]]};
+  const index = new Search(structuredClone(top),m,{});
+  const credits = new Credits(data,m);
+  index.setCredits(credits);
+  index.complete(structuredClone(rest));
+  for (const q of ["pub:艾赐魔袋","出版社：艾賜魔袋","出版商:asmodee","publisher:#157",'出版方:"asmodee"']) {
+    assert.ok(needsCredits(q));
+    assert.deepEqual(find(index,q),[[1,5],3]);
+  }
+  assert.deepEqual(find(index,"pub:#6"),[[1,7],3]);
+  assert.deepEqual(find(index,"!pub:#6"),[[2,5],3]);
+  assert.deepEqual(find(index,"pub:Studio Games !x")[0],[1,2,7]);
+  assert.equal(needsCredits("p:2"),false);
+  assert.equal(needsCredits("游戏大陆"),false);
+  assert.equal(credits.suggest("publisher","艾")[0].name,"asmodee");
+  assert.deepEqual(credits.suggest("publisher","Studio").map(x=>x.token),["#6","#99"]);
+  assert.match(creditInfo(credits.detail(0)),/data-credit="pub:#6"/);
+  assert.throws(()=>ready().page({q:"pub:Test"}),/暂未收录出版社/);
+  assert.throws(()=>new Credits(parts,m),/署名索引/);
+});
+
+test("publisher bylines show two names, retaining all the other clickable entries", () => {
+  const names = ["A & B","B",["C",54],"D"];
+  const html = creditInfo([null,null,names]);
+  assert.match(html,/出版社<\/dt>.*A &amp; B.*另 2 家.*pub:#54/);
+  assert.equal((html.match(/data-credit=/g) || []).length,4);
+  assert.ok(!creditInfo([null,null,names.slice(0,2)]).includes("<details>"));
+  assert.equal(suggestions("出版社:艾",{},5,false,[],true)[0].role,"publisher");
+});

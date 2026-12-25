@@ -19,7 +19,11 @@ def game(game_id):
         <link type="boardgameartist" id="bad" value="Invalid"/>
         <link type="boardgameartist" id="11" value="  "/>
         <link type="boardgamepublisher" id="90" value="Publisher"/>
+        <link type="boardgamepublisher" id="90" value="Publisher"/>
+        <link type="boardgamepublisher" id="3320" value="(Unknown)"/>
+        <link type="boardgamepublisher" id="4" value="(Self-Published)"/>
         <versions><item type="boardgameversion" id="123">
+            <link type="boardgamepublisher" id="222" value="Edition publisher"/>
             <link type="boardgameartist" id="42" value="Edition artist"/>
         </item></versions>
     </item>"""
@@ -45,6 +49,7 @@ class CreditTests(unittest.TestCase):
             stats = build_details(top, {11: game(11)})
             self.assertEqual(stats["coverage"]["designer"], 1)
             self.assertEqual(stats["coverage"]["artist"], 1)
+            self.assertEqual(stats["coverage"]["publisher"], 1)
             old.executescript("CREATE TABLE details (id INTEGER); INSERT INTO details VALUES (22), (23)")
             cache = Path(temp) / "state.sqlite"
             with closing(sqlite3.connect(cache)) as db:
@@ -53,9 +58,14 @@ class CreditTests(unittest.TestCase):
                                [(11, "already in snapshot"), (13, "outside scope"), (21, "unselected"), (22, game(22))])
                 db.commit()
             data = pack_credits(core, tail, [top, old], [cache])
-            self.assertEqual(data, {"names": [(19, "Loïc Smith"), (6, "June & Bill")],
+            self.assertEqual(data, {"names": [(19, "Loïc Smith"), (6, "June & Bill"), (90, "Publisher")],
                                     "designer": [[0, 1], None, [0, 1], None],
-                                    "artist": [[0], None, [0], None]})
+                                    "artist": [[0], None, [0], None],
+                                    "publisher": [[2], None, [2], None]})
+            patched = pack_credits(core, tail, [top, old], [cache],
+                                   {11: [(19, "Company")], 22: [(19, "Company Ltd."), (90, "Publisher")]})
+            self.assertEqual(patched["publisher"], [[2], None, [2, 3], None])
+            self.assertEqual(patched["names"][2:], [(19, "Company Ltd."), (90, "Publisher")])
             with closing(sqlite3.connect(cache)) as db:
                 db.execute("UPDATE cached_details SET xml=? WHERE game_id=22", (game(21),))
                 db.commit()

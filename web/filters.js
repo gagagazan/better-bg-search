@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {languageLevels, compactSpacing, creditAliases, creditHints, creditField, filterTerm, fold, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {languageLevels, compactSpacing, creditAliases, creditHints, creditRoles, creditField, filterTerm, fold, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -389,10 +389,10 @@ export function suggestions(text, terms, caret = text.length, browse = false, pe
         hint:description + (size ? " · " + size + " 个" : "")});
     }
     if (withCredits) {
-      for (const [kind,short,name] of [["designer","d","设计师"],["artist","a","艺术家"]]) {
+      for (const [kind,short,name] of creditRoles) {
         if (!name.startsWith(needle) && !kind.startsWith(needle) && creditField(needle) !== kind) continue;
         const value = (needle === short || needle === kind ? needle : name) + ":";
-        choices.push({from,to,value,browse:true,hint:value === name + ":" ? "按姓名筛选 · " + short + ":" : name});
+        choices.push({from,to,value,browse:true,hint:value === name + ":" ? "按" + name + "筛选 · " + short + ":" : name});
       }
     }
     if (!needle) {
@@ -402,8 +402,8 @@ export function suggestions(text, terms, caret = text.length, browse = false, pe
     if (withCredits) for (const [role,id,name,aliases] of creditAliases) {
       const alias = aliases.find(a => fold(a) === needle) || aliases.find(a => fold(a).startsWith(needle));
       if (!alias) continue;
-      choices.push({from,to,value:(role === "artist" ? "a:" : "d:")+"#"+id,
-        alias:{name,alias,role,id},hint:role === "artist" ? "艺术家" : "设计师"});
+      const [,short,hint] = creditRoles.find(([key]) => key === role);
+      choices.push({from,to,value:short+":#"+id,alias:{name,alias,role,id},hint});
     }
     if (withCredits) for (const [,id,name,[phrase]] of creditHints) {
       if (needle === fold(phrase)) choices.push({from,to,value:"a:#"+id,hint:"艺术家",

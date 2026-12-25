@@ -268,6 +268,10 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .credit-row details:not([open]) {margin-inline-start:8px}
 .credit-row details summary {min-height:0;padding:0;color:var(--accent);font-size:13px;cursor:pointer}
 .credit-row details[open] summary {float:right;margin-inline-start:8px}
+.publisher-list {display:grid;clear:both;max-height:min(38dvh,320px);overflow:auto;gap:2px;padding:2px 3px}
+.publisher-list small {color:var(--muted);font-size:12px}
+.publisher-list button {min-height:32px}
+.publisher-list button:hover {color:var(--accent)}
 .credit-row details[open] summary span:first-child,.credit-row details:not([open]) summary span:last-child {display:none}
 #detail .links,.plate .links {flex-wrap:wrap;row-gap:6px}
 .score-help {gap:4px;min-height:24px;margin-block:-4px;vertical-align:middle}
