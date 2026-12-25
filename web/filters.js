@@ -77,6 +77,27 @@ export function toggleToken(q, word, group = "", force, terms) {
   return toggle(standalone(q, terms), word, group, force);
 }
 
+// Only the clicked, unambiguous credit can equate an exact name with an ID.
+// Preserve substring queries, quoted aliases, other roles and grouped clauses.
+export function toggleCredit(q, word, negative, terms, id) {
+  const parts = standalone(q,terms);
+  const key = equivalent(word);
+  const scope = key.slice(0,key.indexOf(":")+1);
+  const value = key.slice(scope.length);
+  // Small detail shards omit IDs for unique names.
+  const known = creditAliases.find(([role,n,name]) => role+":" === scope &&
+    (id ? n === id : value === "#"+n || value === '"'+fold(name)+'"'));
+  const number = id || known?.[1];
+  if (number) {
+    const names = new Set([scope+"#"+number,...(known?.[3] ?? []).map(alias => scope+fold(alias))]);
+    for (const part of parts) {
+      const plain = part.key.replace(/^!/,"");
+      if (names.has(plain)) part.key = (part.key.startsWith("!") ? "!" : "") + key;
+    }
+  }
+  return toggle(parts,(negative ? "!" : "")+word);
+}
+
 function toggle(parts, word, group, force) {
   const key = equivalent(word);
   const opposite = key.startsWith("!") ? key.slice(1) : "!" + key;

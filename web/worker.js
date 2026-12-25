@@ -32,7 +32,7 @@ export async function receive({data,target}) {
   }
   try {
     if (data.type === "creditDetail") {
-      target.postMessage({type:"creditDetail", id:data.id, credits:engine.creditDetail(data.id)});
+      target.postMessage({type:"creditDetail", id:data.id, credits:engine.creditDetail(data.id,true)});
       return;
     }
     if (data.type === "suggestCredits") {

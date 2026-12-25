@@ -80,10 +80,11 @@ export class Credits {
 
   // Detail views can use a small shard without pulling the search dictionary.
   // A homonym needs the BGG person ID to make a click unambiguous.
-  detail(index) {
+  detail(index, includeIds = false) {
     return this.roles.map(role => this.columns[role][index]?.map(n => {
       const {id,name,key} = this.entries[n];
-      return this.duplicate[role].has(key) ? [name,id] : name;
+      if (this.duplicate[role].has(key)) return [name,id];
+      return includeIds ? [name,null,id] : name;
     }) ?? null);
   }
 

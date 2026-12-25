@@ -4,7 +4,7 @@ import {Search} from "../engine.js";
 import {Credits} from "../credits.js";
 import {creditWord, needsCredits, normalizeSyntax} from "../query.js";
 import {cards, creditInfo, details, reader} from "../render.js";
-import {insertSuggestion, suggestions, toggleToken} from "../filters.js";
+import {insertSuggestion, suggestions, toggleCredit, toggleToken} from "../filters.js";
 
 const meta = {total:7, top:4, details:5, missingDetails:[3], expansionDetails:1,
   restTypes:[2,1,0], restDetails:2, restDetailTypes:[1,1,0], credits:{designer:4,artist:3}};
@@ -226,4 +226,17 @@ test("publisher bylines show two names, retaining all the other clickable entrie
   assert.equal((html.match(/data-credit=/g) || []).length,4);
   assert.ok(!creditInfo([null,null,names.slice(0,2)]).includes("<details>"));
   assert.equal(suggestions("出版社:艾",{},5,false,[],true)[0].role,"publisher");
+});
+
+test("credit toggles match exact identities without rewriting unrelated expressions", () => {
+  const word = 'pub:"Fantasy Flight Games"';
+  for (const name of ["pub:FFG","出版社:#17",word]) {
+    assert.equal(toggleCredit("rp2 "+name,word,true,{},17),"rp2 !"+word);
+    assert.equal(toggleCredit("!"+name,word,false,{},17),word);
+    assert.equal(toggleCredit(name,word,false,{}),"");
+  }
+  assert.equal(toggleCredit('pub!=ffg',word,true,{},17),"");
+  const other = 'd:#17 pub:"FFG" pub:Fantasy (pub:#17|pub:FFG)';
+  assert.equal(toggleCredit(other,word,true,{},17),other+" !"+word);
+  assert.equal(toggleCredit("pub:#98",'pub:"Other"',true,{},98),'!pub:"Other"');
 });

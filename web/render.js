@@ -208,9 +208,10 @@ export function creditInfo(credits) {
     const publisher = key === "publisher";
     const limit = publisher ? 2 : 4;
     const button = entry => {
-      const [name,id] = Array.isArray(entry) ? entry : [entry];
+      const [name,id,identity = id] = Array.isArray(entry) ? entry : [entry];
       const word = short + ":" + creditWord(name,id);
-      return '<button type="button" data-credit="' + escape(word) + '" title="' + role +
+      return '<button type="button" data-credit="' + escape(word) + '"' +
+        (identity ? ' data-credit-id="' + escape(String(identity)) + '"' : "") + ' title="' + role +
         (id ? " #" + id : "") + ' · 点击筛选，右键排除">' + escape(name) + '</button>';
     };
     const namesHTML = items => items.map((entry,j) => j + 1 === items.length ?

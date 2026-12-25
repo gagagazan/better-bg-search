@@ -1,5 +1,5 @@
 import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
-import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleToken} from "./filters.js";
+import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleCredit, toggleToken} from "./filters.js";
 import {creditRoles, personalWord, needsCredits, normalizeSyntax} from "./query.js";
 import {appearance, bookDetail} from "./appearance.js";
 import {attachLibrary} from "./library-bridge.js";
@@ -166,6 +166,7 @@ function showFailure(part) {
     return status(label + "加载失败，仍可使用其他条件检索。", "retry");
   }
   if (!current && (state.q || state.page !== 1 || state.sort !== defaultOrder)) {
+    $(".pager").hidden = true;
     if (!previousResults) results.replaceChildren();
     $("#count").textContent = previousResults ? "上次结果" : "检索未完成";
   }
@@ -603,6 +604,8 @@ function setQuery(q, typing = false, keepMenu = false) {
 }
 
 function invalid(message) {
+  // A missing value can be completed only after the failed dictionary retries.
+  if (pendingCredit && failures.has("credits")) return showFailure("credits");
   endDraw();
   markFilters();
   html.removeAttribute("data-wait");
@@ -917,11 +920,6 @@ function paint(data) {
     undo.onclick = () => update(original);
     notice.append(undo);
   }
-  if (waitingForId != null) {
-    const row = rows.find(row => row.id === waitingForId);
-    if (row && !layout.select(results.querySelector('[data-id="' + row.id + '"]'))) showDetail(row);
-    waitingForId = null;
-  }
   results.setAttribute("aria-busy", String(pending && !incomplete && !failures.has("rest")));
   results.dataset.unknown = unknown;
   results.dataset.sequence = data.sequence;
@@ -967,6 +965,7 @@ worker.onmessage = ({data}) => {
     // A warm worker can beat a cold shelf request. Reuse the full local pool.
     if (html.dataset.index === "full") drawIntent?.controller?.abort();
     library.ready();
+    if (data.part === "top" && waitingForId != null) openRequestedCard(waitingForId);
     layout.covers();
     return;
   }
@@ -1070,6 +1069,16 @@ function related(container,row,auto = true) {
     slot.dataset.requested = "true";
     offer("查看本体与扩展");
   }
+}
+
+// A tap targets the visible game, even if the next query filters it out.
+async function openRequestedCard(id) {
+  const [row] = await library.resolve([id],true);
+  if (waitingForId !== id) return;
+  waitingForId = null;
+  if (!row || $("dialog[open]")) return;
+  const card = results.querySelector('[data-id="' + id + '"]');
+  if (!layout.select(card)) showDetail(row);
 }
 
 function showDetail(row, reroll = false, fromHistory = false) {
@@ -1390,7 +1399,7 @@ function chooseTag(button, negative) {
   const {tag:id,credit} = button.dataset;
   $("#detail").close();
   if (location.hash.startsWith("#s=")) state.q = "";
-  if (credit) return toggleFilter((negative ? "!" : "") + credit);
+  if (credit) return update(toggleCredit(state.q,credit,negative,terms,+button.dataset.creditId));
   update(terms[id] ? toggleTag(state.q, id, terms, negative)
     : toggleToken(state.q, (negative ? "!" : "") + button.textContent.trim()));
 }
@@ -1399,7 +1408,7 @@ function toggleFilter(word, group, force) {
 }
 function changePage(value) {
   // The pre-rendered homepage already knows its page count.
-  const pages = current?.pages ?? (!html.dataset.index && state.sort === defaultOrder
+  const pages = current?.pages ?? (!html.dataset.index && !$(".pager").hidden && state.sort === defaultOrder
     ? Number($("#pages").textContent.replaceAll(",","")) : 0);
   if (value < 1 || value > pages || !Number.isInteger(value)) return;
   state.page = value;
@@ -1561,8 +1570,8 @@ document.addEventListener("contextmenu", event => {
 document.addEventListener("click", event => {
   const button = event.target.closest("button");
   const item = event.target.closest("[data-id]");
-  if (item && !event.target.closest("a,[data-tag]") && (button?.hasAttribute("data-open") ||
-      (!button && item.matches(".record") && !window.getSelection()?.toString()))) {
+  if (item || (button && !button.closest("#notice"))) waitingForId = null;
+  if (item && button?.hasAttribute("data-open")) {
     if (results.inert || item.matches(".record") && layout.select(item)) return;
     const id = +item.dataset.id;
     const row = (current ?? previousResults)?.rows.find(row => row.id === id);
@@ -1570,6 +1579,7 @@ document.addEventListener("click", event => {
     else {
       waitingForId = id;
       if (failures.has("top") || failures.has("worker")) retry();
+      else if (html.dataset.index) openRequestedCard(id);
       else status("正在读取游戏详情…");
     }
     return;

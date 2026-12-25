@@ -186,6 +186,25 @@ async function shared(type) {
 }
 
 async function earlyTaps() {
+  for (const target of ["h2 [data-open]",".grade"]) await visit(base,/\/app\.js$/,async (page,release) => {
+    const q = "id:"+top.id[1];
+    await page.fill("#query",q);
+    await page.tap('.record[data-id="'+top.id[0]+'"] '+target);
+    release();
+    await page.waitForSelector("#detail[open]");
+    await full(page);
+    assert.equal(await page.evaluate(() => history.state.bbgsDetail),top.id[0]);
+    await page.tap("#detail .close");
+    await page.waitForSelector('.record[data-id="'+top.id[1]+'"]');
+    assert.equal(await page.inputValue("#query"),q);
+  },null,"commit");
+  await visit(base,/\/app\.js$/,async (page,release) => {
+    await page.locator(".record h2 [data-open]").first().tap();
+    await page.tap("#draw-wait button");
+    release();
+    await full(page);
+    assert.ok(await page.isHidden("#detail"));
+  },null,"commit");
   for (const action of ["page","draw","exclude"]) await visit(base,/\/app\.js$/,async (page,release) => {
     if (action === "exclude") await page.check("#exclude");
     else await page.fill("#query","60m");

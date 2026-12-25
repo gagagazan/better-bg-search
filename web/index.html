@@ -209,6 +209,17 @@
       <div id="notice" role="status" hidden></div>
       <div id="progress">正在读取检索条件…</div>
       <div id="results">{{initial}}</div>
+      <script>
+        // Mobile WebKit needs a local click target for non-button areas.
+        // Route the whole card through the same action before and after startup.
+        document.getElementById("results").addEventListener("click", event => {
+          if (event.defaultPrevented || event.target.closest("a,button,[data-tag]") || window.getSelection()?.toString()) return;
+          const open = event.target.closest(".record")?.querySelector("h2 [data-open]");
+          if (!open) return;
+          event.stopPropagation();
+          open.click();
+        });
+      </script>
       <nav class="pager" aria-label="翻页">
         <button id="prev" aria-label="上一页" aria-keyshortcuts="ArrowLeft" title="上一页（←）" disabled><svg class="icon"><use href="#i-left"/></svg></button>
         <form id="jump"><input aria-label="跳至页码" type="number" value="1" min="1" inputmode="numeric"> / <span id="pages">{{pages}}</span></form>

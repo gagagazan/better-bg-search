@@ -36,6 +36,43 @@ async function query(page,q) {
   await page.press("#query","Enter");
 }
 try {
+  await check("条件链接首段失败隐藏全库分页，重试后显示匹配页数",async page => {
+    intercept = (url,res) => {
+      if (!url.includes("/top.")) return false;
+      res.writeHead(503).end();
+      return true;
+    };
+    await page.goto(base+"#q=pub:FFG");
+    await page.waitForSelector(retry);
+    assert.ok(await page.isHidden(".pager"));
+    intercept = null;
+    await page.click(retry);
+    await page.waitForSelector(ready+" .record");
+    assert.equal(await page.innerText("#pages"),"84");
+    assert.ok(await page.isVisible(".pager"));
+  });
+  await check("署名失败后退格到字段仍可重试补全",async page => {
+    intercept = (url,res) => {
+      if (!/\/credits\..*json$/.test(url)) return false;
+      res.writeHead(503).end();
+      return true;
+    };
+    await page.goto(base);
+    await page.waitForSelector(ready);
+    await page.fill("#query","pub:FFG");
+    await page.waitForSelector(retry);
+    await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "203");
+    for (let i=0;i<3;i++) await page.press("#query","Backspace");
+    await page.waitForFunction(() => !document.querySelector("#count b") &&
+      document.querySelector("#results").ariaBusy === "false");
+    assert.ok(await page.isVisible(retry));
+    assert.equal(await page.innerText(retry),"重新加载");
+    assert.ok(await page.isVisible("#results:not([inert]) .record:first-child"));
+    intercept = null;
+    await page.click(retry);
+    await page.locator("#suggestions button").first().tap();
+    await page.waitForSelector(ready+" .record");
+  });
   await check("目录失败时不能用随机抽取覆盖未完成的检索",async page => {
     let rest, tail;
     intercept = (url,res) => {

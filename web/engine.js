@@ -109,12 +109,12 @@ export class Search {
     this.cache = null;
   }
 
-  creditDetail(id) {
+  creditDetail(id, includeIds = false) {
     const credits = this.dictionary.credits;
     const i = position(this.top,id);
-    if (i >= 0) return credits.detail(i);
+    if (i >= 0) return credits.detail(i,includeIds);
     const slot = this.rest?.slot?.[position(this.rest,id)];
-    return slot ? credits.detail(this.meta.top + slot - 1) : null;
+    return slot ? credits.detail(this.meta.top + slot - 1,includeIds) : null;
   }
 
   setBoxes(columns) {

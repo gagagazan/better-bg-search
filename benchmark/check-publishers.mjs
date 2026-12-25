@@ -18,6 +18,21 @@ const server = await serve("dist");
 const base = "http://127.0.0.1:" + server.address().port + "/";
 const browser = await uiBrowser();
 try {
+  for (const token of ["FFG","#17",'"Fantasy Flight Games"']) {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
+    await page.goto(base+"#q="+encodeURIComponent("pub:"+token));
+    await page.waitForSelector('html[data-index=full][data-credits=ready] #results[aria-busy=false] .record');
+    await page.locator(".record h2 [data-open]").first().click();
+    const company = page.locator('#detail [data-credit^="pub:"]').filter({hasText:"Fantasy Flight Games"}).first();
+    await company.waitFor({state:"attached"});
+    if (!await company.isVisible()) await page.click("#detail .credit-row:has(.publisher-list) summary");
+    await company.click({button:"right"});
+    assert.equal(await page.inputValue("#query"),'!pub:"Fantasy Flight Games"');
+    await page.waitForFunction(n => document.querySelector("#count b")?.textContent === n,
+      (meta.credits.publisher-count(17)).toLocaleString("en-US"));
+    await page.close();
+  }
   if (urls["credits-front"]) {
     // First publisher click on a fully loaded catalog, with both downloads held.
     const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
