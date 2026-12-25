@@ -4,7 +4,7 @@ import {Search} from "../engine.js";
 import {Credits} from "../credits.js";
 import {creditWord, needsCredits, normalizeSyntax} from "../query.js";
 import {cards, creditInfo, details, reader} from "../render.js";
-import {insertSuggestion, suggestions, toggleCredit, toggleToken} from "../filters.js";
+import {insertSuggestion, suggestions, toggleCredit, toggleToken, unfinishedCredit} from "../filters.js";
 
 const meta = {total:7, top:4, details:5, missingDetails:[3], expansionDetails:1,
   restTypes:[2,1,0], restDetails:2, restDetailTypes:[1,1,0], credits:{designer:4,artist:3}};
@@ -59,7 +59,7 @@ test("names are optional, lazy and isolated from the title and edition indexes",
     full.setPersonalIndex(new Map([["owned",new Set([1,6])]]));
     assert.deepEqual(find(full,"@owned d:martin"),[[1],1]);
     assert.equal(full.page({q:"d:#34",random:true}).rows[0].id,7);
-    assert.deepEqual(full.creditDetail(1),[["Martin Wallace","Loïc Billiau"],["Loïc Billiau"]]);
+    assert.deepEqual(full.creditDetail(1),[[["Martin Wallace",null,6],["Loïc Billiau",null,19]],[["Loïc Billiau",null,19]]]);
     assert.equal(full.creditDetail(6),null);
     assert.deepEqual(full.creditDetail(7),[[["Morgan",34]],null]);
     assert.throws(() => full.page({q:"d>9"}),/姓名/);
@@ -239,4 +239,26 @@ test("credit toggles match exact identities without rewriting unrelated expressi
   const other = 'd:#17 pub:"FFG" pub:Fantasy (pub:#17|pub:FFG)';
   assert.equal(toggleCredit(other,word,true,{},17),other+" !"+word);
   assert.equal(toggleCredit("pub:#98",'pub:"Other"',true,{},98),'!pub:"Other"');
+});
+
+test("selection shares the parser's identity rules and completes only standalone credit fields", () => {
+  const word = 'pub:"Fantasy Flight Games"';
+  for (const q of ['pub:#017','出版社:"Fantasy  Flight Games"', 'pub:', '出版商!=']) {
+    assert.equal(toggleCredit("rp2 "+q,word,true,{},17),"rp2 !"+word);
+    assert.equal(toggleCredit(q,word,false,{},17),q.endsWith(":") || q.endsWith("=") ? word : "");
+  }
+  assert.equal(toggleCredit('d:"Loic  Billiau"','d:"Loïc Billiau"',true,{},19),'!d:"Loïc Billiau"');
+  assert.equal(unfinishedCredit("rp2 出版社：",{}),"publisher");
+  assert.equal(unfinishedCredit("!d:",{}),"designer");
+  assert.equal(unfinishedCredit('名称:"pub:"',{}),null);
+  assert.equal(unfinishedCredit("pub:#17",{}),null);
+  const index = ready();
+  const q = "d:Martin Wallace rp2";
+  const names = index.page({q}).resolvedCredits;
+  assert.equal(toggleCredit(q,'d:"Martin Wallace"',true,{},6,names),'rp2 !d:"Martin Wallace"');
+  assert.equal(toggleCredit("!"+q,'d:"Martin Wallace"',false,{},6,names),'rp2 d:"Martin Wallace"');
+  const group = "d:Martin Wallace | d:#19";
+  assert.equal(toggleCredit(group,'d:"Martin Wallace"',true,{},6,names),group+' !d:"Martin Wallace"');
+  assert.equal(toggleCredit("d:Wallace",'d:"Martin Wallace"',true,{},6,index.page({q:"d:Wallace"}).resolvedCredits),
+    'd:Wallace !d:"Martin Wallace"');
 });

@@ -51,7 +51,7 @@ try {
     assert.equal(await page.innerText("#pages"),"84");
     assert.ok(await page.isVisible(".pager"));
   });
-  await check("署名失败后退格到字段仍可重试补全",async page => {
+  for (const action of ["retry","left","right"]) await check("空署名字段从详情返回或改选 "+action,async page => {
     intercept = (url,res) => {
       if (!/\/credits\..*json$/.test(url)) return false;
       res.writeHead(503).end();
@@ -68,6 +68,30 @@ try {
     assert.ok(await page.isVisible(retry));
     assert.equal(await page.innerText(retry),"重新加载");
     assert.ok(await page.isVisible("#results:not([inert]) .record:first-child"));
+    const card = page.locator(".record h2 [data-open]").first();
+    await card.tap();
+    await page.tap("#detail .close");
+    await page.waitForFunction(() => !history.state?.bbgsDetail);
+    await page.waitForSelector('#results:not([inert])[aria-busy=false] .record');
+    assert.equal(await page.innerText(retry),"重新加载");
+    if (action !== "retry") {
+      // Start with Roxley in the last successful result set.
+      await query(page,"pub:#21765");
+      await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "31");
+      await page.fill("#query","pub:");
+      await page.waitForSelector('#results:not([inert])[aria-busy=false] .record[data-id="224517"]');
+      await page.tap('.record[data-id="224517"] h2 [data-open]');
+      const publisher = page.locator('#detail [data-credit^="pub:"]').filter({hasText:/^Roxley$/});
+      await publisher.waitFor({state:"attached"});
+      if (!await publisher.isVisible()) await page.click("#detail .credit-row:has(.publisher-list) summary");
+      await publisher.click({button:action});
+      assert.equal(await page.inputValue("#query"),(action === "right" ? "!" : "")+'pub:"Roxley"');
+      intercept = null;
+      await page.click(retry);
+      await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false] .record');
+      assert.equal(await page.innerText("#count b"),action === "right" ? "162,826" : "83");
+      return;
+    }
     intercept = null;
     await page.click(retry);
     await page.locator("#suggestions button").first().tap();

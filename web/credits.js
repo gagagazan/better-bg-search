@@ -1,28 +1,15 @@
-import {creditAliases, creditField, creditRoles, creditWord, filterTerm, fold, listName} from "./query.js";
-
-// Loaded in the worker on the first scoped query. Display text always retains
-// BGG's spelling. A plain keyboard can still find Loïc, Łukasz and Jørgen.
-function keyOf(name) {
-  if (/^[\x20-\x7e]+$/.test(name)) return name.toLowerCase().trim().replace(/ +/g," ");
-  // Only fold Latin accents. For example, が and か are different syllables.
-  return fold(name).normalize("NFD").replace(/(\p{Script=Latin})\p{M}+/gu,"$1").normalize("NFC").replace(/[’‘]/g,"'")
-    .replace(/ß/g,"ss").replace(/ø/g,"o").replace(/ł/g,"l").trim().replace(/\s+/g," ");
-}
+import {creditAliasIndex, creditKey, creditReference, creditRoles, creditWord, joinCreditPhrases} from "./query.js";
 
 const roles = creditRoles.map(([key]) => key);
 const invalid = () => { throw new Error("署名索引与目录不符"); };
 
 export class Credits {
   constructor(columns, meta, {front, partial = false} = {}) {
-    // A large index puts the top games and their names in a smaller part.
-    // Person numbers in both files refer to the concatenated dictionary.
-    this.aliases = Object.fromEntries(roles.map(role => [role,new Map()]));
     // Older releases have only the two personal credit columns.
     this.roles = meta.credits?.publisher == null ? roles.slice(0,2) : roles;
     if (this.roles.length < 3 && (columns?.publisher || front?.publisher)) invalid();
-    for (const [role,id,,aliases] of creditAliases)
-      for (const alias of aliases) this.aliases[role].set(keyOf(alias),{id,alias});
     this.partial = partial;
+    // Both batches reference the concatenated dictionary.
     if (front) {
       if (partial || !meta.restDetails || !front.names?.length) invalid();
       const combined = {};
@@ -39,7 +26,7 @@ export class Credits {
       if (!Array.isArray(pair) || pair.length !== 2 || !Number.isSafeInteger(pair[0]) || pair[0] < 1
           || typeof pair[1] !== "string" || !pair[1].trim()) invalid();
       const [id, name] = pair;
-      return {id, name, key:keyOf(name), designer:0, artist:0, publisher:0};
+      return {id, name, key:creditKey(name), designer:0, artist:0, publisher:0};
     });
     this.ranked = {};
     this.duplicate = {};
@@ -78,13 +65,13 @@ export class Credits {
     }
   }
 
-  // Detail views can use a small shard without pulling the search dictionary.
-  // A homonym needs the BGG person ID to make a click unambiguous.
-  detail(index, includeIds = false) {
+  // Both generated packs and worker messages carry the identity. The second
+  // slot selects a #ID token only for homonyms, keeping unique names readable.
+  detail(index) {
     return this.roles.map(role => this.columns[role][index]?.map(n => {
       const {id,name,key} = this.entries[n];
       if (this.duplicate[role].has(key)) return [name,id];
-      return includeIds ? [name,null,id] : name;
+      return [name,null,id];
     }) ?? null);
   }
 
@@ -94,9 +81,9 @@ export class Credits {
 
   suggest(role, raw) {
     if (!this.roles.includes(role)) return [];
-    const needle = keyOf(raw.replace(/^"|"$/g,"").replaceAll('""','"'));
+    const needle = creditKey(raw.replace(/^"|"$/g,"").replaceAll('""','"'));
     const number = /^#\d+$/.test(needle) ? +needle.slice(1) : null;
-    const aliases = this.aliases[role];
+    const aliases = creditAliasIndex[role];
     const matches = new Map();
     if (needle) for (const [key,{id,alias}] of aliases) {
       if (key.startsWith(needle) && (!matches.has(id) || key === needle)) matches.set(id,alias);
@@ -117,44 +104,33 @@ export class Credits {
     });
   }
 
-  // A complete, known multi-word name can also be pasted without quotes.
-  // Stop before other fields and never consume arbitrary free text.
   joinNames(tokens) {
-    for (let i = 0; i + 1 < tokens.length; i++) {
-      const match = tokens[i].match(/^([^:!=<>]+)(?:!=|==|:|=)([^"#].*)$/);
-      const role = match && creditField(match[1]);
-      if (!role || !/^[\p{L}]/u.test(tokens[i+1])) continue;
-      // Explicit aliases followed by a filter have the same boundary in both batches.
-      if (this.aliases[role].has(keyOf(match[2])) && filterTerm(tokens[i+1]) !== tokens[i+1]) continue;
-      // A longer unquoted name may only appear in the second part. Do not
-      // temporarily treat its last word as a game-title condition.
-      if (this.partial && !/[:()|!=<>"]/.test(tokens[i+1])) return false;
+    return joinCreditPhrases(tokens,role => {
       this.phrases ??= {};
-      const names = this.phrases[role] ??= new Set(this.order(role).map(e => e.key));
-      for (const alias of this.aliases[role].keys()) this.phrases[role].add(alias);
-      let name = match[2], end = i;
-      for (let j = i + 1; j < tokens.length && !/[:()|!=<>"]/.test(tokens[j]); j++) {
-        name += " " + tokens[j];
-        if (names.has(keyOf(name))) end = j;
-      }
-      if (end > i) tokens.splice(i,end-i+1,tokens.slice(i,end+1).join(" "));
-    }
-    return true;
+      return this.phrases[role] ??= new Set([
+        ...this.order(role).map(e => e.key), ...creditAliasIndex[role].keys(),
+      ]);
+    },this.partial);
   }
 
-  predicate(role, raw, exclude) {
+  predicate(role, raw, exclude, resolved) {
     if (!this.roles.includes(role)) throw new Error("这份索引暂未收录出版社。");
-    const exact = raw.startsWith('"') && raw.endsWith('"');
-    const id = exact ? null : /^#\d+$/.test(raw) ? +raw.slice(1) : this.aliases[role].get(keyOf(raw))?.id;
-    const needle = keyOf(listName(raw));
+    const {id,exact,needle} = creditReference(role,raw);
     if (!needle) throw new Error("请输入姓名");
     // Fold once per person, not once per game. Zero credits are unknown,
     // including when the user explicitly excludes a name.
     const matches = new Uint8Array(this.entries.length);
+    // A bare name is a substring query. It can be toggled as one identity
+    // only when the complete dictionary proves it is a unique full name.
+    const checkName = !this.partial && !exact && id == null && resolved;
+    let unique;
     for (let j = 0; j < matches.length; j++) {
       const entry = this.entries[j];
       matches[j] = id != null ? entry.id === id : exact ? entry.key === needle : entry.key.includes(needle);
+      if (checkName && matches[j] && entry[role])
+        unique = unique === undefined && entry.key === needle ? entry.id : null;
     }
+    if (unique) resolved.push({role,raw,id:unique});
     return (data,i) => {
       const row = data[role]?.[i];
       if (!row) return null;

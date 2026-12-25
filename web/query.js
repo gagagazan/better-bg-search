@@ -120,6 +120,25 @@ export const fold = text => simplified(text.toLowerCase().replace(marked, plain)
 export const personalWord = title => "@" + (!title.includes("丨") && /^[\p{Letter}\p{Number}_-]+$/u.test(title)
   ? title : '"' + title.replace(/["“”「」『』＂]/g,'""') + '"');
 export const listName = value => value.replace(/^"(.*)"$/, "$1").replaceAll('""','"');
+// Share name normalization across matching, completion and detail actions.
+export function creditKey(name) {
+  if (/^[\x20-\x7e]+$/.test(name)) return name.toLowerCase().trim().replace(/ +/g," ");
+  // Only fold Latin accents. For example, が and か are different syllables.
+  return fold(name).normalize("NFD").replace(/(\p{Script=Latin})\p{M}+/gu,"$1").normalize("NFC").replace(/[’‘]/g,"'")
+    .replace(/ß/g,"ss").replace(/ø/g,"o").replace(/ł/g,"l").trim().replace(/\s+/g," ");
+}
+
+export const creditAliasIndex = Object.fromEntries(creditRoles.map(([role]) => [role,new Map()]));
+for (const [role,id,,aliases] of creditAliases)
+  for (const alias of aliases) creditAliasIndex[role].set(creditKey(alias),{id,alias});
+
+export function creditReference(role,raw) {
+  const exact = raw.startsWith('"') && raw.endsWith('"');
+  const needle = creditKey(listName(raw));
+  const id = exact ? null : /^#\d+$/.test(raw) ? +raw.slice(1) : creditAliasIndex[role].get(needle)?.id;
+  return {id,exact,needle};
+}
+
 export const personalField = field => keys.get(fold(field)) === "personal";
 
 // Both the UI filters and the parser must recognize the same conditions.
@@ -190,6 +209,30 @@ export function joinTagPhrases(tokens, terms) {
     if (tail) tokens.splice(i, tail.length + 1, tokens.slice(i, i + tail.length + 1).join(" "));
   }
   return tokens;
+}
+
+// A complete, known multi-word name can also be pasted without quotes.
+// Stop before other fields and never consume arbitrary free text.
+export function joinCreditPhrases(tokens,namesFor,partial = false) {
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    const match = tokens[i].replace(/^!/,"").match(/^([^:!=<>]+)(?:!=|==|:|=)([^"#].*)$/);
+    const role = match && creditField(match[1]);
+    if (!role || !/^[\p{L}]/u.test(tokens[i+1])) continue;
+    // Explicit aliases followed by a filter have the same boundary in both batches.
+    if (creditAliasIndex[role].has(creditKey(match[2])) && filterTerm(tokens[i+1]) !== tokens[i+1]) continue;
+    // A longer unquoted name may only appear in the second part. Do not
+    // temporarily treat its last word as a game-title condition.
+    if (partial && !/[:()|!=<>"]/.test(tokens[i+1])) return false;
+    const names = namesFor(role);
+    if (!names) continue;
+    let name = match[2], end = i;
+    for (let j = i + 1; j < tokens.length && !/[:()|!=<>"]/.test(tokens[j]); j++) {
+      name += " " + tokens[j];
+      if (names.has(creditKey(name))) end = j;
+    }
+    if (end > i) tokens.splice(i,end-i+1,tokens.slice(i,end+1).join(" "));
+  }
+  return true;
 }
 
 function tokenize(query, terms) {
@@ -266,6 +309,7 @@ export function compile(query, {terms, lookup, personal, credits}) {
   const tokens = tokenize(query, terms);
   const pendingName = credits && tokens.length > 1 && !credits.joinNames(tokens);
   const active = new Set(), filterGroups = new Set();
+  let resolvedCredits;
   let at = 0, usesBox = false, usesCredits = false, needsCatalog = false, scope;
   const nameTest = (text, original = false) => {
     scope = "catalog";
@@ -317,7 +361,7 @@ export function compile(query, {terms, lookup, personal, credits}) {
       if (op !== "=" && op !== "!=") throw new Error(label + "请用 : 或 !=");
       if (!value) throw new Error("请输入" + label + "，或从下拉菜单中选择。");
       usesCredits = true;
-      return credits ? credits.predicate(key,match[3],op === "!=") : () => null;
+      return credits ? credits.predicate(key,match[3],op === "!=",resolvedCredits ??= []) : () => null;
     }
     if (!value) throw new Error("请补充「" + match[1] + "」的值");
     if (key === "personal") {
@@ -420,6 +464,6 @@ export function compile(query, {terms, lookup, personal, credits}) {
     return verdict;
   }
   if (usesBox) testBox.unboxed = predicate;
-  return {test: usesBox ? testBox : predicate, needsCatalog, usesCredits, pendingName, active, filterGroups,
+  return {test: usesBox ? testBox : predicate, needsCatalog, usesCredits, pendingName, resolvedCredits, active, filterGroups,
     matchBox: usesBox ? (data, i) => data.box[i]?.find(box => predicate(data, i, box)) : null};
 }

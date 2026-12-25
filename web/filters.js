@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {languageLevels, compactSpacing, creditAliases, creditHints, creditRoles, creditField, filterTerm, fold, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {languageLevels, compactSpacing, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, joinCreditPhrases, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -34,7 +34,11 @@ function equivalent(raw) {
   if (mine) return (negative !== (mine[1] === "!=") ? "!@" : "@") + fold(listName(mine[2]));
   const named = word.match(fieldPattern);
   const role = named && creditField(named[1]);
-  if (role) return (negative !== (named[2] === "!=") ? "!" : "") + role + ":" + fold(named[3]);
+  if (role) {
+    const {id,exact,needle} = creditReference(role,named[3]);
+    const value = id != null ? "#"+id : exact ? JSON.stringify(needle) : needle;
+    return (negative !== (named[2] === "!=") ? "!" : "") + role + ":" + value;
+  }
   // The same exclusion can be typed as m!=Name or !m:Name. Keep the scope
   // and switch polarity only for the field's operator, never inside a title.
   const field = word.includes("!=") && word.match(fieldPattern);
@@ -48,9 +52,15 @@ function equivalent(raw) {
 }
 
 // Preserve the spelling of unrelated filters, quoted titles and grouped expressions.
-function standalone(q, terms) {
+function standalone(q, terms, resolved) {
   const parts = compactSpacing(normalizeSyntax(q)).match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
   if (terms) joinTagPhrases(parts, terms);
+  // Respect the same word boundaries as the parser before checking groups.
+  if (resolved?.length) {
+    const names = {};
+    for (const {role,raw} of resolved) (names[role] ??= new Set()).add(creditKey(raw));
+    joinCreditPhrases(parts,role => names[role]);
+  }
   let depth = 0;
   return parts.map((raw, i) => {
     const bare = raw.replace(/"[^"]*"/g, "");
@@ -77,24 +87,29 @@ export function toggleToken(q, word, group = "", force, terms) {
   return toggle(standalone(q, terms), word, group, force);
 }
 
-// Only the clicked, unambiguous credit can equate an exact name with an ID.
-// Preserve substring queries, quoted aliases, other roles and grouped clauses.
-export function toggleCredit(q, word, negative, terms, id) {
-  const parts = standalone(q,terms);
+// A trailing field belongs to the query, even after focus leaves the picker.
+export function unfinishedCredit(q,terms) {
+  if (!/[:：=＝]\s*$/.test(q)) return null;
+  const key = standalone(q,terms).at(-1)?.key.replace(/^!/,"");
+  return key?.endsWith(":") ? creditField(key.slice(0,-1)) : null;
+}
+
+export function toggleCredit(q, word, negative, terms, id, resolved) {
+  const parts = standalone(q,terms,resolved);
   const key = equivalent(word);
   const scope = key.slice(0,key.indexOf(":")+1);
-  const value = key.slice(scope.length);
-  // Small detail shards omit IDs for unique names.
-  const known = creditAliases.find(([role,n,name]) => role+":" === scope &&
-    (id ? n === id : value === "#"+n || value === '"'+fold(name)+'"'));
-  const number = id || known?.[1];
-  if (number) {
-    const names = new Set([scope+"#"+number,...(known?.[3] ?? []).map(alias => scope+fold(alias))]);
-    for (const part of parts) {
-      const plain = part.key.replace(/^!/,"");
-      if (names.has(plain)) part.key = (part.key.startsWith("!") ? "!" : "") + key;
-    }
+  // Older detail packs omit IDs for unique names.
+  const identity = id || creditAliases.find(([role,n,name]) => role+":" === scope &&
+    (key === scope+"#"+n || key === scope+JSON.stringify(creditKey(name))))?.[1];
+  const same = new Set(identity ? [scope+"#"+identity] : []);
+  for (const entry of resolved ?? []) {
+    if (entry.id === identity && entry.role+":" === scope) same.add(scope+creditKey(entry.raw));
   }
+  for (const part of parts) {
+    if (same.has(part.key.replace(/^!/,""))) part.key = (part.key.startsWith("!") ? "!" : "")+key;
+  }
+  // A click supplies the missing value. The click determines the polarity.
+  if (parts.at(-1)?.key.replace(/^!/,"") === scope) parts.pop();
   return toggle(parts,(negative ? "!" : "")+word);
 }
 

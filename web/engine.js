@@ -109,12 +109,12 @@ export class Search {
     this.cache = null;
   }
 
-  creditDetail(id, includeIds = false) {
+  creditDetail(id) {
     const credits = this.dictionary.credits;
     const i = position(this.top,id);
-    if (i >= 0) return credits.detail(i,includeIds);
+    if (i >= 0) return credits.detail(i);
     const slot = this.rest?.slot?.[position(this.rest,id)];
-    return slot ? credits.detail(this.meta.top + slot - 1,includeIds) : null;
+    return slot ? credits.detail(this.meta.top + slot - 1) : null;
   }
 
   setBoxes(columns) {
@@ -335,6 +335,6 @@ export class Search {
       rows.push(row);
     }
     return {count, unknown, topCount, topUnknown, randomCount, pages, page: current, rows, pending,
-      partialCredits:result.partialCredits, active:[...query.active], filterGroups:[...query.filterGroups]};
+      partialCredits:result.partialCredits, resolvedCredits:query.resolvedCredits, active:[...query.active], filterGroups:[...query.filterGroups]};
   }
 }

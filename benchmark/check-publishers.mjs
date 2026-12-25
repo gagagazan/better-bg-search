@@ -13,12 +13,38 @@ const names = packs.flatMap(p => p.names);
 const rows = packs.flatMap(p => p.publisher);
 assert.equal(rows.filter(Boolean).length,meta.credits.publisher);
 const count = id => rows.filter(row => row?.some(n => names[n][0] === id)).length;
-const wingspan = rows[part("top").id.indexOf(266192)];
+// The rendered word may use a quoted name, but every shard must also
+// retain the same BGG IDs, roles and ordering as the searchable columns.
+function checkDetailPacks() {
+  const html = readFileSync("dist/index.html","utf8");
+  const {creditFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
+  const rest = part("rest");
+  const extra = urls["rest-extra"] ? part("rest-extra") : rest.extra;
+  const ids = top.concat((extra?.rows ?? []).map(i => rest.id[i]));
+  const columns = [packs.flatMap(p => p.designer),packs.flatMap(p => p.artist),rows];
+  let pack, last;
+  for (const [i,id] of ids.entries()) {
+    const index = i < meta.top ? Math.floor(i/500) : Math.ceil(meta.top/500)+Math.floor((i-meta.top)/500);
+    if (index !== last) {
+      pack = JSON.parse(readFileSync(join("dist",creditFiles.prefix+index+".json")));
+      last = index;
+    }
+    columns.forEach((column,role) => {
+      const actual = pack[id]?.[role]?.map(([name,ambiguous,identity]) => [identity ?? ambiguous,name]);
+      assert.deepEqual(actual,column[i]?.map(n => names[n]),"BGG "+id+" role "+role);
+    });
+  }
+  assert.equal(last+1,creditFiles.count);
+  console.log(ids.length,"款游戏的署名与",creditFiles.count,"个详情分片逐项一致");
+}
+const top = part("top").id;
+const wingspan = rows[top.indexOf(266192)];
+checkDetailPacks();
 const server = await serve("dist");
 const base = "http://127.0.0.1:" + server.address().port + "/";
 const browser = await uiBrowser();
 try {
-  for (const token of ["FFG","#17",'"Fantasy Flight Games"']) {
+  for (const token of ["FFG","#17",'"Fantasy Flight Games"', "#017", '"Fantasy  Flight Games"', "Fantasy Flight Games","Fantasy"]) {
     const page = await browser.newPage({viewport:{width:390,height:844}});
     await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
     await page.goto(base+"#q="+encodeURIComponent("pub:"+token));
@@ -28,9 +54,33 @@ try {
     await company.waitFor({state:"attached"});
     if (!await company.isVisible()) await page.click("#detail .credit-row:has(.publisher-list) summary");
     await company.click({button:"right"});
-    assert.equal(await page.inputValue("#query"),'!pub:"Fantasy Flight Games"');
+    const fuzzy = token === "Fantasy";
+    assert.equal(await page.inputValue("#query"),(fuzzy ? "pub:Fantasy " : "")+'!pub:"Fantasy Flight Games"');
     await page.waitForFunction(n => document.querySelector("#count b")?.textContent === n,
-      (meta.credits.publisher-count(17)).toLocaleString("en-US"));
+      (fuzzy ? rows.filter(row => row?.some(n => /fantasy/i.test(names[n][1])) &&
+        !row.some(n => names[n][0] === 17)).length : meta.credits.publisher-count(17)).toLocaleString("en-US"));
+    await page.close();
+  }
+  if (urls["credits-front"]) for (const waitForTail of [false,true]) {
+    const page = await browser.newPage({viewport:{width:390,height:844}});
+    page.setDefaultTimeout(10000);
+    const tail = Promise.withResolvers();
+    await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
+    await page.route("**/credits.*.json",async route => { await tail.promise; await route.continue(); });
+    await page.goto(base+"#q=pub:%2321765",{waitUntil:"domcontentloaded"});
+    await page.locator('.record[data-id="224517"] h2 [data-open]').click();
+    const publisher = page.locator('#detail [data-credit^="pub:"]').filter({hasText:/^Roxley$/});
+    await publisher.waitFor({state:"attached"});
+    if (!await publisher.isVisible()) await page.click("#detail .credit-row:has(.publisher-list) summary");
+    if (waitForTail) {
+      tail.resolve();
+      await page.waitForSelector("html[data-credits=ready]");
+    }
+    await publisher.click({button:"right"});
+    assert.equal(await page.inputValue("#query"),'!pub:"Roxley"');
+    tail.resolve();
+    await page.waitForFunction(n => document.querySelector("#count b")?.textContent === n,
+      (meta.credits.publisher-count(21765)).toLocaleString("en-US"));
     await page.close();
   }
   if (urls["credits-front"]) {

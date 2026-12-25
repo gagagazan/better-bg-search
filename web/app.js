@@ -1,5 +1,5 @@
 import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
-import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleCredit, toggleToken} from "./filters.js";
+import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, toggleCredit, toggleToken, unfinishedCredit} from "./filters.js";
 import {creditRoles, personalWord, needsCredits, normalizeSyntax} from "./query.js";
 import {appearance, bookDetail} from "./appearance.js";
 import {attachLibrary} from "./library-bridge.js";
@@ -52,7 +52,12 @@ let terms = {}, sequence = 0, current, composing = !!config.composing, waitingFo
 // Rows kept on screen while a different query awaits an index. Navigation
 // can use them, but totals, paging and random draws must use the new query.
 let previousResults;
+// A completion request ends on blur. The query's missing field survives
+// detail navigation and still owns the retry action until the query changes.
 let creditRequest = 0, pendingCredit;
+function needsCreditOptions() {
+  return pendingCredit || unfinishedCredit(state.q,terms);
+}
 let state = readState();
 let selected = -1, options = [], firstShown = 0, shown = 0, anchor;
 let inFlight = 0, latest;
@@ -151,7 +156,7 @@ function failure(part) {
 }
 
 function showFailure(part) {
-  if (part === "credits" && !waitingForCredits && !pendingCredit) return;
+  if (part === "credits" && !waitingForCredits && !needsCreditOptions()) return;
   if (part === "boxes" && !waitingForBoxes) return;
   if (!drawIntent?.early) endDraw();
   html.removeAttribute("data-wait");
@@ -605,7 +610,7 @@ function setQuery(q, typing = false, keepMenu = false) {
 
 function invalid(message) {
   // A missing value can be completed only after the failed dictionary retries.
-  if (pendingCredit && failures.has("credits")) return showFailure("credits");
+  if (failures.has("credits") && needsCreditOptions()) return showFailure("credits");
   endDraw();
   markFilters();
   html.removeAttribute("data-wait");
@@ -1399,7 +1404,10 @@ function chooseTag(button, negative) {
   const {tag:id,credit} = button.dataset;
   $("#detail").close();
   if (location.hash.startsWith("#s=")) state.q = "";
-  if (credit) return update(toggleCredit(state.q,credit,negative,terms,+button.dataset.creditId));
+  if (credit) {
+    const resolved = current?.sequence === sequence ? current.resolvedCredits : null;
+    return update(toggleCredit(state.q,credit,negative,terms,+button.dataset.creditId,resolved));
+  }
   update(terms[id] ? toggleTag(state.q, id, terms, negative)
     : toggleToken(state.q, (negative ? "!" : "") + button.textContent.trim()));
 }
@@ -1704,7 +1712,8 @@ async function navigate() {
     // pending search on entry, before the reader can close the shared panel.
     const next = readState();
     const changed = searchChanged(next);
-    if (changed || (!route && !current)) {
+    const failedDraft = failures.has("credits") && needsCreditOptions();
+    if (changed || (!route && !current && !failedDraft)) {
       if (next.q !== state.q) {
         undoQueries.length = redoQueries.length = 0;
         beforeEdit = typingRun = null;
