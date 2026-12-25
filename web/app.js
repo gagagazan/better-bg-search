@@ -299,6 +299,8 @@ async function hydrateCredits(slot) {
 }
 function decorate(scope) {
   library.decorate(scope);
+  const language = scope.querySelector(".tag-language");
+  if (language) language.onclick = () => language.setAttribute("aria-pressed",language.getAttribute("aria-pressed") !== "true");
   const slot = scope.querySelector("[data-box-for]");
   if (slot) hydrateBox(slot);
   const people = creditFiles && scope.querySelector("[data-credits-for]");
@@ -917,7 +919,7 @@ function related(container,row,auto = true) {
   if (!meta.relationPacks) return;
   const slot = document.createElement("section");
   slot.className = "relations";
-  container.append(slot);
+  container.insertBefore(slot,container.querySelector(".info-fold"));
   function offer(label) {
     slot.innerHTML = '<button type="button">' + label + '</button>';
     slot.querySelector("button").onclick = load;

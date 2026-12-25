@@ -89,6 +89,8 @@ async function run(variant,mobile) {
     assert.equal(initial.query,filter);
     assert.equal(initial.ids.length,10);
     await choose(game);
+    assert.ok(!await scope.locator(".packaging").isVisible());
+    await click(scope.locator(".info-fold summary").first());
     await scope.locator('[data-box-for="' + top.id[game] + '"]').waitFor();
     const sleeve = scope.locator('.packaging a[href$="/sleeves"]');
     assert.ok(await sleeve.isVisible());
@@ -109,6 +111,8 @@ async function run(variant,mobile) {
         }
       }
     }
+    assert.ok(!await scope.locator("button.tag [lang]").first().isVisible());
+    await click(scope.locator(".tag-language"));
     const pairs = await scope.locator("button.tag").evaluateAll(tags => tags.map(tag => {
       const english = tag.querySelector('[lang="en"]');
       return [tag.firstChild.textContent,english.textContent,english.offsetHeight > 0,
@@ -171,6 +175,7 @@ async function run(variant,mobile) {
     await page.fill("#query","id:" + top.id[thin]);
     await page.press("#query","Enter");
     await choose(thin);
+    await click(scope.locator(".info-fold summary").first());
     await checkBox(scope,thin);
     assert.deepEqual(await buttons.allTextContents(),[top.display[thin],top.name[thin]].filter(Boolean));
     assert.equal(await page.textContent("#count b"),"1");

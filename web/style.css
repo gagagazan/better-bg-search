@@ -827,3 +827,27 @@ div:has(> dt > .player-toggle) {position:relative}
   #filters button .icon:not(.arrow) {display:none}
   #filters button {padding:0 6px;gap:3px}
 }
+
+/* Compact detail view. Keep the original bilingual grid available on demand. */
+.detail-tags {margin-block:15px 12px}
+.tag-language {float:right;min-height:28px;font:400 12px/1.5 var(--ui);color:var(--sub)}
+.tag-language[aria-pressed=true],.tag-language:hover {color:var(--accent);text-decoration:underline;text-underline-offset:4px}
+:is(#detail,#reader) .detail-tags:not(:has(.tag-language[aria-pressed=true])) :is(.all-tags,.glossary>div) {
+  display:flex;flex-wrap:wrap;gap:0 14px;clear:both;
+}
+.detail-tags:not(:has(.tag-language[aria-pressed=true])) .tag [lang] {display:none}
+:is(#detail,#reader) .detail-tags:not(:has(.tag-language[aria-pressed=true])) .tag {
+  min-height:29px;justify-content:center;font-size:14px;font-weight:450;
+}
+#reader .detail-tags .glossary {display:block;border:0;padding:5px 0}
+#detail .detail-tags h3,#detail #item .detail-tags h3 {margin:10px 0 3px;line-height:28px}
+#detail .detail-fold,#reader .detail-fold {margin:0;border:0}
+:is(#detail,#reader) .info-fold {margin-top:12px}
+:is(#detail,#reader) .relations + .info-fold {margin-top:0}
+.detail-fold>summary {display:flex;align-items:center;gap:10px;cursor:pointer;min-height:46px;padding:5px 0;list-style:none;color:var(--accent);font:600 15px/1.4 var(--ui)}
+.detail-fold>summary::-webkit-details-marker {display:none}
+.detail-fold>summary small {margin-left:auto;text-align:right;color:var(--muted);font:400 13px/1.5 var(--ui);letter-spacing:0}
+.detail-fold>summary::after {content:"";width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 4px 0 2px}
+.detail-fold[open]>summary::after {transform:rotate(225deg);margin-top:3px}
+.info-fold>dl {display:grid;gap:10px;margin:6px 0 12px;font:400 14px/1.5 var(--ui)}
+.info-fold dt {color:var(--muted)}

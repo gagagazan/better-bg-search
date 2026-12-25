@@ -44,13 +44,18 @@ export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail
     : mode === "requires" ? "BGG 简介注明不能独立游玩，需搭配本体。"
     : row.expansion && bases.length ? "BGG 将此条目标为扩展，通常需搭配本体游玩。"
     : row.expansion ? "BGG 将此条目标为扩展，能否独立游玩请查阅规则书。" : "";
-  slot.innerHTML = '<h3>本体与扩展</h3>' + (play ? '<p>' + play + '</p>' : "") +
+  const counts = [children.length && children.length + " 款扩展",peers.length && peers.length + " 款可合玩"].filter(Boolean);
+  const list = [["扩展",children],["可合玩",peers]].map(([title,rows],i) => group(title,rows,i+3,saved?.expanded)).join("");
+  slot.innerHTML = (play ? '<p class="play-mode">' + play + '</p>' : "") +
     (parents.length > 1 || upstream.length ? '<p>关联条目不一定都需要，具体搭配以规则书为准。</p>' : "") +
-    [["关联本体",bases],["关联的前置扩展",upstream],["其他关联条目",unknown],["扩展",children],["可合玩",peers]]
+    [["关联本体",bases],["关联的前置扩展",upstream],["其他关联条目",unknown]]
       .map(([title,rows],i) => group(title,rows,i,saved?.expanded)).join("") +
+    (list ? `<details class="detail-fold" ${saved?.open ? "open" : ""}><summary>本体与扩展<small>${counts.join(" · ")}</small></summary>${list}</details>` : "") +
     '<p role="status"></p>';
   const status = slot.querySelector('[role="status"]');
   if (saved) {
+    if (saved.bilingual) dialog.querySelector(".tag-language")?.setAttribute("aria-pressed","true");
+    if (saved.info) dialog.querySelector(".info-fold").open = true;
     slot.querySelector('[data-related="'+saved.target+'"]')?.focus({preventScroll:true});
     dialog.querySelector("#item").scrollTop = saved.item;
     dialog.scrollTop = saved.dialog;
@@ -80,7 +85,9 @@ export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail
       if (!slot.isConnected || (dialog && !dialog.open) || history.state !== point) return;
       if (dialog) {
         const expanded = [...slot.querySelectorAll('[data-more][aria-expanded=true]')].map(b => +b.dataset.more);
-        const bbgsPosition = {target:id,expanded,item:dialog.querySelector("#item").scrollTop,dialog:dialog.scrollTop};
+        const bbgsPosition = {target:id,expanded,open:slot.querySelector("details")?.open,
+          bilingual:!!dialog.querySelector('.tag-language[aria-pressed="true"]'),info:dialog.querySelector(".info-fold").open,
+          item:dialog.querySelector("#item").scrollTop,dialog:dialog.scrollTop};
         history.replaceState({...point,bbgsPosition},"");
         history.pushState({...point,bbgsPosition:null,bbgsDetail:id,bbgsDepth:(point.bbgsDepth || 0)+1},"");
       }

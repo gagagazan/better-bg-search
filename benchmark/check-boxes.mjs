@@ -114,6 +114,7 @@ try {
   await query(slow,"id:" + target);
   await ready(slow);
   await slow.click("#results .record [data-open]");
+  await slow.click("#detail .info-fold > summary");
   await slow.waitForSelector("#detail [data-box-for]");
   release();
   await slow.waitForSelector('#detail a[href*="boardgameversion/"]');

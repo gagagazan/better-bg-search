@@ -31,6 +31,11 @@ try {
     await page.getByText("关联游戏加载失败，点击重试").click();
     const root = page.locator(pane ? ".leaf" : "#detail");
     const related = (id,container = page.locator("#detail")) => container.locator('[data-related="'+id+'"]');
+    const fold = root.locator(".relations summary");
+    await fold.waitFor();
+    assert.match(await fold.innerText(),/14 款扩展/);
+    assert.ok(!await related(300580,root).isVisible());
+    await fold.click();
     await related(300580,root).waitFor();
     assert.equal(requests,2);
     const more = root.locator("[data-more]").first();
@@ -39,6 +44,7 @@ try {
     await related(266192).waitFor();
     assert.match(await page.locator("#detail .relations").innerText(),/需搭配.*亚洲篇/);
     assert.ok(await page.locator("#detail .relations").evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.locator("#detail .relations summary").click();
     await related(471469).click();
     await page.getByText("关联的前置扩展",{exact:false}).waitFor();
     await page.locator(".relation-back").click();
@@ -48,13 +54,15 @@ try {
     assert.equal(await more.getAttribute("aria-expanded"),"true");
     await related(366161,root).click();
     await page.getByText(/亚洲篇可供 1–2 人独立游玩/).waitFor();
+    await page.locator("#detail .relations summary").click();
     await related(266192).click();
-    await related(290448).waitFor();
+    await page.locator("#detail .relations summary").waitFor();
     await page.locator("#detail .close").click();
     await page.waitForFunction(() => !history.state?.bbgsDetail);
     assert.equal(decodeURIComponent(new URL(page.url()).hash),"#q=id:266192");
     if (variant === "A") {
       await open(243);
+      await fold.click();
       const expansions = root.locator(".relation-group").first();
       await expansions.locator("[data-more]").waitFor();
       assert.equal(await expansions.locator("[data-related]:visible").count(),5);

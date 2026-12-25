@@ -74,7 +74,7 @@
 /* Keep scrolling text away from the sticky heading and soften the clipping edge. */
 [data-variant=A] #detail-title::after {
   content:"";position:absolute;inset:100% 0 auto;height:12px;pointer-events:none;
-  background:linear-gradient(var(--surface) 20%,transparent);border-top:1px solid var(--line);
+  background:linear-gradient(var(--surface) 20%,transparent);
 }
 [data-variant=A] #detail:has(#reroll) {scrollbar-gutter:stable}
 [data-variant=A] #detail:has(#reroll) #detail-title {padding-right:calc(var(--pad) + 126px)}
@@ -98,10 +98,7 @@
   display:flex;align-items:center;gap:14px;margin:18px 0 6px;
   font:900 18px/1.4 var(--song);letter-spacing:.04em;color:var(--accent);
 }
-[data-variant=A] #item h3::after {content:"";height:1px;background:var(--rule);flex:1}
-[data-variant=A] #item .all-tags {
-  grid-template-columns:repeat(auto-fill,minmax(144px,1fr));
-}
+[data-variant=A] #item .detail-fold>summary {font:900 17px/1.4 var(--song);letter-spacing:.03em}
 @media (max-width:510px) {
   [data-variant=A] #detail-title {padding-top:16px}
   [data-variant=A] #detail .detail-tools {margin-top:13px;top:13px}
