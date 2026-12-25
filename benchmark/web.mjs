@@ -30,7 +30,9 @@ function expected(dataset) {
   if (dataset === "live") {
     const {urls} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
     const data = name => JSON.parse(readFileSync(join("dist", urls[name])));
-    const live = reference(data("top"), data("rest"));
+    const rest = data("rest");
+    if (urls["rest-extra"]) rest.extra = data("rest-extra");
+    const live = reference(data("top"), rest);
     live.push(live[0]);
     assert.deepEqual(live.map(row => row.q), queries.live);
     return live;
@@ -95,8 +97,9 @@ async function measure(browser, url, dataset, profile) {
           (!JSON.parse(document.getElementById("config").textContent).urls.boxes || document.documentElement.dataset.boxes === "ready"));
         const data = await page.evaluate(() => ({
           ...window.probe,
-          sizes:performance.getEntriesByType("resource").filter(e=>/\/(top|rest|terms|boxes)\./.test(e.name)).map(e=>e.transferSize),
-          files:Object.keys(JSON.parse(document.getElementById("config").textContent).urls).length
+          sizes:performance.getEntriesByType("resource").filter(e=>/\/(top|rest(?:-extra)?|terms|boxes)\./.test(e.name)).map(e=>e.transferSize),
+          files:Object.keys(JSON.parse(document.getElementById("config").textContent).urls)
+            .filter(key=>["top","terms","rest","rest-extra","boxes"].includes(key)).length
         }));
         assert.equal(data.sizes.length, data.files);
         assert.ok(data.sizes.every(n => cached ? n === 0 : n > 0), JSON.stringify(data.sizes));

@@ -21,6 +21,7 @@ function data(key) {
   return JSON.parse(buf);
 }
 const top = data("top"), rest = data("rest"), terms = data("terms");
+if (urls["rest-extra"]) rest.extra = data("rest-extra");
 const ids = top.id.concat(rest.id);
 assert.equal(top.id.length,meta.top);
 assert.equal(ids.length,meta.total);
@@ -173,7 +174,7 @@ for (const {tagged,set,first,queries} of scenarios) {
 }
 const report = {node:process.version,platform:process.platform,arch:process.arch,urls,
   total:ids.length,top:top.id.length,details:meta.details,
-  brotliBytes:Object.fromEntries(["top","rest","terms","boxes"].filter(k => sizes[k]).map(k => [k,sizes[k].compressed])),results};
+  brotliBytes:Object.fromEntries(["top","rest","rest-extra","terms","boxes"].filter(k => sizes[k]).map(k => [k,sizes[k].compressed])),results};
 if (args.json) console.log(JSON.stringify(report,null,2));
 else {
   const {results,...snapshot} = report;

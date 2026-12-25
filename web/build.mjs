@@ -173,6 +173,25 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     const dataDir = external ? ".data/web-r2" : join(site, "data");
     await mkdir(dataDir, {recursive:true});
     const urls = {}, sizes = {};
+    async function emit(key, bytes, input) {
+      if (!external && bytes.length > 25 * 1024 * 1024)
+        throw new Error(key + " 超过 25 MiB，请继续拆分索引");
+      const digest = hash(bytes);
+      const name = key + "." + digest + ".json";
+      const cached = join(cache, digest + ".br");
+      if (!existsSync(cached)) {
+        if (!input) {
+          input = join(tmp, key + ".json");
+          await writeFile(input, bytes);
+        }
+        execFileSync("brotli", ["-q", /^(thumb|large|print)-/.test(key) ? "5" : "11", "-o", join(tmp, digest), input]);
+        await rename(join(tmp, digest), cached);
+      }
+      const br = await readFile(cached);
+      await writeFile(join(dataDir, name), external ? br : bytes);
+      urls[key] = (external || "./data/") + name;
+      sizes[key] = {raw:bytes.length, compressed:br.length};
+    }
     let tail;
     for (const file of (await readdir(exported)).sort()) {
       if (file === "meta.json") continue;
@@ -202,17 +221,15 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
           }
         }
       }
-      const digest = hash(bytes);
-      const name = key + "." + digest + ".json";
-      const cached = join(cache, digest + ".br");
-      if (!existsSync(cached)) {
-        execFileSync("brotli", ["-q", /^(thumb|large|print)-/.test(key) ? "5" : "11", "-o", join(tmp, digest), input]);
-        await rename(join(tmp, digest), cached);
+      // Keep small catalogs in one request. Split only after title conversion
+      // and packing, leaving the in-memory index intact for card generation.
+      if (key === "rest" && tail.extra && bytes.length > 16 * 1024 * 1024) {
+        const {extra, ...catalog} = tail;
+        await emit("rest", Buffer.from(JSON.stringify(catalog)));
+        await emit("rest-extra", Buffer.from(JSON.stringify(extra)));
+      } else {
+        await emit(key, bytes, input);
       }
-      const br = await readFile(cached);
-      await writeFile(join(dataDir, name), external ? br : bytes);
-      urls[key] = (external || "./data/") + name;
-      sizes[key] = {raw:bytes.length, compressed:br.length};
     }
     const linkedCovers = (!args.preview && !!urls["thumb-0"]) || undefined;
     if (args["linked-covers"] && !linkedCovers) throw new Error("未找到封面索引");
@@ -335,7 +352,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     await writeFile(join(".benchmark", "web-" + (args.sample ? "sample" : args.preview ? "preview" : "dist") + ".json"),
       JSON.stringify({meta, sizes, urls}, null, 2));
     console.log(output, meta.total + " 条 · " + meta.details + " 条详情 · " + meta.boxes + " 款有包装尺寸");
-    for (const key of ["top", "terms", "rest", "boxes", "credits-front", "credits"])
+    for (const key of ["top", "terms", "rest", "rest-extra", "boxes", "credits-front", "credits"])
       if (sizes[key]) console.log(key, sizes[key].compressed, "B Brotli");
     if (external) console.log("R2 文件位于 " + dataDir + "，上传时设 Content-Encoding 为 br");
   } finally {

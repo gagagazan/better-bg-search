@@ -70,7 +70,7 @@ try {
   assert.doesNotMatch(await readFile(join(root,"404.html"),"utf8"),/<script/i);
   assert.deepEqual((await readdir(root)).sort(),["404.html","_headers","assets","index.html","llms.txt","robots.txt","sitemap.xml"]);
   assert.ok(html.includes('<link rel="canonical" href="https://example.org/">'));
-  const parts = ["top","rest","terms",...(meta.boxes ? ["boxes"] : []),
+  const parts = ["top","rest","terms",...(urls["rest-extra"] ? ["rest-extra"] : []),...(meta.boxes ? ["boxes"] : []),
     ...(meta.credits ? ["credits"] : []),...(urls["credits-front"] ? ["credits-front"] : [])].sort();
   assert.deepEqual(Object.keys(urls).sort(),parts);
   const {cardFiles,shelfFiles,creditFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
@@ -207,6 +207,7 @@ try {
     const credits = part(urls["credits-front"] ? "credits-front" : "credits");
     const row = credits.designer.findIndex((people,i) => people || credits.artist[i]);
     const data = part(row < meta.top ? "top" : "rest");
+    if (row >= meta.top && urls["rest-extra"]) data.extra = part("rest-extra");
     const id = data.id[row < meta.top ? row : data.extra.rows[row - meta.top]];
     const names = await ctx.newPage();
     names.on("pageerror",e=>errors.push(e.message));

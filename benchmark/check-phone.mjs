@@ -35,7 +35,7 @@ try {
     for (const part of ["top","terms"])
       assert.equal(first.filter(url => url.startsWith("/"+key+"/data/"+part+".")).length,1,part);
     const count = requests.filter(url=>url.startsWith("/"+key+"/data/")).length;
-    if (report.verifiedCache) assert.equal(count,4);
+    if (report.verifiedCache) assert.equal(count,report.pages[0].files);
     assert.equal(pages.filter(p=>p===key).length,2);
   }
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

@@ -13,6 +13,7 @@ const html = await readFile(join(root,"index.html"),"utf8");
 const {urls,meta,cardFiles,shelfFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
 const read = async name => JSON.parse(await readFile(join(root,urls[name])));
 const top = await read("top"), rest = await read("rest");
+if (urls["rest-extra"]) rest.extra = await read("rest-extra");
 const rows = [[top,Math.min(72,top.id.length-1)], [rest,rest.extra?.rows[0] ?? 0], [top,0]];
 const ids = rows.map(([data,i]) => data.id[i]);
 const titles = rows.map(([data,i]) => data.display?.[i] || data.name[i]);
@@ -84,7 +85,7 @@ async function shared(type) {
     reviews:{[ids[0]]:{rating:8.5,comment:"私有短评"}}} :
     {type,title:"我的榜",groups:[[ids[0]],[ids[1]],[],[],[],[ids[2]],[]]};
   const url = await makeShareURL({...board,cloudIds:[ids[1]]},base);
-  await visit(url,/\/(?:top\.|terms\.|rest\.|boxes\.|vault\.js)/,async (page,release,requests) => {
+  await visit(url,/\/(?:top\.|terms\.|rest(?:-extra)?\.|boxes\.|vault\.js)/,async (page,release,requests) => {
     await page.waitForSelector('#library [data-game]:not([data-resolving])',{timeout:2000});
     await page.waitForFunction(() => !document.querySelector("#library [data-resolving]"));
     assert.deepEqual(await page.locator("#library [data-game]").evaluateAll(nodes=>nodes.map(n=>n.title)),titles);
@@ -94,7 +95,7 @@ async function shared(type) {
     if (type === "list") assert.match(await page.innerText("#library .book-review"),/8\.5/);
     assert.equal(requests.some(path=>path.includes("#") || path.includes("?")),false);
     assert.ok(!requests.some(path=>path.endsWith("/vault.js")),"只读分享无须打开本地库");
-    assert.ok(!requests.some(path=>/\/(?:(top|terms|rest|boxes|credits(?:-front)?)\.|people-)/.test(path)),"手机只读分享无须下载检索目录或署名");
+    assert.ok(!requests.some(path=>/\/(?:(top|terms|rest(?:-extra)?|boxes|credits(?:-front)?)\.|people-)/.test(path)),"手机只读分享无须下载检索目录或署名");
     release();
     await page.tap("#library [data-game]");
     await page.waitForSelector("#detail[open]");
@@ -124,7 +125,7 @@ async function shared(type) {
       } else {
         await page.waitForSelector('#library [data-game]:not([data-resolving])');
       }
-      assert.ok(!requests.some(path => /\/(top|rest|boxes)\./.test(path)),"小文件还在正常传输");
+      assert.ok(!requests.some(path => /\/(top|rest(?:-extra)?|boxes)\./.test(path)),"小文件还在正常传输");
     },async page => {
       await page.clock.install();
       started = page.waitForRequest(held);
@@ -135,14 +136,14 @@ async function shared(type) {
     await page.waitForSelector('#library [data-game]:not([data-resolving])');
     assert.equal(await page.getAttribute("#library [data-game]","title"),titles[2]);
     assert.ok(requests.some(path => path.includes("/top.")));
-    assert.ok(!requests.some(path => /\/(rest|boxes)\./.test(path)));
+    assert.ok(!requests.some(path => /\/(rest(?:-extra)?|boxes)\./.test(path)));
     await page.tap('#library [data-action="close"]');
     await full(page);
     if (urls.boxes) await page.waitForSelector("html[data-boxes=ready]");
   },page => page.route("**/data/cards-*.json",route => route.abort()));
   // When a visitor opens details immediately the tail of the catalog may
   // still be seconds away. Check a game outside the initial ranking.
-  await visit(url,/\/(?:top|rest)\./,async (page,release,requests) => {
+  await visit(url,/\/(?:top|rest(?:-extra)?)\./,async (page,release,requests) => {
     const id = ids[1];
     const tile = '#library [data-game="' + id + '"]:not([data-resolving])';
     await page.waitForSelector(tile);
@@ -151,7 +152,7 @@ async function shared(type) {
       await page.waitForSelector("#detail[open]");
       assert.equal(await page.textContent("#detail-title"),titles[1]);
       await page.tap("#detail .close");
-      assert.ok(!requests.some(path=>/\/(top|rest|boxes)\./.test(path)));
+      assert.ok(!requests.some(path=>/\/(top|rest(?:-extra)?|boxes)\./.test(path)));
     }
     release();
     await page.tap('#library [data-action="close"]');
@@ -178,7 +179,7 @@ async function shared(type) {
   await visit(big,/^never$/,async (page,release,requests) => {
     await page.waitForFunction(n => document.querySelectorAll("#library [data-game]:not([data-resolving])").length === n,many.length);
     assert.ok(requests.filter(path=>path.includes("/cards-")).length<=24);
-    assert.ok(!requests.some(path => /\/(rest|boxes)\./.test(path)));
+    assert.ok(!requests.some(path => /\/(rest(?:-extra)?|boxes)\./.test(path)));
     await page.tap('#library [data-action="close"]');
     await full(page);
   });
@@ -197,7 +198,7 @@ async function tapDraw() {
     await page.tap("#draw .draw-close");
     await full(page);
   },null,"commit");
-  await visit(base,/\/(?:top|rest)\./,async (page,release) => {
+  await visit(base,/\/(?:top|rest(?:-extra)?)\./,async (page,release) => {
     await page.tap("#random");
     await page.waitForSelector("#draw[open]",{timeout:2000});
     const first = await page.textContent("#draw-title");
@@ -212,7 +213,7 @@ async function tapDraw() {
     release();
     await full(page);
   });
-  await visit(base,/(?:\/top\.|\/rest\.|\/draw\.js)/,async (page,release,requests) => {
+  await visit(base,/(?:\/top\.|\/rest(?:-extra)?\.|\/draw\.js)/,async (page,release,requests) => {
     await page.waitForSelector("#random:enabled");
     assert.ok(!requests.some(s=>s.endsWith("/draw.js") || s.endsWith("/share.js") || s.includes("cards-")));
     await page.tap("#random");
@@ -284,6 +285,25 @@ async function tapDraw() {
 }
 
 try {
+  if (urls["rest-extra"]) {
+    // A missing shard must never promote a partial catalog to full.
+    await visit(base + "#q=rp2+60m+%21x", /rest-extra\./, async (page,release,requests) => {
+      await page.waitForSelector("html[data-index=top] #results h2");
+      await page.waitForFunction(() => performance.getEntriesByType("resource")
+        .some(r => r.name.includes("/rest.")));
+      assert.ok(requests.some(path => path.includes("/rest-extra.")));
+      assert.ok(requests.some(path => path.includes("/rest.")));
+      release();
+      await full(page);
+    });
+    await visit(base, /a^/, async page => {
+      const retry = page.getByRole("button",{name:"重新加载",exact:true});
+      await retry.waitFor();
+      assert.notEqual(await page.locator("html").getAttribute("data-index"),"full");
+      await retry.click();
+      await full(page);
+    },page => page.route("**/rest-extra.*.json",route => route.abort(),{times:1}));
+  }
   const select = process.argv[3];
   if (select !== "draw") {
     await shared("list");

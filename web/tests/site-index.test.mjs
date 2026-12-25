@@ -77,6 +77,16 @@ test("a rebuild validates both name segments, including shared people", async t 
   const out = await restore();
   for (const key of ["credits","credits-front"])
     assert.deepEqual(await readFile(join(out,key + ".json")),await readFile(join(site,urls[key])));
+  await part("rest-extra",extra);
+  await assert.rejects(restore(),/详情重复/);
+  await part("rest",rest);
+  const split = await restore();
+  assert.deepEqual(await readFile(join(split,"rest.json")),await readFile(join(out,"rest.json")));
+  assert.ok(!(await readdir(split)).includes("rest-extra.json"));
+  await assert.rejects(restore({urls:{...urls,"rest-extra":urls.rest}}),/校验失败/);
+  await part("rest-extra",{...extra,time:[]});
+  await assert.rejects(restore(),/详情列长度/);
+  await part("rest-extra",extra);
   await part("credits-front",{names:[[6,"One"]],designer:[[1]],artist:[null]});
   await assert.rejects(restore(),/署名索引/);
   delete urls["credits-front"];

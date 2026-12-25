@@ -19,7 +19,11 @@ const {suggestions, toggleTag} = await built("filters.js");
 const {fold} = await built("query.js");
 const terms = data("terms");
 const index = new Search(data("top"),meta,terms);
-if (urls.rest) index.complete(data("rest"));
+if (urls.rest) {
+  const rest = data("rest");
+  if (urls["rest-extra"]) rest.extra = data("rest-extra");
+  index.complete(rest);
+}
 if (urls.boxes) index.setBoxes(data("boxes"));
 const db = new DatabaseSync(join(".data", manifest.artifacts.catalog.sqlite.file), {readOnly:true});
 db.prepare("ATTACH DATABASE ? AS detaildb").run(join(".data",manifest.artifacts.details.sqlite.file));

@@ -6,7 +6,7 @@ import {hash} from "./serve.mjs";
 import {Search} from "./engine.js";
 import {Credits} from "./credits.js";
 
-const part = /^(?:top|terms|rest|boxes|credits(?:-front)?|(?:thumb|large|poll)-\d+|print-(?:\d+|rest))$/;
+const part = /^(?:top|terms|rest(?:-extra)?|boxes|credits(?:-front)?|(?:thumb|large|poll)-\d+|print-(?:\d+|rest))$/;
 const nonnegative = n => Number.isSafeInteger(n) && n >= 0;
 
 export async function restoreIndex(site, output) {
@@ -30,6 +30,10 @@ export async function restoreIndex(site, output) {
     throw new Error("投票分块不完整");
   const required = new Set(["top","terms"]);
   if (meta.total > meta.top) required.add("rest");
+  if (Object.hasOwn(urls,"rest-extra")) {
+    if (!urls.rest || !meta.restDetails) throw new Error("补充详情缺少后段目录");
+    required.add("rest-extra");
+  }
   if (meta.boxes) required.add("boxes");
   if (meta.credits) required.add("credits");
   if (urls["credits-front"]) required.add("credits-front");
@@ -44,7 +48,15 @@ export async function restoreIndex(site, output) {
     if (url !== "./data/" + key + "." + hash(bytes) + ".json") throw new Error("索引校验失败 " + key);
     const value = JSON.parse(bytes);
     if (required.delete(key)) parts[key] = value;
-    await writeFile(join(output,key+".json"),bytes);
+    if (key !== "rest-extra" && !(key === "rest" && urls["rest-extra"]))
+      await writeFile(join(output,key+".json"),bytes);
+  }
+  // The exporter and the rest of the build use one logical tail, including
+  // when an older release stored extra inline.
+  if (urls["rest-extra"]) {
+    if (Object.hasOwn(parts.rest,"extra")) throw new Error("后段详情重复");
+    parts.rest.extra = parts["rest-extra"];
+    await writeFile(join(output,"rest.json"),JSON.stringify(parts.rest));
   }
   if (required.size || parts.top.id.length !== meta.top ||
       meta.top + (parts.rest?.id.length ?? 0) !== meta.total)

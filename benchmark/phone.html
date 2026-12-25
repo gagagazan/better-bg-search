@@ -34,7 +34,7 @@ textarea{width:100%;height:150px;font-size:16px}#error{color:#a33823}
 const config = /* config */;
 const $ = sel => document.querySelector(sel);
 $("#about").textContent = config.total.toLocaleString("en-US") + " 款 · 不含远程封面 · 版本 " + config.build.slice(0,8);
-const resource = /\/data\/(top|rest|terms|boxes)\./;
+const resource = /\/data\/(top|rest(?:-extra)?|terms|boxes)\./;
 const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
 async function perform(rounds) {
   const controls = [$("#quick"),$("#full")];
@@ -103,7 +103,7 @@ async function perform(rounds) {
       report.input.push(w.probe.result.elapsed);
     }
     const pages = report.pages;
-    report.verifiedCache = pages.every(p => p.files===4 && p.transferred===(p.warm ? 0 : 4));
+    report.verifiedCache = pages.every(p => p.files===config.files && p.transferred===(p.warm ? 0 : config.files));
     const lines = [];
     for (const profile of ["首页","双人"]) for (const warm of [false,true]) {
       const batch = pages.filter(p => p.profile===profile && p.warm===warm);

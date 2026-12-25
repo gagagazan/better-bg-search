@@ -11,14 +11,15 @@ import {install, reference, stats} from "./ui-probe.mjs";
 export async function phoneServer(host = "127.0.0.1", port = 0) {
   const index = readFileSync("dist/index.html","utf8");
   const {meta,urls,coverBase} = JSON.parse(index.match(/<script[^>]*id="config"[^>]*>([^<]+)<\/script>/)[1]);
-  assert.ok(!coverBase && Object.keys(urls).length === 4, "请先运行 npm run build 生成同源静态站");
+  assert.ok(!coverBase && !urls["thumb-0"] && urls.boxes && urls.rest, "请先运行 npm run build 生成不含远程封面的同源静态站");
   const data = part => {
-    assert.match(urls[part], /^\.\/data\/[a-z]+\.[a-f0-9]+\.json$/);
+    assert.match(urls[part], /^\.\/data\/[a-z-]+\.[a-f0-9]+\.json$/);
     return JSON.parse(readFileSync(join("dist",urls[part])));
   };
   const top = data("top"), rest = data("rest");
+  if (urls["rest-extra"]) rest.extra = data("rest-extra");
   const config = {
-    build:hash(index), total:meta.total, queries:reference(top,rest),
+    files:urls["rest-extra"] ? 5 : 4, build:hash(index), total:meta.total, queries:reference(top,rest),
     home:{q:"", count:meta.total, unknown:0, ids:top.id.slice(0,20)},
   };
   const tag = '<meta charset="utf-8">';

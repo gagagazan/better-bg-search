@@ -73,6 +73,8 @@ npm run preview
 
 只上传表格中指定的文件。不要把项目根目录、整个 `.data/` 或 `.benchmark/`、原始响应、SQLite 数据库、用户备份、密钥或本地预览包放到公网。
 
+后段索引超过 16 MiB 且包含玩法详情时，构建会将基础目录和玩法详情分别写入 `rest` 和 `rest-extra`，各自按内容生成文件名。浏览器并行下载两份文件，合并校验后才切换到全库。发布时保留同一次构建的 HTML 和全部索引文件。用 `--from-site` 重建时，旧版单文件和新版分片都可读取。
+
 初次部署建议先把网页和索引放在同一个 Pages 项目里，省去额外的跨域配置。根据 [Pages 限制](https://developers.cloudflare.com/pages/platform/limits/)，单个静态文件不能超过 25 MiB。按上表选一种方式生成 `dist/`，再检查体积并启动只读预览。
 
 ~~~sh
