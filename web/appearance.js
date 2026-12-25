@@ -209,6 +209,7 @@ function mountReader({app, wide, covers}) {
   }
   function select(item) {
     if (!wide.matches || !item || !app.result || data.library) return false;
+    app.enterDetail();
     selected = +item.dataset.id;
     sync();
     covers();

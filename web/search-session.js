@@ -1,0 +1,111 @@
+import {normalizeSyntax as normalizeSearch} from "./query.js";
+// A selection belongs to one search/detail context. An autocomplete request
+// also ends on blur. A retry keeps the selection, not the old network request.
+export class CreditRequests {
+  serial = 0;
+  edit = null;
+  options = null;
+
+  start(kind,query,payload) {
+    this.cancel();
+    this[kind] = {...payload,query,request:++this.serial};
+  }
+
+  take(kind,request,query) {
+    const job = this[kind];
+    if (!job || job.request !== request) return null;
+    this[kind] = null;
+    return job.query === query ? job : null;
+  }
+
+  blur() {
+    this.options = null;
+  }
+
+  cancel() {
+    const editing = !!this.edit;
+    this.edit = this.options = null;
+    return editing;
+  }
+}
+
+// History writes share a browser quota. Preserve an unflushed edit on its
+// search entry when navigating to a share, and never overwrite an open detail.
+export function searchNavigation(getState,orders,defaultOrder) {
+  let timer, serial = history.state?.bbgsSearch || 0;
+  const deferred = new Map(), writes = [];
+  const home = () => location.pathname + location.search;
+  const sharing = () => location.hash.startsWith("#s=");
+
+  function read() {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const sort = params.get("sort"), page = Number(params.get("page"));
+    return {q:normalizeSearch(params.get("q") || ""),sort:orders.has(sort) ? sort : defaultOrder,
+      page:Number.isSafeInteger(page) && page > 0 ? page : 1};
+  }
+  function url() {
+    const {q,sort,page} = getState();
+    const params = new URLSearchParams();
+    if (q) params.set("q",q);
+    if (sort !== defaultOrder) params.set("sort",sort);
+    if (page > 1) params.set("page",page);
+    return home() + (params.size ? "#" + params : "");
+  }
+  function write(method,point,target) {
+    try {
+      history[method](point,"",target);
+      return true;
+    } catch (error) {
+      if (error.name !== "SecurityError") throw error;
+      return false;
+    }
+  }
+  function stop() {
+    clearTimeout(timer);
+    timer = null;
+  }
+  function sync(flush = false,retries = 0) {
+    stop();
+    if (sharing() || history.state?.bbgsDetail) return;
+    const entry = history.state?.bbgsSearch;
+    const target = url();
+    if (target === home()+location.hash) {
+      deferred.delete(entry);
+      return;
+    }
+    const now = performance.now();
+    while (writes.length && writes[0] <= now-1000) writes.shift();
+    if (entry) deferred.set(entry,{...getState()});
+    if (!flush && entry && writes.length >= 6) {
+      timer = setTimeout(() => sync(true),180);
+      return;
+    }
+    writes.push(now);
+    if (write("replaceState",{bbgsSearch:entry || ++serial},target)) {
+      deferred.delete(entry);
+    } else if (retries < 4) {
+      timer = setTimeout(() => sync(true,retries+1),1000 * 2**retries);
+    }
+  }
+  function flushPending() {
+    if (timer != null || deferred.has(history.state?.bbgsSearch)) sync(true);
+  }
+  function openDetail(id) {
+    const point = {bbgsScroll:window.scrollY,bbgsFocus:id};
+    if (history.state?.bbgsDetail) return write("replaceState",{...point,bbgsDetail:id});
+    const entry = history.state?.bbgsSearch;
+    // A failed write leaves the old search entry and its retry intact.
+    if (!write("replaceState",point,sharing() ? undefined : url())) return false;
+    stop();
+    deferred.delete(entry);
+    return write("pushState",{...point,bbgsDetail:id});
+  }
+  function leaveShare() {
+    return write(history.state?.bbgsDetail ? "replaceState" : "pushState",null,home());
+  }
+  function consumeDetail() {
+    if (history.state?.bbgsDetail) write("replaceState",null);
+  }
+  return {read,write,sync,flushPending,openDetail,leaveShare,consumeDetail,stop,
+    pending:() => deferred.get(history.state?.bbgsSearch)};
+}

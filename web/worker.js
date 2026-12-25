@@ -1,5 +1,5 @@
 import {Search} from "./engine.js";
-import {addPairs} from "./query.js";
+import {addPairs, creditCompletionEnd} from "./query.js";
 
 let engine, queued, personal, pendingCredits;
 let creditAttempt = 0, creditModule, loadedCredits;
@@ -47,8 +47,11 @@ export async function receive({data,target}) {
       return;
     }
     if (data.type === "suggestCredits") {
-      const choices = engine?.dictionary.credits?.suggest(data.role, data.needle) ?? [];
-      target.postMessage({type:"creditOptions", request:data.request, choices});
+      const {credits,terms} = engine.dictionary;
+      const {q,role,needle,request} = data;
+      const choices = credits.suggest(role,needle);
+      const to = creditCompletionEnd(q,terms,credits,role,data.to);
+      target.postMessage({type:"creditOptions",request,choices,to});
       return;
     }
     if (data.type === "personal") {

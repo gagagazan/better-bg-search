@@ -245,6 +245,7 @@ function joinCreditPhrases(tokens,spans,credits) {
       if (names?.has(key) || aliases.has(key)) end = j;
     }
     if (end > i) mergePhrase(tokens,spans,i,end);
+    if (!credits && creditPart(tokens[i+1])) spans[i].openEnd = true;
   }
   return true;
 }
@@ -294,10 +295,27 @@ export function parseCreditQuery(query,terms,credits) {
     let start = i;
     while (tokens[start-1] === "!") start--;
     fields.push({...field,...creditReference(field.role,field.raw),index:i,
-      from:spans[start].from,to:spans[i].to,negative:field.exclude !== ((i-start)%2 === 1),
+      from:spans[start].from,to:spans[i].to,openEnd:!!spans[i].openEnd,
+      negative:field.exclude !== ((i-start)%2 === 1),
       grouped:depth !== 0 || tokens[start-1] === "|" || tokens[i+1] === "|"});
   }
   return {tokens,pendingName,resolvedCredits:fields.length ? {source,fields,complete:!!credits && !credits.partial} : null};
+}
+
+// The menu uses offsets in the input, while the parser uses normalized
+// offsets. Within a joined name all intervening whitespace is preserved.
+// Never extend a replacement through free text or the next condition.
+export function creditCompletionEnd(query,terms,credits,role,to) {
+  if (!credits || credits.partial || to >= query.length) return to;
+  try {
+    const end = compactSpacing(normalizeSyntax(query.slice(0,to))).length;
+    const {resolvedCredits} = parseCreditQuery(query,terms,credits);
+    const field = resolvedCredits?.fields.find(f => f.role === role && f.from < end && end < f.to);
+    return field ? to + field.to - end : to;
+  } catch {
+    // Still offer suggestions while the user is entering a quoted value.
+    return to;
+  }
 }
 
 // Cold links can fetch the name index alongside the first results. Use the

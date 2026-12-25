@@ -294,7 +294,10 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     assets["relations.js"] = Buffer.from("const css = " + JSON.stringify(await source("relations.css")) + ";\n" +
       await source("relations.js"));
     const bridge = await source("library-bridge.js");
+    // Keep session state testable without adding a startup request.
+    const session = await source("search-session.js");
     let app = (await source("app.js"))
+      .replace('import {CreditRequests, searchNavigation} from "./search-session.js";', () => session)
       .replace('import {attachLibrary} from "./library-bridge.js";', () => bridge);
     if (!args.preview) {
       app = app.replace(/^ *\/\/ Begin local preview\n[\s\S]*?^ *\/\/ End local preview\n/gm, "");

@@ -82,6 +82,16 @@ npm run benchmark:personal
 npm run benchmark:personal-web -- --smoke
 ~~~
 
+已有完整 `dist/` 时，可在包含它的目录中运行署名和故障恢复检查。下例假定脚本位于当前目录的 `benchmark/` 下。检查会启动临时回环服务，分别验证慢网下重新打开详情、补全与去重、分享返回、重试及五套主题。
+
+~~~sh
+for engine in chromium webkit; do
+  BBGS_BROWSER=$engine node benchmark/check-credit-edits.mjs
+  BBGS_BROWSER=$engine node benchmark/check-recovery.mjs
+  BBGS_BROWSER=$engine node benchmark/check-publishers.mjs
+done
+~~~
+
 部分用例依赖快照中的特定条目、排名或包装尺寸。多条 `npm run check:…` 命令都会重新构建默认目录，具体步骤见 [package.json](../package.json)。
 
 - `npm run check:library` 验证多选清单、卡片配色、`@` 补全与组合检索，以及清单与夯拉榜的相互转换、备份和分享。

@@ -204,9 +204,10 @@
   <div id="popup" role="dialog" aria-label="筛选与排序" hidden></div>
   <main class="frame">
     <section id="collection" aria-label="检索结果">
+      <!-- Keep retry above the filter chips that arrive with the first results. -->
+      <div id="notice" role="status" hidden></div>
       <div id="applied" aria-label="已选条件" hidden></div>
       <div id="picking" hidden></div>
-      <div id="notice" role="status" hidden></div>
       <div id="progress">正在读取检索条件…</div>
       <div id="results">{{initial}}</div>
       <script>

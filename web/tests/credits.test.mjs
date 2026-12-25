@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {CreditRequests} from "../search-session.js";
 import {Search} from "../engine.js";
 import {Credits} from "../credits.js";
-import {creditWord, needsCredits, normalizeSyntax} from "../query.js";
+import {creditCompletionEnd, creditWord, needsCredits, normalizeSyntax} from "../query.js";
 import {cards, creditInfo, details, reader} from "../render.js";
 import {insertSuggestion, suggestions, editCredit, toggleToken, unfinishedCredit} from "../filters.js";
 
@@ -348,4 +349,63 @@ test("credit completion preserves caret, negation and alternatives when deduplic
     const q = prefix+word;
     assert.deepEqual(editCredit(q,{word,id:17,caret:q.length},{}),{text:q,caret:q.length});
   }
+});
+
+test("completion replaces the whole known name but preserves filters, groups and free text", () => {
+  const credits = new Credits(parts,meta);
+  for (const [prefix,tail] of [
+    ["d:Martin"," Wallace rp2"],["!设计师 : Martin","   Wallace|d:#19"],
+    ["(d:Martin"," Wallace) !x"],["d:Martin"," Wallace another title"]
+  ]) {
+    const q = prefix+tail;
+    const end = creditCompletionEnd(q,{},credits,"designer",prefix.length);
+    assert.equal(q.slice(0,end),prefix+tail.match(/^\s+Wallace/)[0]);
+  }
+  for (const q of ["d:Martin a title","d:Martin rp2","d:Martin | d:Wallace"])
+    assert.equal(creditCompletionEnd(q,{},credits,"designer",8),8);
+});
+
+test("an ID selection deduplicates only a unique exact name in the same role", () => {
+  const credits = new Credits(parts,meta);
+  for (const [name,id,drop] of [["Martin Wallace",6,true],["Morgan",33,false],["Wallace",6,false]]) {
+    const word = "d:#"+id;
+    const q = 'a:#6 d:"'+name+'" !'+word;
+    const choice = {name,word,id,caret:q.length};
+    const {resolve} = editCredit(q,choice,{});
+    const parsed = credits.resolveEdit(q,{},resolve.role,resolve.needle);
+    const text = drop ? "a:#6 !"+word : q;
+    assert.deepEqual(editCredit(q,choice,{},parsed),{text,caret:text.length});
+  }
+});
+
+test("a numeric prefix in a dictionary name cannot remove an unrelated ID", () => {
+  const data = structuredClone(parts);
+  data.names[0][1] = "#19 Productions";
+  const credits = new Credits(data,meta);
+  for (const condition of ["d:#19 Productions","d:#19 Productions | d:#6"]) {
+    const word = 'd:"Loïc Billiau"';
+    const q = condition+" !"+word;
+    const choice = {word,id:19,caret:q.length};
+    const {resolve} = editCredit(q,choice,{});
+    const parsed = credits.resolveEdit(q,{},resolve.role,resolve.needle);
+    assert.deepEqual(editCredit(q,choice,{},parsed),{text:q,caret:q.length});
+  }
+});
+
+test("a detail change invalidates the old request even if the same query is repeated", () => {
+  const jobs = new CreditRequests();
+  jobs.start("edit","pub:Roxley",{});
+  const first = jobs.edit.request;
+  jobs.blur();
+  assert.equal(jobs.edit.request,first);
+  assert.ok(jobs.cancel());
+  jobs.start("edit","pub:Roxley",{});
+  const second = jobs.edit.request;
+  assert.equal(jobs.take("edit",first,"pub:Roxley"),null);
+  assert.equal(jobs.take("edit",second,"pub:Roxley").request,second);
+  assert.equal(jobs.take("edit",second,"pub:Roxley"),null);
+  jobs.start("options","pub:",{});
+  const ticket = jobs.options.request;
+  jobs.blur();
+  assert.equal(jobs.take("options",ticket,"pub:"),null);
 });

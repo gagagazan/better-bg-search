@@ -1,3 +1,4 @@
+import {CreditRequests, searchNavigation} from "./search-session.js";
 import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
 import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, editCredit, toggleToken, unfinishedCredit} from "./filters.js";
 import {creditRoles, personalWord, needsCredits, normalizeSyntax} from "./query.js";
@@ -48,17 +49,19 @@ function searchWorker() {
 const worker = searchWorker();
 const input = $("#query"), results = $("#results"), popup = $("#popup"), suggest = $("#suggestions");
 const randomButton = $("#random");
+const defaultOrder = "rank";
 let terms = {}, sequence = 0, listSequence = 0, current, composing = !!config.composing, waitingForId, waitingForBoxes, waitingForCredits;
 // Rows kept on screen while a different query awaits an index. Navigation
 // can use them, but totals, paging and random draws must use the new query.
 let previousResults;
 // A completion request ends on blur. The query's missing field survives
 // detail navigation and still owns the retry action until the query changes.
-let creditRequest = 0, pendingCredit, pendingEdit;
+const credits = new CreditRequests();
 function needsCreditOptions() {
-  return pendingEdit || pendingCredit || unfinishedCredit(state.q,terms);
+  return credits.edit || credits.options || unfinishedCredit(state.q,terms);
 }
-let state = readState();
+const navigation = searchNavigation(() => state,orders,defaultOrder);
+let state = navigation.read();
 let selected = -1, options = [], firstShown = 0, shown = 0, anchor;
 let inFlight = 0, latest;
 const loading = new Set(), failures = new Set();
@@ -83,7 +86,6 @@ const localPreviewHost = ["127.0.0.1", "localhost", "[::1]"].includes(location.h
   || /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(location.hostname);
 const preview = !!urls["thumb-0"] && localPreviewHost;
 const hasCovers = preview || linkedCovers || !!coverBase;
-const defaultOrder = "rank";
 const library = attachLibrary({
   worker, update, toggleFilter, showDetail, showModal, coverURL, showCover, cardFiles, shelfRows, resumeSearch,
   shareHost:preview && previewHost,
@@ -98,81 +100,38 @@ const layout = appearance({
   get sort() { return state.sort; },
   get result() { return current ?? (results.inert || !results.firstElementChild ? null : previousResults); },
   get terms() { return terms; },
-  showCover, decorate, related, large:hasCovers && !!urls["large-0"],
+  showCover, decorate, related, enterDetail, large:hasCovers && !!urls["large-0"],
 });
-
-function readState() {
-  const params = new URLSearchParams(location.hash.slice(1));
-  const sort = params.get("sort");
-  const page = Number(params.get("page"));
-  return {q: normalizeSyntax(params.get("q") || ""), sort: orders.has(sort) ? sort : "rank",
-    page: Number.isSafeInteger(page) && page > 0 ? page : 1};
-}
 
 function searchChanged(other) {
   return other.q !== state.q || other.page !== state.page || other.sort !== state.sort;
 }
 
-// WebKit limits history writes across the whole page, including detail navigation.
-// Coalesce bursts without delaying the search or ordinary edits.
-let urlTimer, searchEntry = history.state?.bbgsSearch || 0;
-// Same-document navigation (including a pasted share hash) can leave before
-// the trailing URL write. Remember the edit on that history entry only.
-const deferredSearches = new Map();
-const recentWrites = [];
-function writeHistory(method,point,url) {
-  try {
-    history[method](point,"",url);
-    return true;
-  } catch (error) {
-    if (error.name !== "SecurityError") throw error;
-    return false;
-  }
-}
-
-function searchURL() {
-  const params = new URLSearchParams();
-  if (state.q) params.set("q", state.q);
-  if (state.sort !== defaultOrder) params.set("sort", state.sort);
-  if (state.page > 1) params.set("page", state.page);
-  const hash = params.size ? "#" + params : "";
-  return location.pathname + location.search + hash;
-}
-
-function syncURL(flush = false, retries = 0) {
-  clearTimeout(urlTimer);
-  if (location.hash.startsWith("#s=")) return;
-  const entry = history.state?.bbgsSearch;
-  const url = searchURL();
-  if (url === location.pathname + location.search + location.hash) {
-    deferredSearches.delete(entry);
-    return;
-  }
-  const now = performance.now();
-  while (recentWrites.length && recentWrites[0] <= now-1000) recentWrites.shift();
-  if (entry) deferredSearches.set(entry,{...state});
-  if (!flush && entry && recentWrites.length >= 6) {
-    urlTimer = setTimeout(() => syncURL(true),180);
-    return;
-  }
-  recentWrites.push(now);
-  if (writeHistory("replaceState",{bbgsSearch:entry || ++searchEntry},url)) {
-    deferredSearches.delete(entry);
-  } else if (retries < 4) {
-    urlTimer = setTimeout(() => syncURL(true,retries+1),1000 * 2**retries);
-  }
+// A new detail, navigation or edit supersedes a pending credit selection.
+// If the list stays visible, resume the original search to restore its state.
+function enterDetail() {
+  if (credits.cancel()) submit();
 }
 
 function status(message = "", action = "") {
   const notice = $("#notice");
   notice.hidden = !message;
-  notice.textContent = message;
-  if (action) {
-    const button = document.createElement("button");
-    button.textContent = action !== "retry" ? "清空条件" : failures.has("worker") ? "刷新页面" : "重新加载";
-    button.onclick = action === "retry" ? retry : () => update("");
-    notice.append(button);
+  if (!action) {
+    notice.textContent = message;
+    return;
   }
+  const label = action !== "retry" ? "清空条件" : failures.has("worker") ? "刷新页面" : "重新加载";
+  // A partial result can repeat a failure between pointerdown and pointerup.
+  // Replacing the pressed node would silently cancel the click in WebKit.
+  let button = notice.lastElementChild;
+  if (action === "retry" && button?.onclick === retry) {
+    if (notice.firstChild.data !== message) notice.firstChild.data = message;
+  } else {
+    button = document.createElement("button");
+    button.onclick = action === "retry" ? retry : () => update("");
+    notice.replaceChildren(message,button);
+  }
+  if (button.textContent !== label) button.textContent = label;
 }
 function failure(part) {
   if (failures.has("worker")) return;
@@ -193,7 +152,7 @@ function failure(part) {
 }
 
 function showFailure(part) {
-  if (part === "credits" && pendingEdit) {
+  if (part === "credits" && credits.edit) {
     results.setAttribute("aria-busy","false");
     return status("署名加载失败，重试后继续筛选。","retry");
   }
@@ -372,7 +331,7 @@ function retry() {
   status("正在重新加载…");
   for (const part of failures) load(part);
   failures.clear();
-  if (pendingEdit) return resumeCreditEdit();
+  if (credits.edit) return resumeCreditEdit();
   submit();
   if (resumeNames) {
     input.focus({preventScroll:true});
@@ -581,7 +540,7 @@ function submit(random = false, previousId) {
   const initial = !state.q && state.page === 1 && state.sort === defaultOrder;
   if (!random) {
     controls();
-    syncURL();
+    navigation.sync();
     if (!current && !previousResults && !initial && !results.inert) html.dataset.wait = "";
     if (!current && initial && !location.hash.startsWith("#s=")) html.removeAttribute("data-wait");
   }
@@ -632,17 +591,14 @@ function update(q, typing = false, keepMenu = false) {
   setQuery(q,typing,keepMenu);
 }
 function setQuery(q, typing = false, keepMenu = false) {
-  pendingEdit = null;
+  credits.cancel();
   rewritten = null;
   if (location.hash.startsWith("#s=")) {
     // Keep exactly one return point for exploration, even from a shared detail.
-    const method = history.state?.bbgsDetail ? "replaceState" : "pushState";
-    writeHistory(method,null,location.pathname+location.search);
+    navigation.leaveShare();
     library.leaveShare();
     resumeSearch();
-  } else if (history.state?.bbgsDetail && !$("#detail").open) {
-    writeHistory("replaceState",null);
-  }
+  } else if (!$("#detail").open) navigation.consumeDetail();
   const scroll = window.scrollY;
   state.q = q;
   state.page = 1;
@@ -653,8 +609,22 @@ function setQuery(q, typing = false, keepMenu = false) {
   if (scroll > 0) window.scrollTo(0, 0);
 }
 
+// A missing byline is editable from the last cards even before suggestions
+// arrive. Never label them as matches or use them for pagination or a draw.
+function showCreditDraft() {
+  const keep = keepResults();
+  html.removeAttribute("data-wait");
+  results.setAttribute("aria-busy","false");
+  $("#count").textContent = keep ? "上次结果" : "条件待补全";
+  if (failures.has("credits")) return showFailure("credits");
+  if (!html.dataset.credits) {
+    status("正在加载署名候选…");
+    load("credits");
+  } else status();
+}
+
 function invalid(message) {
-  // A missing value can be completed only after the failed dictionary retries.
+  if (urls.credits && unfinishedCredit(state.q,terms)) return showCreditDraft();
   if (failures.has("credits") && needsCreditOptions()) return showFailure("credits");
   endDraw();
   markFilters();
@@ -665,7 +635,7 @@ function invalid(message) {
   if ($("#coverage").open) renderCounts();
   // While a list or tag is incomplete, let the previous cards remain behind the
   // picker. They must not be interactive or counted as matches for this query.
-  results.inert = !!(options[0]?.scope || options[0]?.entry || pendingCredit) && !!results.firstElementChild;
+  results.inert = !!(options[0]?.scope || options[0]?.entry || credits.options) && !!results.firstElementChild;
   if (!results.inert) results.replaceChildren();
   layout.sync();
   $(".pager").hidden = true;
@@ -932,7 +902,7 @@ function paint(data) {
   $("#count").innerHTML = (pending ? "已找到 " : "共 ") + "<b>" + number(count) + "</b> 款";
   if (!pending && state.page !== page) {
     state.page = page;
-    syncURL();
+    navigation.sync();
   }
   const jump = $("#jump input");
   jump.value = page;
@@ -985,10 +955,8 @@ worker.onmessage = ({data}) => {
   if (data.type === "started") return clearTimeout(startupTimer);
   if (data.type === "resolved") return library.resolved(data);
   if (data.type === "creditEdit") {
-    if (pendingEdit?.request !== data.request) return;
-    const edit = pendingEdit;
-    pendingEdit = null;
-    if (composing || edit.original !== state.q) return;
+    const edit = credits.take("edit",data.request,state.q);
+    if (!edit || composing) return;
     if (data.error || !data.resolved?.complete) return invalid(data.error || "未能确认署名，请重新选择。");
     return applyCredit(edit.q,edit.choice,data.resolved);
   }
@@ -1009,8 +977,9 @@ worker.onmessage = ({data}) => {
     reportIndex?.(data.part,true);
     if (data.part === "credits") {
       html.dataset.credits = "ready";
-      if (pendingEdit) return resumeCreditEdit();
-      if (pendingCredit) requestCredits();
+      if (credits.edit) return resumeCreditEdit();
+      if (unfinishedCredit(state.q,terms)) showCreditDraft();
+      if (credits.options) requestCredits();
       return;
     }
     if (data.part === "boxes") {
@@ -1020,7 +989,7 @@ worker.onmessage = ({data}) => {
       return;
     }
     html.dataset.index = data.part === "rest" || !urls.rest ? "full" : "top";
-    if (data.part === "top" && pendingCredit) requestCredits();
+    if (data.part === "top" && credits.options) requestCredits();
     // A warm worker can beat a cold shelf request. Reuse the full local pool.
     if (html.dataset.index === "full") drawIntent?.controller?.abort();
     library.ready();
@@ -1039,7 +1008,7 @@ worker.onmessage = ({data}) => {
       latest = null;
     }
   }
-  if (data.sequence !== sequence || pendingEdit) return;
+  if (data.sequence !== sequence || credits.edit) return;
   if (data.type === "invalid") return invalid(data.error);
   paint(data);
 };
@@ -1101,7 +1070,7 @@ detailDialog.addEventListener("close", () => {
   if (!detailDialog.open && history.state?.bbgsDetail) {
     closingDetail = {id:history.state.bbgsDetail, ...state};
     history.go(-1 - (history.state.bbgsDepth || 0));
-  }
+  } else if (!detailDialog.open) navigation.flushPending();
 });
 
 function related(container,row,auto = true) {
@@ -1118,7 +1087,7 @@ function related(container,row,auto = true) {
     try {
       const {mount} = await import("./relations.js");
       await mount(slot,row,urls["relation-" + row.id % meta.relationPacks],
-        {fetchData,shelfRows,resolve:library.resolve,showDetail,writeHistory});
+        {fetchData,shelfRows,resolve:library.resolve,showDetail,writeHistory:navigation.write});
     } catch {
       offer("关联游戏加载失败，点击重试");
     }
@@ -1141,18 +1110,8 @@ async function openRequestedCard(id) {
 }
 
 function showDetail(row, reroll = false, fromHistory = false) {
-  if (!fromHistory) {
-    const point = {bbgsScroll:window.scrollY,bbgsFocus:row.id};
-    clearTimeout(urlTimer);
-    if (!history.state?.bbgsDetail) {
-      const entry = history.state?.bbgsSearch;
-      const url = location.hash.startsWith("#s=") ? undefined : searchURL();
-      if (writeHistory("replaceState",point,url)) {
-        deferredSearches.delete(entry);
-        writeHistory("pushState",{...point,bbgsDetail:row.id});
-      }
-    } else writeHistory("replaceState",{...point,bbgsDetail:row.id});
-  }
+  enterDetail();
+  if (!fromHistory) navigation.openDetail(row.id);
   const dialog = $("#detail");
   const book = html.dataset.variant === "A";
   const picture = hasCovers && row.pack != null;
@@ -1295,7 +1254,7 @@ function showMenu(button) {
   } else popup.querySelector("button")?.focus({preventScroll:true});
 }
 function hideOptions() {
-  pendingCredit = null;
+  credits.blur();
   selected = -1;
   firstShown = shown = 0;
   options = [];
@@ -1421,14 +1380,17 @@ function showChoices(choices) {
 function requestCredits() {
   if (!html.dataset.index) return;
   if (failures.has("credits")) return showFailure("credits");
-  if (!html.dataset.credits) return load("credits");
-  const {role,needle,request} = pendingCredit;
-  worker.postMessage({type:"suggestCredits",role,needle,request});
+  if (!html.dataset.credits) {
+    if (unfinishedCredit(state.q,terms)) return showCreditDraft();
+    return load("credits");
+  }
+  const {role,needle,request,query:q,to} = credits.options;
+  worker.postMessage({type:"suggestCredits",role,needle,request,q,to});
 }
-function showCreditOptions({request,choices}) {
-  if (request !== pendingCredit?.request) return;
-  const {from,to,prefix,needle,role,continuation} = pendingCredit;
-  pendingCredit = null;
+function showCreditOptions({request,choices,to}) {
+  const result = credits.take("options",request,input.value);
+  if (!result) return;
+  const {from,prefix,needle,role,continuation} = result;
   if (document.activeElement !== input || composing) return hideOptions();
   // A word after a surname may start a new tag or field, e.g. d:Knizia 工.
   if (!choices.length && continuation)
@@ -1438,15 +1400,15 @@ function showCreditOptions({request,choices}) {
     needle:needle.replace(/^"|"$/g,"").toLowerCase()})));
 }
 function completeText(browse = false) {
-  if (composing || input.selectionStart !== input.selectionEnd || document.activeElement !== input) return hideOptions();
+  if (credits.edit || composing || input.selectionStart !== input.selectionEnd || document.activeElement !== input) return hideOptions();
   const choices = suggestions(input.value, terms, input.selectionStart, browse, library.labels, !!urls.credits)
     .filter(({value,browse}) => meta.credits?.publisher || !browse || !/^(pub|publisher|出版社):$/i.test(value))
     .filter(({shortcut}) => meta.pollPacks || !shortcut)
     .filter(({alias}) => !alias || aliasCounts?.[alias.role+alias.id]);
-  pendingCredit = null;
+  credits.blur();
   if (!choices[0]?.role) return showChoices(choices.length ? choices : rangeSuggestions(input.value));
   hideOptions();
-  pendingCredit = {...choices[0],request:++creditRequest};
+  credits.start("options",input.value,choices[0]);
   requestCredits();
 }
 // A click can arrive while only the first batch is available, or while
@@ -1460,7 +1422,7 @@ function resumeCreditEdit() {
     status("正在确认署名…");
     return load("credits");
   }
-  const {request,q,resolve} = pendingEdit;
+  const {request,q,resolve} = credits.edit;
   worker.postMessage({type:"resolveCreditEdit",request,q,...resolve});
 }
 
@@ -1469,8 +1431,8 @@ function applyCredit(q,choice,resolved) {
   if (resolve) {
     hideOptions();
     // As with an immediate selection, consume the detail history entry.
-    if (history.state?.bbgsDetail && !$("#detail").open) writeHistory("replaceState",null);
-    pendingEdit = {q,choice,resolve,original:state.q,request:++creditRequest};
+    if (!$("#detail").open) navigation.consumeDetail();
+    credits.start("edit",state.q,{q,choice,resolve});
     return resumeCreditEdit();
   }
   update(text);
@@ -1552,12 +1514,12 @@ input.addEventListener("beforeinput", event => {
 });
 input.addEventListener("blur", () => {
   typingRun = null;
-  if (deferredSearches.has(history.state?.bbgsSearch)) syncURL(true);
+  navigation.flushPending();
 });
 input.addEventListener("compositionstart", () => {
   beforeEdit = querySnapshot();
   composing = true;
-  if (pendingEdit) { pendingEdit = null; submit(); }
+  if (credits.cancel()) submit();
   hideDrawHint();
   hideOptions();
 });
@@ -1597,7 +1559,7 @@ $("#search").onsubmit = event => {
   event.preventDefault();
   hideOptions();
   if (!composing) {
-    syncURL(true);
+    navigation.sync(true);
     input.blur();
     if (current && !randomButton.disabled) drawHint(current);
   }
@@ -1793,8 +1755,8 @@ function restorePoint() {
   window.scrollTo(0,bbgsScroll);
 }
 async function navigate() {
-  clearTimeout(urlTimer);
-  pendingEdit = null;
+  navigation.stop();
+  const cancelledEdit = credits.cancel();
   const ticket = ++restoring;
   rewritten = null;
   const point = history.state;
@@ -1809,11 +1771,11 @@ async function navigate() {
     const route = library.route();
     // The catalogue behind a share belongs to its URL too. Invalidate any
     // pending search on entry, before the reader can close the shared panel.
-    const deferred = deferredSearches.get(point?.bbgsSearch);
-    const next = deferred || readState();
+    const deferred = navigation.pending();
+    const next = deferred || navigation.read();
     const changed = searchChanged(next);
     const failedDraft = failures.has("credits") && needsCreditOptions();
-    if (changed || (!route && !current && !failedDraft)) {
+    if (cancelledEdit || changed || (!route && !current && !failedDraft)) {
       if (next.q !== state.q) {
         undoQueries.length = redoQueries.length = 0;
         beforeEdit = typingRun = null;
@@ -1822,7 +1784,7 @@ async function navigate() {
       waitingForId = null;
       submit();
     }
-    if (deferred) syncURL(true);
+    if (deferred) navigation.sync(true);
     if (route) await route;
     if (ticket === restoring && !changed) restorePoint();
   }
@@ -1840,8 +1802,8 @@ window.addEventListener("popstate", () => {
   // may race a new search. Keep the newer input, including focus and caret.
   if (closed && !detailDialog.open && history.state?.bbgsFocus === closed.id &&
       !history.state.bbgsDetail && searchChanged(closed)) {
-    if (location.hash.startsWith("#s=")) writeHistory("pushState",null,location.pathname+location.search);
-    syncURL();
+    if (location.hash.startsWith("#s=")) navigation.leaveShare();
+    navigation.sync();
     return;
   }
   navigate();

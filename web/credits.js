@@ -113,11 +113,13 @@ export class Credits {
   // spelling against the full dictionary without running a catalog search.
   resolveEdit(query,terms,role,needle) {
     const {resolvedCredits} = parseCreditQuery(query,terms,this);
-    const matches = resolvedCredits?.fields.filter(field => field.role === role &&
-      !field.exact && field.id == null && field.needle === needle);
-    if (matches?.length) {
-      const id = this.matchEntries(matches[0]);
-      if (id) for (const field of matches) field.id = id;
+    // Substring and quoted lookups may resolve differently for the same
+    // spelling. Do not collapse homonyms or a broader fuzzy condition.
+    const identities = new Map();
+    for (const field of resolvedCredits?.fields ?? []) {
+      if (field.role !== role || field.id != null || field.needle !== needle) continue;
+      if (!identities.has(field.exact)) identities.set(field.exact,this.matchEntries(field));
+      field.id = identities.get(field.exact) ?? null;
     }
     return resolvedCredits;
   }
@@ -127,7 +129,7 @@ export class Credits {
   matchEntries({role,id,exact,needle},matches) {
     if (!this.roles.includes(role)) throw new Error("这份索引暂未收录出版社。");
     if (!needle) throw new Error("请输入姓名");
-    const checkName = !this.partial && !exact && id == null;
+    const checkName = !this.partial && id == null;
     let unique;
     for (let j = 0; j < this.entries.length; j++) {
       const entry = this.entries[j];

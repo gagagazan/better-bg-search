@@ -103,13 +103,14 @@ export function unfinishedCredit(q,terms) {
   return trailingDraft(editableCredits(q,terms))?.role ?? null;
 }
 
-// Only the full dictionary knows whether the remaining words belong to
-// this name or start another condition (including names like #14 Productions).
-function maySpellName(field,source,needle) {
-  if (field.exact || !field.needle) return false;
-  if (field.needle === needle) return field.id == null;
-  return needle.startsWith(field.needle+" ") &&
-    creditKey(source.slice(field.to)).startsWith(needle.slice(field.needle.length+1));
+// A partial parse is enough for a known alias or an isolated ID. A
+// possible phrase boundary or unresolved spelling needs the full index.
+function sameCredit(field,target,complete) {
+  if (field.role !== target.role) return false;
+  if (target.exact && field.exact && field.needle === target.needle) return true;
+  if (!target.id) return false;
+  if (!complete && (field.openEnd || (field.id == null && field.needle === target.needle))) return null;
+  return field.id === target.id;
 }
 
 // Details toggle a condition. A completion already occupies its chosen
@@ -131,18 +132,15 @@ export function editCredit(q,{word,id,negative,caret,name},terms,resolved) {
   // Older detail packs omit IDs for unique names.
   const identity = id || ref.id || creditAliases.find(([r,,name]) =>
     r === role && ref.exact && ref.needle === creditKey(name))?.[1];
+  const target = {role,id:identity,needle,exact:ref.exact};
   const remove = [];
   let selected = false;
   for (const field of fields) {
     if (field === chosen || field.grouped) continue;
     if (field !== draft) {
-      if (field.role !== role) continue;
-      // A partial dictionary cannot prove that a bare name isn't a
-      // substring of some other name. Do not append a contradiction.
-      if (!parsed.complete && identity && maySpellName(field,source,needle))
-        return {resolve:{role,needle}};
-      if (!(identity && field.id === identity) &&
-          !(ref.exact && field.exact && field.needle === ref.needle)) continue;
+      const same = sameCredit(field,target,parsed.complete);
+      if (same == null) return {resolve:{role,needle}};
+      if (!same) continue;
       if (field.negative === negative) selected = true;
     }
     remove.push(field);

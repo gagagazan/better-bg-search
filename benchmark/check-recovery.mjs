@@ -207,6 +207,36 @@ try {
     assert.equal(await page.innerText("#count b"),"2,007");
     assert.ok(await page.isEnabled("#random"));
   });
+  await check("按下重试到松开之间重绘失败提示仍保留按钮",async page => {
+    intercept = (url,res) => {
+      if (!url.includes("/rest.")) return false;
+      res.writeHead(503).end();
+      return true;
+    };
+    await page.goto(base+"#q=Wingspan");
+    await page.waitForSelector(retry);
+    await page.waitForSelector("#results[data-sequence] .record");
+    assert.ok(await page.isHidden("#applied"));
+    const before = await page.getAttribute("#results","data-sequence");
+    const button = await page.locator(retry).elementHandle();
+    const rect = await button.boundingBox();
+    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+    await page.mouse.down();
+    // Force a second render of the same failure during a press.
+    await page.evaluate(() => {
+      const input = document.querySelector("#query");
+      input.value = "rp2 90m !x";
+      input.dispatchEvent(new InputEvent("input",{bubbles:true}));
+    });
+    await page.waitForFunction(seq => document.querySelector("#results").dataset.sequence !== seq,before);
+    await page.waitForSelector("#applied");
+    assert.ok(await button.evaluate(el => el.isConnected));
+    assert.deepEqual(await button.boundingBox(),rect);
+    intercept = null;
+    await page.mouse.up();
+    await page.waitForSelector(ready+" .record");
+    assert.equal(await page.innerText("#count b"),"23,008");
+  });
   await check("普通检索恢复后同步更新总数和分页",async page => {
     let rest;
     intercept = (url,res) => {
@@ -350,7 +380,9 @@ try {
     await page.goto(base+"#q=id:266192");
     await page.waitForSelector(ready);
     await page.fill("#query","pub:");
-    await page.waitForFunction(() => document.querySelector("#count").innerText === "条件待补全");
+    await page.waitForFunction(() => document.querySelector("#count").innerText === "上次结果");
+    assert.match(await page.innerText("#notice"),/署名/);
+    assert.ok(await page.isVisible('#results:not([inert]) .record[data-id="266192"]'));
     await page.locator("#query").pressSequentially("FFG");
     await page.waitForFunction(() => document.querySelector("#count").innerText === "检索中…");
     await page.tap('.record[data-id="266192"] h2 [data-open]');
