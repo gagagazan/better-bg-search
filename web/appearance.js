@@ -182,12 +182,15 @@ function mountReader({app, wide, covers}) {
   pane.id = "reader";
   pane.setAttribute("aria-label", "所选桌游详情");
   document.querySelector("main").append(pane);
-  let selected, marked, sequence, lastKey;
+  let selected, marked, lastKey;
   function sync() {
     const result = app.result;
-    if (sequence !== result?.sequence) selected = null;
-    sequence = result?.sequence;
-    const row = wide.matches && (result?.rows.find(item => item.id === selected) || result?.rows[0]);
+    // Cancelling a pending edit reissues the same search with a new sequence.
+    // Keep an explicit choice only while it belongs to this page of results.
+    const choice = selected && result && selected.q === result.q && selected.sort === result.sort &&
+      selected.page === result.page && result.rows.find(item => item.id === selected.id);
+    if (!choice) selected = null;
+    const row = wide.matches && (choice || result?.rows[0]);
     // Cached cards may be detached and reused on a different page or in another layout.
     const item = row ? list.querySelector('[data-id="' + row.id + '"]') : null;
     if (item !== marked) {
@@ -210,7 +213,8 @@ function mountReader({app, wide, covers}) {
   function select(item) {
     if (!wide.matches || !item || !app.result || data.library) return false;
     app.enterDetail();
-    selected = +item.dataset.id;
+    const {q,sort,page} = app.result;
+    selected = {id:+item.dataset.id,q,sort,page};
     sync();
     covers();
     return true;

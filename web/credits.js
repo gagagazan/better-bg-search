@@ -30,6 +30,7 @@ export class Credits {
     });
     this.ranked = {};
     this.duplicate = {};
+    this.multipleNames = {};
     this.columns = columns;
     this.top = meta.top;
     const missing = new Set(meta.missingDetails);
@@ -51,9 +52,29 @@ export class Credits {
       }
       if (partial ? count > meta.credits[role] : count !== meta.credits[role]) invalid();
       const seen = new Set(), duplicate = this.duplicate[role] = new Set();
+      const ids = new Set(), multiple = this.multipleNames[role] = new Set();
       for (const entry of entries) if (entry[role]) {
         if (seen.has(entry.key)) duplicate.add(entry.key);
+        if (ids.has(entry.id)) multiple.add(entry.id);
         seen.add(entry.key);
+        ids.add(entry.id);
+      }
+      // A game may credit the same ID under two spellings. Keep both names
+      // searchable, but rank and count their shared candidate once per game.
+      if (multiple.size) {
+        const totals = new Map();
+        for (const row of column) if (row) {
+          for (const n of row) {
+            const {id} = entries[n];
+            if (!multiple.has(id)) continue;
+            const total = totals.get(id) ?? {count:0};
+            if (total.last !== row) total.count++;
+            total.last = row;
+            totals.set(id,total);
+          }
+        }
+        for (const entry of entries) if (entry[role] && multiple.has(entry.id))
+          entry[role] = totals.get(entry.id).count;
       }
     }
   }
@@ -65,12 +86,16 @@ export class Credits {
     }
   }
 
-  // Both generated packs and worker messages carry the identity. The second
-  // slot selects a #ID token only for homonyms, keeping unique names readable.
+  // Both generated packs and worker messages use a name only if the mapping
+  // between the name and ID is one-to-one within this role.
+  needsId(role,{key,id}) {
+    return this.duplicate[role].has(key) || this.multipleNames[role].has(id);
+  }
+
   detail(index) {
     return this.roles.map(role => this.columns[role][index]?.map(n => {
-      const {id,name,key} = this.entries[n];
-      if (this.duplicate[role].has(key)) return [name,id];
+      const {id,name} = this.entries[n];
+      if (this.needsId(role,this.entries[n])) return [name,id];
       return [name,null,id];
     }) ?? null);
   }
@@ -98,8 +123,16 @@ export class Credits {
       else if (rest.length < limit && key.includes(needle)) rest.push(entry);
       if (!needle && starts.length === limit) break;
     }
-    return exact.concat(starts,rest).slice(0,limit).map(({id,name,key,[role]:count}) => {
-      const disambiguate = this.duplicate[role].has(key);
+    const choices = new Map();
+    for (const entry of exact.concat(starts,rest)) {
+      const other = choices.get(entry.id);
+      // Prefer a distinguishing name over a shared one, e.g. Morgan (I).
+      if (!other || (this.duplicate[role].has(other.key) && !this.duplicate[role].has(entry.key)))
+        choices.set(entry.id,entry);
+    }
+    return [...choices.values()].slice(0,limit).map(entry => {
+      const {id,name,[role]:count} = entry;
+      const disambiguate = this.needsId(role,entry);
       return {name, count, identity:id, ...(matches.has(id) ? {alias:matches.get(id)} : {}), id:disambiguate ? id : null, token:creditWord(name, disambiguate ? id : null)};
     });
   }

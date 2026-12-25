@@ -82,7 +82,7 @@ npm run benchmark:personal
 npm run benchmark:personal-web -- --smoke
 ~~~
 
-已有完整 `dist/` 时，可在包含它的目录中运行署名和故障恢复检查。下例假定脚本位于当前目录的 `benchmark/` 下。检查会启动临时回环服务，分别验证慢网下重新打开详情、补全与去重、分享返回、重试及五套主题。
+已有完整 `dist/` 时，可在包含它的目录中运行署名和故障恢复检查。下例假定脚本位于当前目录的 `benchmark/` 下。检查会启动临时回环服务，验证慢网下重新打开详情、宽屏改选、空字段直达链接、同一编号的多种署名、浏览器限制历史写入时的分享返回、重试及五套主题。
 
 ~~~sh
 for engine in chromium webkit; do

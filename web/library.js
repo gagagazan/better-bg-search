@@ -181,13 +181,13 @@ export function mountLibrary(app) {
     if (shared) panel.querySelector(".read-only").focus({preventScroll:true});
     else if (mobile.matches) panel.querySelector("button")?.focus({preventScroll:true});
   }
-  function close(returnFocus = true) {
+  function close(returnFocus = true, release = app.release) {
     stopDrag();
     hideTip();
     more?.disconnect();
     if (shared) {
       shared = null;
-      app.release();
+      release();
       tab = local("tab") || "list";
       if (!Object.prototype.hasOwnProperty.call(tabs,tab)) tab = "list";
     }
@@ -793,6 +793,7 @@ export function mountLibrary(app) {
         sheet("无法打开分享",'<p>' + escape(error.message) + '</p><div class="actions"><button data-cancel>回到检索</button></div>');
       }
     },
-    leaveShare() { if (shared) close(false); },
+    // The search router owns history on this path, including delayed writes.
+    leaveShare() { if (shared) close(false,app.resumeSearch); },
   };
 }

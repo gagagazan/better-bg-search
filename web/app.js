@@ -612,6 +612,7 @@ function setQuery(q, typing = false, keepMenu = false) {
 // A missing byline is editable from the last cards even before suggestions
 // arrive. Never label them as matches or use them for pagination or a draw.
 function showCreditDraft() {
+  markFilters();
   const keep = keepResults();
   html.removeAttribute("data-wait");
   results.setAttribute("aria-busy","false");
@@ -841,7 +842,8 @@ function keepResults() {
   previousResults = current ?? previousResults;
   if (previousResults?.rows.length && !results.firstElementChild)
     draw(previousResults.rows,previousResults.active,false);
-  const keep = previousResults && results.firstElementChild;
+  const keep = previousResults?.rows.length && results.firstElementChild;
+  if (!keep) results.replaceChildren();
   current = null;
   results.inert = false;
   layout.sync();
@@ -862,10 +864,7 @@ function paint(data) {
     const keep = keepResults();
     html.toggleAttribute("data-wait", !keep);
     $("#count").textContent = keep ? "检索中…" : "";
-    if (!keep) {
-      results.replaceChildren();
-      $("#progress").textContent = "正在检索…";
-    }
+    if (!keep) $("#progress").textContent = "正在检索…";
     if (failures.has(part ?? "rest")) return showFailure(part ?? "rest");
     status();
     if (part) load(part);
@@ -887,6 +886,8 @@ function paint(data) {
     rows.every((row, i) => row.id === current.rows[i].id) && current.active.join() === active.join();
   if (!same) draw(rows, active, seeded);
   previousResults = null;
+  data.q = state.q;
+  data.sort = state.sort;
   current = data;
   layout.sync();
   if ($("#coverage").open) renderCounts();
@@ -1067,7 +1068,7 @@ detailDialog.addEventListener("cancel", event => {
   togglePlayerVotes(button);
 });
 detailDialog.addEventListener("close", () => {
-  if (!detailDialog.open && history.state?.bbgsDetail) {
+  if (!detailDialog.open && navigation.activeDetail()) {
     closingDetail = {id:history.state.bbgsDetail, ...state};
     history.go(-1 - (history.state.bbgsDepth || 0));
   } else if (!detailDialog.open) navigation.flushPending();

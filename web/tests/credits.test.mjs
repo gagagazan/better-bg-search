@@ -409,3 +409,22 @@ test("a detail change invalidates the old request even if the same query is repe
   jobs.blur();
   assert.equal(jobs.take("options",ticket,"pub:"),null);
 });
+
+test("multiple spellings of one ID share counts and tokens within their role", () => {
+  const data = structuredClone(parts);
+  data.names.push([33,"Morgan (I)"],[33,"Old name"]);
+  data.designer[0].push(7,8);
+  data.artist[0].push(7);
+  const credits = new Credits(data,meta);
+  assert.deepEqual(credits.detail(0)[0].slice(-2),[["Morgan (I)",33],["Old name",33]]);
+  assert.deepEqual(credits.detail(0)[1].at(-1),["Morgan (I)",null,33]);
+  assert.deepEqual(credits.detail(4)[0][0],["Morgan",33]);
+  for (const needle of ["#33","Morgan (I)","Old name","Morgan",""]) {
+    const candidates = credits.suggest("designer",needle).filter(item => item.identity === 33);
+    assert.equal(candidates.length,1);
+    assert.equal(candidates[0].token,"#33");
+    assert.equal(candidates[0].count,2);
+  }
+  assert.equal(credits.suggest("designer","Morgan").filter(item => item.identity === 34).length,1);
+  assert.equal(credits.suggest("artist","Morgan")[0].count,1);
+});

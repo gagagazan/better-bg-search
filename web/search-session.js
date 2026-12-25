@@ -32,7 +32,7 @@ export class CreditRequests {
 // History writes share a browser quota. Preserve an unflushed edit on its
 // search entry when navigating to a share, and never overwrite an open detail.
 export function searchNavigation(getState,orders,defaultOrder) {
-  let timer, serial = history.state?.bbgsSearch || 0;
+  let timer, pendingMethod = null, serial = history.state?.bbgsSearch || 0;
   const deferred = new Map(), writes = [];
   const home = () => location.pathname + location.search;
   const sharing = () => location.hash.startsWith("#s=");
@@ -60,16 +60,16 @@ export function searchNavigation(getState,orders,defaultOrder) {
       return false;
     }
   }
-  function stop() {
+  function clearTimer() {
     clearTimeout(timer);
     timer = null;
   }
   function sync(flush = false,retries = 0) {
-    stop();
-    if (sharing() || history.state?.bbgsDetail) return;
+    clearTimer();
+    if (!pendingMethod && (sharing() || history.state?.bbgsDetail)) return;
     const entry = history.state?.bbgsSearch;
     const target = url();
-    if (target === home()+location.hash) {
+    if (!pendingMethod && target === home()+location.hash) {
       deferred.delete(entry);
       return;
     }
@@ -81,31 +81,47 @@ export function searchNavigation(getState,orders,defaultOrder) {
       return;
     }
     writes.push(now);
-    if (write("replaceState",{bbgsSearch:entry || ++serial},target)) {
+    if (write(pendingMethod || "replaceState",{bbgsSearch:entry || ++serial},target)) {
+      pendingMethod = null;
       deferred.delete(entry);
     } else if (retries < 4) {
       timer = setTimeout(() => sync(true,retries+1),1000 * 2**retries);
     }
   }
   function flushPending() {
-    if (timer != null || deferred.has(history.state?.bbgsSearch)) sync(true);
+    if (pendingMethod || timer != null || deferred.has(history.state?.bbgsSearch)) sync(true);
   }
   function openDetail(id) {
     const point = {bbgsScroll:window.scrollY,bbgsFocus:id};
-    if (history.state?.bbgsDetail) return write("replaceState",{...point,bbgsDetail:id});
+    if (activeDetail()) return write("replaceState",{...point,bbgsDetail:id});
+    if (pendingMethod && sharing()) {
+      sync(true);
+      if (pendingMethod) return false;
+    }
     const entry = history.state?.bbgsSearch;
     // A failed write leaves the old search entry and its retry intact.
     if (!write("replaceState",point,sharing() ? undefined : url())) return false;
-    stop();
+    clearTimer();
+    pendingMethod = null;
     deferred.delete(entry);
     return write("pushState",{...point,bbgsDetail:id});
   }
-  function leaveShare() {
-    return write(history.state?.bbgsDetail ? "replaceState" : "pushState",null,home());
+  // A selection converts the detail entry to a search. Until replaceState
+  // succeeds the old history marker must not make the close handler go back.
+  function activeDetail() {
+    return !pendingMethod && history.state?.bbgsDetail;
   }
   function consumeDetail() {
-    if (history.state?.bbgsDetail) write("replaceState",null);
+    if (history.state?.bbgsDetail) pendingMethod = "replaceState";
   }
-  return {read,write,sync,flushPending,openDetail,leaveShare,consumeDetail,stop,
+  function leaveShare() {
+    // Reuse a shared detail, but keep the share itself reachable via Back.
+    pendingMethod = history.state?.bbgsDetail ? "replaceState" : "pushState";
+  }
+  function stop() {
+    clearTimer();
+    pendingMethod = null;
+  }
+  return {read,write,sync,flushPending,openDetail,leaveShare,consumeDetail,activeDetail,stop,
     pending:() => deferred.get(history.state?.bbgsSearch)};
 }

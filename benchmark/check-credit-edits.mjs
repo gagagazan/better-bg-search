@@ -1,6 +1,7 @@
 // Exercise the same selection before/after a dictionary response, in a real
 // browser. The fixture is the complete local catalog, not the small demo.
 import assert from "node:assert/strict";
+import {once} from "node:events";
 import {createServer} from "node:http";
 import {staticHandler} from "../web/serve.mjs";
 import {uiBrowser} from "./ui-browser.mjs";
@@ -8,8 +9,10 @@ import {uiBrowser} from "./ui-browser.mjs";
 const serve = await staticHandler("dist");
 let hold, tail;
 const server = createServer((req,res) => {
-  if (hold && /\/credits\..*json$/.test(req.url)) tail = res;
-  else serve(req,res);
+  if (hold && /\/credits\..*json$/.test(req.url)) {
+    tail = res;
+    server.emit("held");
+  } else serve(req,res);
 });
 await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
 const base = "http://127.0.0.1:"+server.address().port+"/";
@@ -18,27 +21,29 @@ const failures = [];
 const ready = "html[data-index=full] #results[aria-busy=false]";
 const count = (page,n) => page.waitForFunction(n => document.querySelector("#count b")?.textContent === n,n);
 const open = page => page.click('.record[data-id="224517"] h2 [data-open]');
-async function publisher(page,name,button) {
-  const item = page.locator('#detail [data-credit^="pub:"]').filter({hasText:name}).first();
+async function publisher(page,name,button,root = "#detail") {
+  const item = page.locator(root+' [data-credit^="pub:"]').filter({hasText:name}).first();
   await item.waitFor({state:"attached"});
   if (!await item.isVisible()) await item.locator("xpath=ancestor::details/summary").click();
   await item.click({button});
 }
-function release() {
+async function release() {
+  // The loading hint can paint before the request reaches this server.
+  if (!tail) await once(server,"held",{signal:AbortSignal.timeout(5000)});
   hold = false;
-  assert.ok(tail);
   serve(tail.req,tail);
   tail = null;
 }
-async function check(title,run) {
-  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+async function check(title,run,{width=390,path="",cold=false} = {}) {
+  const page = await browser.newPage({viewport:{width,height:844},hasTouch:width < 500});
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror",e => errors.push(e.message));
   await page.route(url => /^https?:$/.test(url.protocol) && !url.href.startsWith(base),r => r.abort());
   try {
-    await page.goto(base);
-    await page.waitForSelector(ready+" .record");
+    if (cold) hold = true;
+    await page.goto(base+path);
+    if (!cold) await page.waitForSelector(ready+" .record");
     await run(page);
     assert.deepEqual(errors,[]);
     console.log(title,"通过");
@@ -53,6 +58,129 @@ async function check(title,run) {
   }
 }
 try {
+  for (const blockedOpen of [false,true]) await check("分享详情历史限流后仍能返回原清单"+(blockedOpen?"，未写入详情":""),async page => {
+    const hash = "#s=UgAJ5pen5riF5Y2VAAIFbfPcKdITG1o";
+    await page.evaluate(hash => location.hash = hash,hash);
+    const card = '#library [data-game="224517"]:not([data-resolving])';
+    await page.waitForSelector(card);
+    if (blockedOpen) await page.evaluate(() => {
+      const original = history.replaceState;
+      history.replaceState = () => {
+        history.replaceState = original;
+        throw new DOMException("限流","SecurityError");
+      };
+    });
+    await page.click(card);
+    await page.waitForSelector("#detail[open]");
+    assert.equal(await page.evaluate(() => !!history.state?.bbgsDetail),!blockedOpen);
+    await page.evaluate(() => {
+      const method = history.state?.bbgsDetail ? "replaceState" : "pushState";
+      const original = history[method];
+      history[method] = () => {
+        history[method] = original;
+        throw new DOMException("限流","SecurityError");
+      };
+    });
+    await publisher(page,/^Roxley$/,"left");
+    await count(page,"83");
+    await page.waitForFunction(() => new URLSearchParams(location.hash.slice(1)).get("q") === 'pub:"Roxley"');
+    await page.goBack();
+    await page.waitForFunction(hash => location.hash === hash,hash,{timeout:3000});
+    await page.waitForSelector(card);
+  });
+  for (const slow of [false,true]) await check("详情选中时历史写入被限流"+(slow?"，等待后段":"一次"),async page => {
+    hold = slow;
+    await page.fill("#query","pub:Roxley");
+    await page.press("#query","Enter");
+    await count(page,slow ? "31" : "83");
+    await open(page);
+    await page.evaluate(slow => {
+      document.querySelector("#detail").addEventListener("close",() => window.didClose = true,{once:true});
+      const original = history.replaceState;
+      window.restoreHistory = () => history.replaceState = original;
+      history.replaceState = () => {
+        if (!slow) window.restoreHistory();
+        throw new DOMException("限流","SecurityError");
+      };
+    },slow);
+    await publisher(page,/^Roxley$/,"right");
+    // Wait for the asynchronous close handler before allowing the dictionary through.
+    await page.waitForFunction(() => window.didClose);
+    if (slow) {
+      await page.waitForSelector("#notice:not([hidden])");
+      await release();
+    }
+    await page.waitForFunction(() => document.querySelector("#count b")?.textContent === "162,826",null,{timeout:4000});
+    await page.evaluate(() => window.restoreHistory());
+    await page.waitForFunction(() => !history.state?.bbgsDetail &&
+      new URLSearchParams(location.hash.slice(1)).get("q") === '!pub:"Roxley"',null,{timeout:4000});
+    assert.equal(await page.inputValue("#query"),'!pub:"Roxley"');
+    assert.equal(await page.innerText("#count b"),"162,826");
+  });
+  for (const keyboard of [false,true]) await check("宽屏 D 确认期间改选"+(keyboard?"键盘":"鼠标"),async page => {
+    hold = true;
+    await page.fill("#query","pub:Roxley");
+    await page.press("#query","Enter");
+    await count(page,"31");
+    await open(page);
+    const seq = await page.getAttribute("#results","data-sequence");
+    await publisher(page,/^Roxley$/,"right","#reader");
+    await page.waitForSelector("#notice:not([hidden])");
+    if (keyboard) await page.keyboard.press("ArrowDown");
+    else await page.click('.record[data-id="28720"] h2 [data-open]');
+    await page.waitForFunction(seq => document.querySelector("#results").dataset.sequence !== seq,seq);
+    const selected = () => page.getAttribute("#reader .leaf","data-id");
+    assert.equal(await selected(),"28720");
+    await release();
+    await count(page,"83");
+    assert.equal(await selected(),"28720");
+    assert.equal(await page.inputValue("#query"),"pub:Roxley");
+  },{width:1320,path:"?variant=D"});
+  await check("空署名不沿用旧筛选标签",async page => {
+    await page.fill("#query","rp2 60m !x");
+    await count(page,"20,336");
+    await page.waitForSelector("#applied button");
+    hold = true;
+    await page.fill("#query","pub:");
+    await page.waitForSelector("#notice:not([hidden])");
+    assert.equal(await page.locator("#applied button,#filters [data-active]").count(),0);
+    await release();
+    await page.waitForSelector("html[data-credits=ready]",{state:"attached"});
+    assert.ok(await page.isHidden("#applied"));
+    assert.ok(await page.isVisible("#results:not([inert]) .record:first-child"));
+  });
+  await check("带空出版社字段的直达链接不展示首页卡片",async page => {
+    await page.waitForSelector("#notice:not([hidden])");
+    assert.equal(await page.locator("#results .record").count(),0);
+    await release();
+    await page.waitForSelector("html[data-credits=ready]",{state:"attached"});
+    assert.equal(await page.locator("#results .record").count(),0);
+    await page.fill("#query","id:266192 pub:Stonemaier Games");
+    await count(page,"1");
+  },{path:"#q=id%3A266192+pub%3A",cold:true});
+  await check("同一设计师的不同署名按编号补全、计数和排除",async page => {
+    await page.fill("#query","id:486216");
+    await count(page,"1");
+    await page.click(".record h2 [data-open]");
+    const person = '#detail [data-credit-id="61698"]';
+    await page.waitForSelector(person);
+    assert.equal(await page.getAttribute(person,"data-credit"),"d:#61698");
+    await page.click("#detail .close");
+    await page.waitForFunction(() => !history.state?.bbgsDetail);
+    await page.fill("#query","d:Wolfgang Beyer");
+    const choices = page.locator("#suggestions button").filter({hasText:"Wolfgang Beyer"});
+    await choices.first().waitFor();
+    assert.equal(await choices.count(),2);
+    const choice = choices.filter({hasText:"#61698"});
+    assert.match(await choice.textContent(),/2 款/);
+    await choice.click();
+    await count(page,"2");
+    assert.equal(await page.inputValue("#query"),"d:#61698");
+    await page.click('.record[data-id="486216"] h2 [data-open]');
+    await page.click(person,{button:"right"});
+    await count(page,"127,389");
+    assert.equal(await page.inputValue("#query"),"!d:#61698");
+  });
   for (const early of [true,false]) await check("重开详情，后段在改选"+(early?"前":"后")+"返回",async page => {
     hold = true;
     await page.fill("#query","pub:Roxley");
@@ -64,13 +192,13 @@ try {
     await open(page);
     await page.waitForSelector("#detail[open]");
     if (early) {
-      release();
+      await release();
       await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false] .record');
       assert.equal(await page.evaluate(() => history.state?.bbgsDetail),224517);
       assert.equal(await page.inputValue("#query"),"pub:Roxley");
     }
     await publisher(page,/^Arclight Games$/,"left");
-    if (!early) release();
+    if (!early) await release();
     await page.waitForSelector('html[data-credits=ready] #results[aria-busy=false] .record');
     assert.equal(await page.inputValue("#query"),'pub:Roxley pub:"Arclight Games"');
     assert.equal(await page.innerText("#count b"),"3");
@@ -88,7 +216,7 @@ try {
     assert.ok(await page.isVisible('#results:not([inert]) .record[data-id="224517"]'));
     await open(page);
     await publisher(page,/^Roxley$/,"right");
-    release();
+    await release();
     await count(page,"162,826");
   });
   await check("历史限流期间打开详情，关闭后恢复最后检索",async page => {
