@@ -9,6 +9,7 @@ import re
 import sqlite3
 import xml.etree.ElementTree as ET
 
+from web.editions import pack_editions, read_editions
 from pipeline.details import credits, PUBLISHER_SCHEMA_VERSION, ROLES
 from pipeline.expansions import snapshot_path
 from pipeline.versions import measurements, version_sources
@@ -25,12 +26,14 @@ def dump(path, data):
         json.dump(data, out, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-def read_boxes(paths, supplement=None):
+def read_boxes(paths, supplement=None, editions=None):
     """Index distinct dimension triples per game; keep a real edition for each."""
     boxes = defaultdict(dict)
     for folder in paths:
         for path in sorted(folder.glob("*.xml")):
             for item in ET.parse(path).findall("item"):
+                if editions is not None:
+                    read_editions(item, editions)
                 for version in item.findall("versions/item"):
                     dims = measurements(version)
                     if dims:
@@ -448,7 +451,8 @@ def main(*, version_folders=version_sources, print_covers=None):
                 source["built_at"] = max(source.get("built_at") or "", collected)
                 for game, title in extra_db.execute("SELECT bgg_id,name FROM localized_names"):
                     titles.setdefault(game, title)
-            core, tail = build_catalog(catalog, maximum, read_boxes(versions, extra_db), titles)
+            editions = {}
+            core, tail = build_catalog(catalog, maximum, read_boxes(versions, extra_db, editions), titles)
             terms = add_details(detail_db, core)
             loaded = {row[0] for row in detail_db.execute("SELECT id FROM details")}
             details = len(loaded)
@@ -468,8 +472,13 @@ def main(*, version_folders=version_sources, print_covers=None):
             if args.relation_state:
                 from web.relations import export_relations
                 caches = [stack.enter_context(database(path)) for path in args.relation_state]
+                cached_editions = {}
                 credit_meta["relationPacks"] = export_relations(
-                    caches, args.relation_xml, source["detail_version"], core, tail, out, dump, publishers)
+                    caches, args.relation_xml, source["detail_version"], core, tail, out, dump, publishers, cached_editions)
+                for game, entries in cached_editions.items():
+                    editions.setdefault(game, {}).update(entries)
+            credit_meta.update(pack_editions(core, tail, editions))
+            del editions
             people = pack_credits(core, tail, [detail_db, extra_db],
                                   [*args.credit_state, root / "state.sqlite", root / "bgg-expansions/state.sqlite"], publishers)
             if people["names"]:

@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {Search} from "../engine.js";
 import {packPollColumns} from "../build.mjs";
 import {dictionary, compile, fold, normalizeSyntax, personalWord} from "../query.js";
-import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
+import {changeEdition, changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
 import {boxInfo, cards, coverage, details, reader, pollBreakdown} from "../render.js";
 
@@ -1014,4 +1014,37 @@ test("missing metrics use a dash while one-sided ranges keep their question mark
     assert.match(partial,/2–\? 人/);
     assert.match(partial,/\?–30 分钟/);
   }
+});
+
+test("edition languages distinguish joint and separate editions and preserve unknowns", () => {
+  const source = {...top,editionGroups:[[],[[0],[1]],[[0,1]],[[1]]],editionRows:[1,2,3,0]};
+  const info = {...meta,editionLanguages:["Chinese","English"],restDetails:1,restDetailTypes:[1,0,0]};
+  const index = new Search(source,info,terms);
+  const extra = {rows:[1],editionRows:[1],editionGroups:[[],[[0],[0,1]]]};
+  for (const key of ["minPlayers","maxPlayers","minTime","time","weight","weightVotes","recommended","best","category","mechanic"])
+    extra[key] = [null];
+  index.complete({...rest,extra});
+  const ids = q=>index.page({q}).rows.map(row=>row.id);
+  for (const q of ["lang:zh","版本語言：中文","出版语言:Chinese","lang=中文"])
+    assert.deepEqual(ids(q),[20,21,25]);
+  assert.deepEqual(ids("单语:中文"),[20,25]);
+  assert.deepEqual(ids("multi:中文"),[21,25]);
+  assert.deepEqual(ids("单语:中文 多语:中文"),[25]);
+  assert.deepEqual(ids("!lang:中文"),[22]);
+  assert.deepEqual(ids("lang!=Chinese"),[22]);
+  assert.equal(index.page({q:"lang:中文"}).unknown,3);
+  assert.deepEqual(ids("lang:中文 rp2 60m !x"),[20]);
+  assert.deepEqual(index.resolve([25],true)[0].editions,[["中文"],["中文","英语"]]);
+  assert.throws(()=>ids("lang:简体中文"),/未收录版本语言/);
+  assert.throws(()=>engine().page({q:"lang:zh"}),/暂未收录版本语言/);
+  assert.throws(()=>new Search({...source,editionRows:[1,2,3,9]},info,terms),/版本语言索引/);
+});
+
+test("edition menus edit a single condition and respect exclusions and grouped alternatives", () => {
+  const q = 'lang:zh !lang:日语 (单语:中文|多语:英语) "lang:中文"';
+  assert.equal(changeEdition(q,"版本语言:中文","多语","德语",terms),q.replace("lang:zh","多语:德语"));
+  assert.equal(changeEdition(q,"版本语言:中文","单语","",terms),q.slice(8));
+  assert.equal(summaries("!mono:zh",terms,[]).more[0].full,"排除中文 · 单语");
+  assert.equal(suggestions("lang:Chin",terms,9,false,[],false,true,["Chinese"])[0].value,"版本语言:中文");
+  assert.doesNotMatch(menu("more",{q:""},terms,[]),/data-edition/);
 });

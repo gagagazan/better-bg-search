@@ -1,4 +1,4 @@
-import {compile, dictionary, fold} from "./query.js";
+import {compile, dictionary, fold, editionLabel} from "./query.js";
 import {Masks, position} from "./masks.js";
 
 export const pageSize = 24;
@@ -8,8 +8,21 @@ const fields = ["minPlayers", "maxPlayers", "minTime", "time", "weight", "weight
 export const pollColumns = ["age","rage","ld","fewVotes"];
 
 // Keep the catalog columnar. Only a page or a single shelf travels to the UI.
-export function prepare(data) {
+export function prepare(data, languages) {
   const detail = data.extra || data;
+  if (languages && (data.time || data.extra)) {
+    const {editionRows:rows, editionGroups:patterns} = detail;
+    const invalid = () => { throw new Error("版本语言索引与详情不符"); };
+    if (!Array.isArray(rows) || rows.length !== (data.extra?.rows || data.id).length ||
+        !Array.isArray(patterns) || patterns[0]?.length !== 0 ||
+        rows.some(i=>!Number.isInteger(i) || i < 0 || i >= patterns.length)) invalid();
+    // Keep the original numeric groups for matching. Translate just the visible page.
+    detail.editionLabels = languages;
+    for (const pattern of patterns) for (const group of pattern) {
+      if (!Array.isArray(group) || !group.length || new Set(group).size !== group.length) invalid();
+      for (const i of group) if (!Number.isInteger(i) || !languages[i]) invalid();
+    }
+  }
   if (pollColumns.some(key => detail[key] != null)) {
     for (const key of pollColumns) {
       if (typeof detail[key] === "string") {
@@ -54,6 +67,8 @@ export function project(data, i, query = {}) {
   }
   const detail = data.extra || data, j = data.extra ? data.slot[i] - 1 : i;
   for (const key of fields) row[key] = detail[key]?.[j];
+  if (detail.editionLabels) row.editions = detail.editionGroups[detail.editionRows[j]]?.map(
+    group=>group.map(code=>detail.editionLabels[code]));
   if (detail.age) {
     row.age = detail.age[j];
     row.rage = detail.rage[j];
@@ -81,17 +96,18 @@ const types = {expansion: [0, 1, null], box: {}};
 export class Search {
   constructor(top, meta, terms) {
     this.missing = new Set(meta.missingDetails);
-    this.top = prepare({...top, missing:this.missing});
+    this.dictionary = dictionary(terms);
+    this.dictionary.editions = meta.editionLanguages?.map(editionLabel) ?? null;
+    this.top = prepare({...top, missing:this.missing},this.dictionary.editions);
     this.meta = meta;
     this.restDetailTypes = meta.restDetailTypes ?? [0, meta.restDetails ?? 0, 0];
     this.waitingForBoxes = !!meta.separateBoxes;
     if (this.waitingForBoxes && meta.boxes > meta.restBoxes) this.top.box = null;
-    this.dictionary = dictionary(terms);
     this.orders = new Map();
   }
 
   complete(rest) {
-    const data = prepare(rest);
+    const data = prepare(rest,this.dictionary.editions);
     if ((rest.extra?.rows.length ?? 0) !== (this.meta.restDetails ?? 0) ||
         this.restDetailTypes.some((count,i) => count !== (data.detailTypes?.[i] ?? 0)))
       throw new Error("补充详情条数不符");
@@ -179,7 +195,7 @@ export class Search {
   search(text, sort) {
     if (this.cache?.text === text && this.cache.sort === sort) return this.cache;
     const query = compile(text, this.dictionary);
-    if (query.filterGroups.has("more") && !this.top.age)
+    if (query.usesPolls && !this.top.age)
       throw new Error("这份索引暂未收录建议年龄和语言依赖度。");
     if (query.usesCredits && (!this.dictionary.credits || query.pendingName)) {
       if (!this.meta.credits) throw new Error("这份索引暂未收录署名资料。");

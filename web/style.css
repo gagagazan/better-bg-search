@@ -873,3 +873,12 @@ div:has(> dt > .player-toggle) {position:relative}
 .info-fold>summary::after {margin-left:auto}
 .info-fold>dl {display:grid;gap:10px;margin:6px 0 12px;font:400 14px/1.5 var(--ui)}
 .info-fold dt {color:var(--muted)}
+
+.edition-pair {grid-template-columns:repeat(2,minmax(0,1fr));border-top:0;padding-top:0}
+.edition-pair select {min-width:0}
+.edition-pair select:disabled {color:var(--muted);cursor:default}
+.credit-row.edition-row details {display:block;margin:0}
+.credit-row.edition-row details summary {float:none;font-size:14px;line-height:1.65}
+.edition-row summary::after {content:" ＋";font-size:12px}
+.edition-row [open] summary::after {content:" −"}
+.edition-row dd div {margin-top:4px;overflow-wrap:anywhere}

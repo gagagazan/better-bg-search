@@ -1,7 +1,7 @@
 import {CreditRequests, searchNavigation} from "./search-session.js";
 import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
-import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, editCredit, toggleToken, unfinishedCredit} from "./filters.js";
-import {creditRoles, personalWord, needsCredits, normalizeSyntax} from "./query.js";
+import {changeEdition, changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, editCredit, toggleToken, unfinishedCredit} from "./filters.js";
+import {editionLabel, creditRoles, personalWord, needsCredits, normalizeSyntax} from "./query.js";
 import {appearance, bookDetail} from "./appearance.js";
 import {attachLibrary} from "./library-bridge.js";
 
@@ -465,8 +465,11 @@ function observeCovers() {
   if (hasCovers) for (const button of results.querySelectorAll("[data-pack]:not(.loaded)")) observer.observe(button);
 }
 
+const editionLabels = meta.editionLanguages?.map(editionLabel);
+if (!editionLabels) document.querySelectorAll("[data-requires-editions]").forEach(el=>el.remove());
 if (!meta.pollPacks) {
-  for (const item of document.querySelectorAll("[data-requires-polls]")) item.remove();
+  for (const item of document.querySelectorAll("[data-requires-polls]"))
+    if (!editionLabels || item.dataset.filter !== "more") item.remove();
 }
 const filterButtons = document.querySelectorAll("#filters [data-filter]");
 const compactFilters = matchMedia("(max-width: 960px)");
@@ -1231,6 +1234,17 @@ function applyMore(q) {
     level.setAttribute("aria-pressed",String(selected.has(level.dataset.word)));
 }
 popup.addEventListener("change", event => {
+  const pair = event.target.closest(".edition-pair");
+  if (pair) {
+    const language = pair.querySelector("[data-edition]").value;
+    const select = pair.querySelector("[data-edition-mode]");
+    select.disabled = !language;
+    if (!language) select.selectedIndex = 0;
+    const mode = select.value;
+    applyMore(changeEdition(state.q,pair.dataset.current,mode,language,terms));
+    pair.dataset.current = language ? mode+":"+language : "";
+    return;
+  }
   const {value, dataset:{age}} = event.target;
   if (!age) return;
   applyMore(toggleToken(state.q,age+value,age,!!value,terms));
@@ -1252,7 +1266,7 @@ function showMenu(button) {
   anchor = button;
   anchor.setAttribute("aria-expanded", "true");
   popup.dataset.kind = kind;
-  popup.innerHTML = menu(kind, state, terms, current?.active || []);
+  popup.innerHTML = menu(kind, state, terms, current?.active || [], editionLabels, !!meta.pollPacks);
   popup.hidden = false;
   const box = anchor.getBoundingClientRect();
   const left = Math.max(10, Math.min(box.left, innerWidth - popup.offsetWidth - 10));
@@ -1413,7 +1427,7 @@ function showCreditOptions({request,choices,to}) {
 }
 function completeText(browse = false) {
   if (credits.edit || composing || input.selectionStart !== input.selectionEnd || document.activeElement !== input) return hideOptions();
-  const choices = suggestions(input.value, terms, input.selectionStart, browse, library.labels, !!urls.credits)
+  const choices = suggestions(input.value, terms, input.selectionStart, browse, library.labels, !!urls.credits, true, meta.editionLanguages)
     .filter(({value,browse}) => meta.credits?.publisher || !browse || !/^(pub|publisher|出版社):$/i.test(value))
     .filter(({shortcut}) => meta.pollPacks || !shortcut)
     .filter(({alias}) => !alias || aliasCounts?.[alias.role+alias.id]);

@@ -4,7 +4,38 @@ export {addPairs} from "./han.js";
 // Query grammar: adjacent groups are ANDed. | combines alternatives inside a group.
 // A predicate returns true, false or null (unknown). Negation preserves null.
 export const languageLevels = ["无需阅读文字", "少量文字，容易记忆", "需要翻译对照表或贴条", "需要大量汉化", "不懂该语言无法游玩"];
+// BGG labels identify recorded editions, separately from the language dependence poll.
+const editionNames = {
+  "Crimean Tatar":"克里米亚鞑靼语", Chinese:"中文", English:"英语", Japanese:"日语", German:"德语", French:"法语", Spanish:"西班牙语",
+  Italian:"意大利语", Dutch:"荷兰语", Polish:"波兰语", Portuguese:"葡萄牙语", Russian:"俄语",
+  Swedish:"瑞典语", Korean:"韩语", Czech:"捷克语", Hungarian:"匈牙利语", Finnish:"芬兰语",
+  Danish:"丹麦语", Norwegian:"挪威语", Greek:"希腊语", Ukrainian:"乌克兰语", Slovak:"斯洛伐克语",
+  Romanian:"罗马尼亚语", Estonian:"爱沙尼亚语", Lithuanian:"立陶宛语", Catalan:"加泰罗尼亚语",
+  Serbian:"塞尔维亚语", Turkish:"土耳其语", Thai:"泰语", Bulgarian:"保加利亚语", Persian:"波斯语",
+  Latvian:"拉脱维亚语", Galician:"加利西亚语", Basque:"巴斯克语", Vietnamese:"越南语",
+  Slovenian:"斯洛文尼亚语", Croatian:"克罗地亚语", Hebrew:"希伯来语", Afrikaans:"南非荷兰语",
+  Icelandic:"冰岛语", Arabic:"阿拉伯语", Malay:"马来语", Bosnian:"波斯尼亚语", Welsh:"威尔士语",
+  Romansh:"罗曼什语", Belarusian:"白俄罗斯语", Indonesian:"印度尼西亚语", Macedonian:"马其顿语",
+  Esperanto:"世界语", Filipino:"菲律宾语", Latin:"拉丁语", "Northern Sami":"北萨米语",
+  Faroese:"法罗语", Albanian:"阿尔巴尼亚语", Hindi:"印地语", Irish:"爱尔兰语",
+  Luxembourgish:"卢森堡语", Maltese:"马耳他语", "Sign Languages":"手语", Breton:"布列塔尼语",
+  Azerbaijani:"阿塞拜疆语", "Scottish Gaelic":"苏格兰盖尔语", Burmese:"缅甸语", Dhivehi:"迪维希语",
+  Tamil:"泰米尔语", Sardinian:"撒丁语", Georgian:"格鲁吉亚语", Armenian:"亚美尼亚语",
+  Mapudungun:"马普切语", "Salishan languages":"萨利希语系", "Western Frisian":"西弗里斯兰语",
+  Cherokee:"切罗基语", Bengali:"孟加拉语", "American Sign Language":"美国手语",
+  Swahili:"斯瓦希里语", Urdu:"乌尔都语", Maori:"毛利语",
+};
+const editionLabels = new Map(Object.entries(editionNames).map(([key,label])=>[key.toLowerCase(),label]));
+const editionAliases = {zh:"中文",en:"英语",ja:"日语",ko:"韩语",de:"德语",fr:"法语",es:"西班牙语",
+  it:"意大利语",ru:"俄语",pt:"葡萄牙语",英文:"英语",日文:"日语",韩文:"韩语",德文:"德语",法文:"法语"};
+export function editionLabel(value) {
+  const name = fold(value.replace(/^"(.*)"$/, "$1"));
+  if (Object.hasOwn(editionAliases,name)) return editionAliases[name];
+  return editionLabels.get(name) ?? name;
+}
+const editionFields = {lang:"版本语言",mono:"单语",multi:"多语"};
 const fields = {
+  lang:"版本语言|出版语言", mono:"单语|单语版", multi:"多语|多语版",
   age:"厂商年龄|官方年龄|厂商建议年龄", rage:"玩家年龄|玩家建议年龄|推荐年龄", ld:"语言依赖|语言依赖度",
   id: "编号|bggid", rank: "排名|排行|bgg排名|r", year: "年份|年|出版年份|y",
   average: "评分|均分|bgg评分|bgg|score|rating|s", geek: "贝叶斯评分|极客评分|geekrating|bayesaverage|g",
@@ -142,7 +173,7 @@ export function creditReference(role,raw) {
 export const personalField = field => keys.get(fold(field)) === "personal";
 
 // Both the UI filters and the parser must recognize the same conditions.
-const compactKeys = {age:"厂商年龄", rage:"玩家年龄", ld:"语言依赖", players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长", minTime:"最短时长",
+const compactKeys = {...editionFields,age:"厂商年龄", rage:"玩家年龄", ld:"语言依赖", players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长", minTime:"最短时长",
   weight:"重度", mechanic:"机制", category:"类别", expansion:"扩展", personal:"清单"};
 export function filterTerm(raw) {
   const word = raw.replace(/^(ld|rp|bp|p|rec|best|tj|zj)(\d+)$/i, "$1:$2");
@@ -164,7 +195,7 @@ export function filterTerm(raw) {
   if (!compactKeys[key]) return word;
   const op = field[2] === "=" || field[2] === "==" ? ":" : field[2];
   const value = key === "time" || key === "minTime" ? field[3].replace(/(分|分钟|min|m)$/i, "") : field[3];
-  return compactKeys[key] + op + value;
+  return compactKeys[key] + op + (Object.hasOwn(editionFields,key) ? editionLabel(value) : value);
 }
 
 // "Age:" and "Rage:" also occur in titles such as Blood Rage: Valhalla.
@@ -363,11 +394,11 @@ function includesPlayer(ranges, count) {
   return false;
 }
 
-export function compile(query, {terms, lookup, personal, credits}) {
+export function compile(query, {terms, lookup, personal, credits, editions}) {
   if (query.length > 1024) throw new Error("检索条件太长，请减少条件");
   const {tokens,pendingName,resolvedCredits} = parseCreditQuery(query,terms,credits);
   const active = new Set(), filterGroups = new Set();
-  let at = 0, usesBox = false, usesCredits = false, needsCatalog = false, scope;
+  let at = 0, usesPolls = false, usesBox = false, usesCredits = false, needsCatalog = false, scope;
   const nameTest = (text, original = false) => {
     scope = "catalog";
     const field = original ? "lower" : "search";
@@ -409,6 +440,20 @@ export function compile(query, {terms, lookup, personal, credits}) {
     }
     const op = [":", "=="].includes(match[2]) ? "=" : match[2];
     const value = match[3].replace(/^"(.*)"$/, "$1");
+    if (Object.hasOwn(editionFields,key)) {
+      if (editions === null) throw new Error("这份索引暂未收录版本语言。");
+      if (!["=","!="].includes(op) || !value) throw new Error("请填写版本语言，例如 lang:中文");
+      const code = editions?.indexOf(value);
+      if (code === -1) throw new Error("未收录版本语言「"+value+"」");
+      filterGroups.add("more");
+      return (data,i) => {
+        const groups = data.editionGroups?.[data.editionRows?.[i]];
+        if (!groups?.length) return null;
+        const hit = groups.some(group => (key === "lang" || (key === "mono") === (group.length === 1)) &&
+          group.includes(code));
+        return op === "=" ? hit : !hit;
+      };
+    }
     if (key === "personal" && personal === null)
       throw new Error("只能检索公开目录，不能通过工具查询本机清单。");
     if (!value && key === "personal")
@@ -460,6 +505,7 @@ export function compile(query, {terms, lookup, personal, credits}) {
     if (key === "minPlayers" || key === "maxPlayers") filterGroups.add("players");
     if (key === "minTime" || key === "time") filterGroups.add("time");
     if (["ld","age","rage"].includes(key)) {
+      usesPolls = true;
       if (!Number.isSafeInteger(number) || number < 1 || (key === "ld" && number > 5))
         throw new Error(key === "ld" ? "语言依赖请用 1 到 5 档" : "年龄请用正整数");
       filterGroups.add("more");
@@ -521,6 +567,6 @@ export function compile(query, {terms, lookup, personal, credits}) {
     return verdict;
   }
   if (usesBox) testBox.unboxed = predicate;
-  return {test: usesBox ? testBox : predicate, needsCatalog, usesCredits, pendingName, resolvedCredits, active, filterGroups,
+  return {test: usesBox ? testBox : predicate, needsCatalog, usesPolls, usesCredits, pendingName, resolvedCredits, active, filterGroups,
     matchBox: usesBox ? (data, i) => data.box[i]?.find(box => predicate(data, i, box)) : null};
 }
