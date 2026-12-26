@@ -173,7 +173,8 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
   align-items:center;white-space:normal;gap:8px;font-size:15px;padding:9px 0;min-height:41px;
   border-bottom:1px solid var(--line)}
 :where(#guide) [role="tabpanel"] button:last-child {border-bottom:0}
-.examples button[data-example] {grid-template-columns:1fr 20px;gap:4px 12px;padding:15px 0}
+.examples button[data-example] {grid-template-columns:1fr 20px;gap:4px 12px;padding:15px 0;font-size:14px}
+.examples button[data-example] code {font-size:14px}
 .examples button span {font-weight:550;line-height:1.5;text-wrap:pretty}
 .examples button code {grid-column:1}
 .examples button:after {content:"";grid-area:1/2/3/3;justify-self:center;
@@ -192,9 +193,6 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .rules-list b {font-weight:500}
 .rules-list span {display:grid;place-items:center;min-width:32px;min-height:27px;justify-self:start;
   background:var(--tag-bg);color:var(--tag-fg);border-radius:5px;font:600 14px/1.4 monospace;padding:0 6px}
-.rule-tags button {grid-template-columns:50px 1fr auto;color:var(--sub)}
-.rule-tags span {color:var(--text);font-weight:550}
-.rule-tags+.note {margin-top:7px}
 /* Keep the tabs and close control in place as shorter content fits below. */
 #coverage {--extent:504px;--inset:22px;font-variant-numeric:tabular-nums;
   margin-block-start:max(var(--inset),50dvh - var(--extent)/2);
@@ -336,9 +334,11 @@ dialog .links .icon {width:15px;height:15px}
   .guide-nav button {font-size:15px;padding-inline:3px}
   :where(#guide) [role="tabpanel"] button {font-size:14px;gap:6px}
   .quick-list button {grid-template-columns:clamp(78px,22vw,100px) 1fr 1.26fr}
+  .quick-list button.personal-example {grid-template-columns:104px 1fr 1fr}
   .quick-list small {font-size:13px}
-  .rules-list button,.rule-tags button {grid-template-columns:43px 1fr auto}
-  .examples button[data-example] {gap:4px 7px;padding:13px 0}
+  .rules-list button {grid-template-columns:43px 1fr auto}
+  .examples button[data-example] {gap:4px 7px;padding:13px 0;font-size:13px}
+  .examples button[data-example] code {font-size:13px}
   .desktop-tip {display:none}
   #coverage {--extent:534px;--inset:14px}
   #counts:not(:has(.query-summary)) .inventory div {padding-top:13px}

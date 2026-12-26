@@ -82,7 +82,7 @@ const digit = /[0-9０-９]/;
 const halfWidth = c => String.fromCharCode(c.charCodeAt(0) - 0xfee0);
 const plain = (c, i, text) => {
   if (c === "。") return digit.test(text[i-1]) && digit.test(text[i+1]) ? "." : c;
-  if (quotes.test(c) || c === "《" || c === "》") return '"';
+  if (quotes.test(c)) return '"';
   return symbols[c] ?? halfWidth(c);
 };
 
@@ -90,68 +90,12 @@ const timeUnit = /(分|分钟|min|m)$/i;
 const dimensionUnit = /(cm|厘米)$/i;
 const numeric = /^-?(?:\d+\.?\d*|\.\d+)$/;
 
-function startsFilter(rest) {
-  const next = rest.replace(/^[(!|]+/,"").split(/[\s()|]/,1)[0];
-  const field = next.match(/^([^:!=<>]+)[:!=<>]/);
-  return filterTerm(next) !== next || (!!field && keys.has(fold(field[1])));
-}
-
-// After !x, 《 can start a title or stand for < in a legacy query.
-// Preserve unfinished numeric titles during editing. A later 评分》7 has
-// its own comparison operator, not a closing bracket for the earlier number.
-function expansionComparison(tail, editing) {
-  const bracket = tail.match(/[《》]/);
-  const start = bracket ? tail.slice(0,bracket.index) : tail;
-  const normalized = compactSpacing(start.replace(marked,plain)).trim();
-  const number = normalized.match(/^(=?)-?(?:\d+\.?\d*|\.\d+)(?=$|[\s)|])/);
-  if (!number) return false;
-  const rest = normalized.slice(number[0].length).trim();
-  if (bracket?.[0] === "》") {
-    const field = rest.match(/(?:^|[\s(!|])([^\s()|!:=<>]+)$/);
-    const key = field && keys.get(fold(field[1]));
-    if (!key) return false;
-    // Keep the delimiter captured with the field: !t, (t and |t are expressions.
-    const prefix = rest.slice(0,-field[1].length);
-    const after = tail.slice(bracket.index+1).replace(marked,plain);
-    const operand = compactSpacing(after).trim();
-    // 《3 Time》 60m can be a title fragment and a separate shortcut.
-    // Attached units, explicit <= and earlier filters still mark comparisons.
-    if (!number[1] && !prefix && /^\s/.test(after) && startsFilter(operand)) return false;
-    const value = operand.replace(/^=?\s*/,"").split(/[\s)|]/,1)[0];
-    if (numeric.test(value)) return !/^\S+\s+(?:分钟|分鐘|人)(?:$|\s)/.test(operand);
-    // In 《3 Secrets: Crime Time》 60m, Time is part of the title.
-    // A filter chain such as 《1 rp2 t》60m still accepts the unit.
-    if (!/^[\s(!|]*$/.test(prefix) && !startsFilter(rest)) return false;
-    if (key === "time" || key === "minTime") return numeric.test(value.replace(timeUnit,""));
-    return dimensions.includes(key) && numeric.test(value.replace(dimensionUnit,""));
-  }
-  if (!editing || number[1]) return true;
-  // A following filter disambiguates a pasted comparison from 《1984 in progress.
-  return startsFilter(rest);
-}
-
 // Shared by typed input, pasted text, shared links and the worker. Quoted
-// names stay literal. 《 and 》 also occur on Chinese keyboards for < and >.
-export function normalizeSyntax(text, {editing = false} = {}) {
-  let quoted = false, title = false;
+// names stay literal. Chinese keyboard brackets always mean comparison operators.
+export function normalizeSyntax(text) {
+  let quoted = false;
   return text.replace(marked, (c, i) => {
-    if (c === "《" && !quoted && (!i || /[\s(（:：!！|｜，、；]/.test(text[i-1]))) {
-      const previous = text.slice(0, i).trimEnd().match(/[a-zＡ-Ｚａ-ｚ\p{Script=Han}]+$/iu);
-      const field = previous && keys.get(fold(previous[0]));
-      if (field) {
-        const exclusion = field === "expansion" && /[!！]\s*$/.test(text.slice(0,previous.index));
-        if (!exclusion) return "<";
-        if (expansionComparison(text.slice(i+1),editing)) return "<";
-      }
-      quoted = title = true;
-      // Leave an unfinished title bracket intact until the IME commits its mate.
-      return text.indexOf("》", i + 1) < 0 ? c : '"';
-    }
-    if (title && c === "》") {
-      quoted = title = false;
-      return '"';
-    }
-    if (quotes.test(c) && !title) {
+    if (quotes.test(c)) {
       quoted = !quoted;
       return '"';
     }

@@ -217,12 +217,13 @@ test("correct full-width syntax but keep punctuation inside quoted titles", () =
   assert.equal(normalizeSyntax("ｒｐ：２，时长≤６０　！扩展"), "rp:2 时长<=60 !扩展");
   assert.equal(normalizeSyntax("（合作｜推理）　评分≠８"), "(合作|推理) 评分!=8");
   assert.equal(normalizeSyntax("原名：“Ｂ：２，！Ａ”"), '原名:"Ｂ：２，！Ａ"');
-  assert.equal(normalizeSyntax("《工业革命：伯明翰》"), '"工业革命：伯明翰"');
+  assert.equal(normalizeSyntax("时长《＝６０ 评分》７"), "时长<=60 评分>7");
+  assert.equal(normalizeSyntax("名称：“《工业革命：伯明翰》”"), '名称:"《工业革命：伯明翰》"');
   assert.equal(normalizeSyntax("＃２"), "#2");
   assert.deepEqual(find("原名：「Ａｒｋ　Ｎｏｖａ」")[0],[20]);
   assert.deepEqual(find("o： “Test: One”")[0],[21]);
   let input = "";
-  for (const c of "《Test: One》") input = normalizeSyntax(input + c);
+  for (const c of "“Test: One”") input = normalizeSyntax(input + c);
   assert.deepEqual(find(input)[0],[21]);
 });
 
@@ -471,7 +472,7 @@ test("completion edits only the word at the caret", () => {
 test("Chinese titles, aliases, original names and tag terms fold to the same script", () => {
   const data = {...top,display:{0:"魔戒圣战",1:"魔戒圣战：卡牌游戏"},alias:{0:["復仇女神號"]}};
   const index = new Search(data,meta,{...terms,1089:{title:"动物",english:"Animals",kind:"category",aliases:[]}});
-  for (const q of ["魔戒圣战","魔戒聖戰","魔戒圣戰","名称:魔戒聖战",'《魔戒聖戰》']) {
+  for (const q of ["魔戒圣战","魔戒聖戰","魔戒圣戰","名称:魔戒聖战",'“魔戒聖戰”']) {
     assert.deepEqual(index.page({q}).rows.map(r=>r.id),[20,21],q);
   }
   assert.equal(index.page({q:"复仇女神号"}).count,1);
@@ -1135,7 +1136,7 @@ test("only the positive Chinese filter is represented by the checkbox alone", ()
 
 test("finishing a negated title or field keeps both quick filters outside the draft", () => {
   for (const [draft,end] of [['! "方舟','"'],['| ! "方舟','"'],['! "Ark Nova','"'],
-    ['《方舟','》'],['《方舟  2 人 有中文','》'],['!!pub:','FFG'],['!!m:','合作']]) {
+    ['"方舟','"'],['"方舟  2 人 有中文','"'],['!!pub:','FFG'],['!!m:','合作']]) {
     const q = "rp2 "+draft;
     for (const word of ["有中文","!扩展"]) {
       const next = toggleToken(q,word,"",true,terms);
@@ -1201,17 +1202,11 @@ test("tag toggles recognize long English phrases after repeated negation", () =>
   }
 });
 
-test("a negated expansion before a title still accepts legacy numeric comparisons", () => {
+test("a negated expansion accepts legacy numeric comparisons", () => {
   for (const prefix of ["!x","! x","！ ｘ","!扩展","! 扩展"]) {
     for (const [raw,op] of [["《=0","<=0"],["《＝０","<=0"],["《1","<1"],["《 １","<1"]]) {
       assert.deepEqual(find(prefix+" "+raw),find("!x"+op));
       assert.deepEqual(find(prefix+" "+raw+" rp2"),find("!x"+op+" rp2"));
-    }
-    for (const title of ["方舟","1984","1984 版","１号"]) {
-      let input = "";
-      for (const c of prefix+" 《"+title+"》") input = normalizeSyntax(input+c,{editing:true});
-      assert.deepEqual(find(input),find('!x "'+title+'"'));
-      assert.ok(input.endsWith('"'+title+'"'),input);
     }
   }
 });
@@ -1224,57 +1219,47 @@ test("numeric expansion comparisons stop at Chinese separators and later compari
         assert.deepEqual(find(query),find("!x<1 "+expected),query);
       }
     }
-    for (const title of ["7","1984","1984 版","1，2","7 评分"]) {
-      const edited = toggleToken(prefix+" 《"+title,"有中文","",true,terms);
-      assert.ok(edited.endsWith(" 有中文 《"+title),edited);
-      assert.ok(normalizeSyntax(edited+"》").endsWith(' 有中文 "'+title+'"'),edited);
-    }
   }
 });
 
-test("legacy comparisons accept units only for the matching numeric field", () => {
+test("legacy comparisons accept units for numeric fields", () => {
   for (const suffix of ["时长》60m","t》60分钟","t》=60m","最短时长》30分","rp2 t》60MIN",
     "t》 = 60m","rp2 t》 60min","时长》 60分钟","Time》60m",
     "长》30cm","宽》=20厘米","盒高》8.5CM","评分》7.5"]) {
     const raw = "!x 《1 "+suffix;
     const canonical = "!x <1 "+suffix.replace("》",">");
     assert.equal(normalizeSyntax(raw),canonical);
-    assert.equal(normalizeSyntax(raw,{editing:true}),canonical);
     assert.deepEqual(find(raw),find(canonical),raw);
   }
-  for (const title of ["5 Score","3 Secrets: Crime Time","7 评分"]) {
-    for (const duration of ["60m","60min","60分钟"]) {
-      assert.equal(normalizeSyntax("!x 《"+title+"》 "+duration),'!x "'+title+'" '+duration);
-    }
-  }
+  assert.equal(normalizeSyntax("!x 《=1 t》 60m"),"!x <=1 t> 60m");
 });
 
-test("logical operators before a duration field distinguish comparisons from titles", () => {
+test("logical operators before a duration field use legacy comparison syntax", () => {
   for (const suffix of ["!t》 60m","(t》 60m | rp2)","|t》 60m","| t》 60m","!!t》 60m",
     "( !t》 60m | rp2)","((t》 60m))","！ｔ》 ６０ｍ","｜ｔ》 ６０ｍ","（ 时长》 60min ）"]) {
     const raw = "!x 《1 "+suffix;
     const canonical = normalizeSyntax("!x <1 "+suffix.replace("》",">"));
     assert.equal(normalizeSyntax(raw),canonical);
-    assert.equal(normalizeSyntax(raw,{editing:true}),canonical);
     assert.deepEqual(find(raw),find(canonical),raw);
   }
 });
 
-test("a separated duration after a numeric title fragment is a standalone filter", () => {
-  for (const title of ["3 Time","1 T","2 最短时长"]) {
-    for (const sep of [" ","　","，","、","；"]) {
-      for (const duration of ["60m","60MIN","６０ｍ"]) {
-        const raw = "!x 《"+title+"》"+sep+duration+" rp2";
-        const canonical = '!x "'+title+'" '+normalizeSyntax(duration)+" rp2";
-        assert.equal(normalizeSyntax(raw),canonical);
-        assert.equal(normalizeSyntax(raw,{editing:true}),canonical);
-      }
-    }
+test("legacy comparisons are identical when typed or pasted", () => {
+  for (const [raw,canonical] of [
+    ["!x 《1 评分》7","!x <1 评分>7"],
+    ["!扩展 《1 时长》60m","!扩展 <1 时长>60m"],
+    ["!x 《1 !t》 60m","!x <1 !t> 60m"],
+    ["!x 《1 (t》 60m | rp2)","!x <1 (t> 60m | rp2)"],
+  ]) {
+    let typed = "";
+    for (const c of raw) typed = normalizeSyntax(typed+c);
+    assert.equal(typed,canonical,raw);
+    assert.equal(normalizeSyntax(raw),canonical,raw);
+    assert.deepEqual(find(typed),find(canonical),raw);
   }
-  assert.equal(normalizeSyntax("!x 《=1 t》 60m"),"!x <=1 t> 60m");
 });
 
-test("pasted comparison chains and completed numeric titles retain their meaning on toggle", () => {
+test("pasted comparison chains retain their meaning on toggle", () => {
   for (const prefix of ["!x","! x","!扩展"]) {
     for (const rest of ["1 rp2","1，rp2","1 60m","1 评分>=7","1 评分》7"]) {
       const q = prefix+" 《"+rest;
@@ -1282,15 +1267,6 @@ test("pasted comparison chains and completed numeric titles retain their meaning
       assert.deepEqual(find(toggleToken(edited,"有中文","",false,terms)),find(q),edited);
       assert.ok(selectedFilters(edited,terms).has("版本语言:中文"),edited);
       assert.equal(selectedFilters(edited,terms).has("!扩展"),false,edited);
-    }
-    for (const title of ["5 Score","3 Secrets: Crime Time","3 Time","1 T","7 评分","1984"]) {
-      for (const after of ["60m","2人","3 分钟","rp2"]) {
-        const raw = prefix+" 《"+title+"》 "+after;
-        assert.equal(normalizeSyntax(raw),prefix+' "'+title+'" '+after);
-        let typed = "";
-        for (const c of raw) typed = normalizeSyntax(typed+c,{editing:true});
-        assert.equal(typed,prefix+' "'+title+'" '+after);
-      }
     }
   }
 });

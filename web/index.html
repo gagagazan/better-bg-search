@@ -248,7 +248,8 @@
     <div class="guide-nav" role="tablist" aria-label="检索语法">
       <button role="tab" id="examples-tab" aria-controls="examples" aria-selected="true">常用示例</button>
       <button role="tab" id="codes-tab" aria-controls="codes" aria-selected="false" tabindex="-1">条件简写</button>
-      <button role="tab" id="rules-tab" aria-controls="rules" aria-selected="false" tabindex="-1">组合规则</button>
+      <button role="tab" id="rules-tab" aria-controls="rules" aria-selected="false" tabindex="-1">组合写法</button>
+      <button role="tab" id="shortcuts-tab" aria-controls="shortcuts" aria-selected="false" tabindex="-1">快捷键</button>
     </div>
     <div class="sheet-body">
       <section role="tabpanel" id="examples" aria-labelledby="examples-tab">
@@ -262,7 +263,6 @@
           <button data-requires-polls data-example><span>改用厂商建议年龄，其他条件相同</span><code>rp2 30m age&lt;=8 ld&lt;=2 !x</code></button>
           <button data-example><span>包装不超过 30 × 25 × 8 厘米</span><code>长&lt;=30 宽&lt;=25 高&lt;=8</code></button>
         </div>
-        <div class="syntax-note"><span>中文标点自动转换</span><code>（“沙丘”） <span>→</span> ("沙丘")</code></div>
       </section>
       <section role="tabpanel" id="codes" aria-labelledby="codes-tab" hidden>
         <p class="note">字母简写和中文都能用，点一行试试</p>
@@ -277,6 +277,7 @@
           <button data-example><code>bp2</code><span>最佳人数:2</span><small>玩家票选最佳</small></button>
           <button data-example><code>60m</code><span>最长时长≤60</span><small>等同于 t≤60</small></button>
           <button data-example><code>!x</code><span>排除扩展</span><small>只看本体</small></button>
+          <button class="personal-example" data-example><code>@想玩 !@已玩</code><span>想玩但未玩</span><small>我的清单</small></button>
           <button data-example><code>s&gt;=7</code><span>评分≥7</span><small>玩家平均分</small></button>
           <button data-example><code>w&lt;3</code><span>重度&lt;3</span><small>游戏复杂度</small></button>
           <button data-example><code>r&lt;=100</code><span>排名≤100</span><small>BGG 综合榜</small></button>
@@ -314,14 +315,9 @@
           <button data-example><span>( )</span><b>组合条件</b><code>(合作|推理) p4</code></button>
           <button data-example><span>" "</span><b>完整短语</b><code>"Ark Nova"</code></button>
         </div>
-        <p class="note">先算括号，再算「或」，最后看空格。</p>
-        <h3>机制和类别有什么区别？</h3>
-        <div class="rule-tags">
-          <button data-example><span>机制</span>怎么玩<code>机制:手牌管理</code></button>
-          <button data-example><span>类别</span>题材或类型<code>类别:动物</code></button>
-        </div>
-        <h3>我的清单</h3>
-        <p class="note">输入 <code>@</code> 选择清单。用 <code>@想玩 !@已玩</code> 找出想玩但还没玩过的游戏。再加 <code>rp2 60m</code>，只看推荐双人、最长一小时的游戏。</p>
+        <div class="syntax-note"><span>中文标点自动转换</span><code>（“沙丘”） <span>→</span> ("沙丘")</code></div>
+      </section>
+      <section role="tabpanel" id="shortcuts" aria-labelledby="shortcuts-tab" hidden>
         <p class="note desktop-tip">按 ⌘Z 或 Ctrl+Z 撤销检索修改，加 Shift 重做。</p>
         <div class="syntax-note"><span>点标签加入条件<span class="desktop-tip">，右键排除</span></span><span class="desktop-tip"><kbd>/</kbd> 聚焦搜索框　<kbd>?</kbd> 打开帮助　<kbd>←</kbd> <kbd>→</kbd> 翻页</span></div>
       </section>

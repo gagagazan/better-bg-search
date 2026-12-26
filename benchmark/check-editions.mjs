@@ -185,7 +185,7 @@ try {
         await checkbox.uncheck();
         assert.equal(await page.inputValue("#query"),"rp2 !扩展 "+draft);
       }
-      for (const [draft,end] of [['rp2 ! "方舟','"'],['rp2 | ! "方舟','"'],["rp2 《方舟","》"],["rp2 评分 >=","7"]]) {
+      for (const [draft,end] of [['rp2 ! "方舟','"'],['rp2 | ! "方舟','"'],['rp2 "方舟','"'],["rp2 评分 >=","7"]]) {
         await page.fill("#query",draft);
         await checkbox.check();
         const edited = await page.inputValue("#query");
@@ -228,7 +228,7 @@ try {
         console.log(q,expected.count);
       }
       for (const [original,canonical] of [
-        ["!x 《=0","!x <=0"],["!x 《1","!x <1"],['! x 《方舟》','! x "方舟"'],
+        ["!x 《=0","!x <=0"],["!x 《1","!x <1"],
         ["! x 《1，rp2","! x <1 rp2"],["!x 《1、rp2","!x <1 rp2"],
         ["! x 《1 评分》7","! x <1 评分>7"],["!x 《1 评分》7","!x <1 评分>7"],
         ["!x 《1 时长》60m","!x <1 时长>60m"],["!x 《1 t》60分钟","!x <1 t>60分钟"],
@@ -260,21 +260,14 @@ try {
         await checkbox.uncheck();
         await verifyQuery("!x<1 rp2");
       }
-      for (const title of ["5 Score","3 Secrets: Crime Time","3 Time","1 T"]) {
-        await verifyLinkAndInput("!x 《"+title+"》 60m",'!x "'+title+'" 60m');
-      }
-      await page.fill("#query","!x ");
-      for (const c of "《1984》") await page.keyboard.insertText(c);
-      await verifyQuery('!x "1984"');
-      for (const title of ["7","1984"]) {
-        await page.fill("#query","!扩展 《"+title);
-        await checkbox.check();
-        assert.equal(await page.inputValue("#query"),"!扩展 有中文 《"+title);
-        await page.focus("#query");
-        await page.keyboard.press("End");
-        await page.keyboard.insertText("》");
-        await verifyQuery('!扩展 有中文 "'+title+'"');
-        assert.ok(await checkbox.isChecked());
+      for (const [raw,canonical] of [
+        ["!x 《1 评分》7","!x <1 评分>7"],
+        ["!x 《1 时长》60m","!x <1 时长>60m"],
+        ["!x 《1 !t》 60m","!x <1 !t> 60m"],
+      ]) {
+        await page.fill("#query","");
+        for (const c of raw) await page.keyboard.insertText(c);
+        await verifyQuery(canonical);
       }
       await page.fill("#query","rp2 !!有中文 lang!=zh");
       await page.click('#applied [aria-label="移除 排除中文版"]');

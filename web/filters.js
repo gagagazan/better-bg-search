@@ -60,9 +60,9 @@ function equivalent(raw) {
 // Preserve the spelling of unrelated filters, quoted titles and grouped expressions.
 function standalone(q, terms) {
   // Protect unfinished literal text from spacing corrections and filter matching.
-  const source = normalizeSyntax(q,{editing:true});
+  const source = normalizeSyntax(q);
   let prefix = source, literal = "";
-  for (const match of source.matchAll(/"[^"]*"|["《]/g)) {
+  for (const match of source.matchAll(/"[^"]*"|"/g)) {
     if (match[0].length > 1) continue;
     literal = source.slice(match.index);
     prefix = source.slice(0,match.index) + '"';
