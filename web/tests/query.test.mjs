@@ -1232,6 +1232,22 @@ test("numeric expansion comparisons stop at Chinese separators and later compari
   }
 });
 
+test("legacy comparisons accept units only for the matching numeric field", () => {
+  for (const suffix of ["时长》60m","t》60分钟","t》=60m","最短时长》30分","rp2 t》60MIN",
+    "长》30cm","宽》=20厘米","盒高》8.5CM","评分》7.5"]) {
+    const raw = "!x 《1 "+suffix;
+    const canonical = "!x <1 "+suffix.replace("》",">");
+    assert.equal(normalizeSyntax(raw),canonical);
+    assert.equal(normalizeSyntax(raw,{editing:true}),canonical);
+    assert.deepEqual(find(raw),find(canonical),raw);
+  }
+  for (const title of ["5 Score","3 Secrets: Crime Time","7 评分"]) {
+    for (const duration of ["60m","60min","60分钟"]) {
+      assert.equal(normalizeSyntax("!x 《"+title+"》 "+duration),'!x "'+title+'" '+duration);
+    }
+  }
+});
+
 test("pasted comparison chains and completed numeric titles retain their meaning on toggle", () => {
   for (const prefix of ["!x","! x","!扩展"]) {
     for (const rest of ["1 rp2","1，rp2","1 60m","1 评分>=7","1 评分》7"]) {

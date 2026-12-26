@@ -86,6 +86,16 @@ const plain = (c, i, text) => {
   return symbols[c] ?? halfWidth(c);
 };
 
+const timeUnit = /(分|分钟|min|m)$/i;
+const dimensionUnit = /(cm|厘米)$/i;
+const numeric = /^-?(?:\d+\.?\d*|\.\d+)$/;
+
+function startsFilter(rest) {
+  const next = rest.replace(/^[(!|]+/,"").split(/[\s()|]/,1)[0];
+  const field = next.match(/^([^:!=<>]+)[:!=<>]/);
+  return filterTerm(next) !== next || (!!field && keys.has(fold(field[1])));
+}
+
 // After !x, 《 can start a title or stand for < in a legacy query.
 // Preserve unfinished numeric titles during editing. A later 评分》7 has
 // its own comparison operator, not a closing bracket for the earlier number.
@@ -97,18 +107,21 @@ function expansionComparison(tail, editing) {
   if (!number) return false;
   const rest = normalized.slice(number[0].length).trim();
   if (bracket?.[0] === "》") {
-    // Require a complete numeric operand. In 《5 Score》 60m the duration
-    // belongs to the query, not to a comparison against Score.
     const field = rest.match(/(?:^|[\s(!|])([^\s()|!:=<>]+)$/);
+    const key = field && keys.get(fold(field[1]));
+    if (!key) return false;
     const operand = compactSpacing(tail.slice(bracket.index+1).replace(marked,plain)).trim();
-    return !!field && keys.has(fold(field[1])) &&
-      /^=?\s*-?(?:\d+\.?\d*|\.\d+)(?!\s*(?:分钟|分鐘|人)(?:$|\s))(?=$|[\s)|])/.test(operand);
+    const value = operand.replace(/^=?\s*/,"").split(/[\s)|]/,1)[0];
+    if (numeric.test(value)) return !/^\S+\s+(?:分钟|分鐘|人)(?:$|\s)/.test(operand);
+    // In 《3 Secrets: Crime Time》 60m, Time is part of the title.
+    // A filter chain such as 《1 rp2 t》60m still accepts the unit.
+    if (field.index && !startsFilter(rest)) return false;
+    if (key === "time" || key === "minTime") return numeric.test(value.replace(timeUnit,""));
+    return dimensions.includes(key) && numeric.test(value.replace(dimensionUnit,""));
   }
   if (!editing || number[1]) return true;
   // A following filter disambiguates a pasted comparison from 《1984 in progress.
-  const next = rest.replace(/^[(!|]+/,"").split(/[\s()|]/,1)[0];
-  const field = next.match(/^([^:!=<>]+)[:!=<>]/);
-  return filterTerm(next) !== next || (!!field && keys.has(fold(field[1])));
+  return startsFilter(rest);
 }
 
 // Shared by typed input, pasted text, shared links and the worker. Quoted
@@ -225,7 +238,7 @@ export function filterTerm(raw) {
   const key = keys.get(fold(field[1]));
   if (!compactKeys[key]) return word;
   const op = field[2] === "=" || field[2] === "==" ? ":" : field[2];
-  const value = key === "time" || key === "minTime" ? field[3].replace(/(分|分钟|min|m)$/i, "") : field[3];
+  const value = key === "time" || key === "minTime" ? field[3].replace(timeUnit, "") : field[3];
   return compactKeys[key] + op + (Object.prototype.hasOwnProperty.call(editionFields,key) ? editionLabel(value) : value);
 }
 
@@ -518,9 +531,9 @@ export function compile(query, {terms, lookup, personal, credits, editions}) {
       return op === "=" ? test : (data, i) => invert(test(data, i));
     }
     const axis = dimensions.indexOf(key);
-    const unitless = axis > 0 ? value.replace(/(cm|厘米)$/i, "") :
+    const unitless = axis > 0 ? value.replace(dimensionUnit, "") :
       key === "time" || key === "minTime" ? value.replace(/(分|分钟|min)$/i, "") : value;
-    if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(unitless)) throw new Error("「" + match[1] + "」需要数字");
+    if (!numeric.test(unitless)) throw new Error("「" + match[1] + "」需要数字");
     const number = Number(unitless);
     const compare = ops[op];
     if (axis > 0) {

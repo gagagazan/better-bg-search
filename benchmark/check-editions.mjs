@@ -231,12 +231,15 @@ try {
         ["!x 《=0","!x <=0"],["!x 《1","!x <1"],['! x 《方舟》','! x "方舟"'],
         ["! x 《1，rp2","! x <1 rp2"],["!x 《1、rp2","!x <1 rp2"],
         ["! x 《1 评分》7","! x <1 评分>7"],["!x 《1 评分》7","!x <1 评分>7"],
+        ["!x 《1 时长》60m","!x <1 时长>60m"],["!x 《1 t》60分钟","!x <1 t>60分钟"],
+        ["!x 《1 t》=60m","!x <1 t>=60m"],["!x 《1 最短时长》30分","!x <1 最短时长>30分"],
       ]) {
         await page.goto(base+"?variant="+variant+"#q="+encodeURIComponent(original));
         const expected = index.page({q:canonical});
         await page.waitForFunction(([q,n])=>document.querySelector("#query").value===q &&
           document.querySelector("#count b")?.innerText===n && document.querySelector("#results").ariaBusy==="false",
           [canonical,expected.count.toLocaleString("en-US")]);
+        assert.equal(+await page.getAttribute("#results","data-unknown"),expected.unknown);
         console.log(original,expected.count);
       }
       for (const original of ["!x 《1 rp2","! x 《1，rp2"]) {
