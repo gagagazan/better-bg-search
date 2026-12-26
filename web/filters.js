@@ -102,6 +102,12 @@ export function toggleToken(q, word, group = "", force, terms) {
   return toggle(standalone(q, terms), word, group, force);
 }
 
+// Removing a chip must not also clear the opposite condition.
+export function removeCondition(q, word, terms) {
+  const key = equivalent(word);
+  return standalone(q,terms).filter(part => part.key !== key).map(part => part.raw).join(" ");
+}
+
 // Only reuse dictionary identities for the expression that produced them.
 // Incomplete queries have no worker response, but use the same grammar.
 function editableCredits(q,terms,resolved) {

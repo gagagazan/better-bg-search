@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {Search} from "../engine.js";
 import {packPollColumns} from "../build.mjs";
 import {dictionary, compile, fold, normalizeSyntax, personalWord} from "../query.js";
-import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
+import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken, removeCondition} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
 import {boxInfo, cards, coverage, details, reader, pollBreakdown} from "../render.js";
 
@@ -1172,5 +1172,31 @@ test("a spaced comparison keeps its operand slot when adding a checkbox", () => 
       assert.equal(toggleToken(edited,word,"",false,terms),draft);
       assert.equal(toggleToken(edited+"7",word,"",false,terms),"rp2 评分"+op+"7");
     }
+  }
+});
+
+test("removing a chip preserves the opposite condition and grouped filters", () => {
+  for (const yes of ["有中文","!!有中文","lang:zh"]) {
+    const q = "rp2 "+yes+" lang!=zh";
+    assert.equal(removeCondition(q,"lang!=zh",terms),"rp2 "+yes);
+    assert.equal(removeCondition(q,yes,terms),"rp2 lang!=zh");
+    assert.equal(toggleToken(q,"有中文","",true,terms),"rp2 有中文");
+  }
+  assert.equal(removeCondition("!rp2 rp2 (rp2|rp3)","rp2",terms),"!rp2 (rp2|rp3)");
+});
+
+test("tag toggles recognize long English phrases after repeated negation", () => {
+  const labels = {...terms,
+    2082:{title:"工人放置",english:"Worker Placement",aliases:[],kind:"mechanic",count:5},
+    2000:{title:"骰子工放",english:"Worker Placement with Dice Workers",aliases:[],kind:"mechanic",count:7},
+  };
+  for (const id of [2082,2000]) for (const scope of ["","m:"]) {
+    const term = scope+labels[id].english;
+    for (const prefix of ["!!!","! ! ! "]) {
+      const q = "rp2 "+prefix+term;
+      assert.equal(toggleTag(q,id,labels),"rp2 "+term.replace(/^m:/,"机制:"));
+      assert.equal(toggleTag(q,id,labels,true),"rp2");
+    }
+    assert.equal(toggleTag("rp2 !!"+term,id,labels),"rp2");
   }
 });

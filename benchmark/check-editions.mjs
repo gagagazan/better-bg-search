@@ -219,6 +219,24 @@ try {
         await page.click('#applied [aria-label="移除 排除中文版"]');
         assert.equal(await page.inputValue("#query"),"");
       }
+      async function verifyQuery(q) {
+        assert.equal(await page.inputValue("#query"),q);
+        const expected = index.page({q});
+        await page.waitForFunction(n=>document.querySelector("#count b")?.innerText===n &&
+          document.querySelector("#results").ariaBusy==="false",expected.count.toLocaleString("en-US"));
+        assert.equal(+await page.getAttribute("#results","data-unknown"),expected.unknown);
+        console.log(q,expected.count);
+      }
+      await page.fill("#query","rp2 !!有中文 lang!=zh");
+      await page.click('#applied [aria-label="移除 排除中文版"]');
+      await verifyQuery("rp2 !!有中文");
+      assert.ok(await checkbox.isChecked());
+      for (const prefix of ["!!!","! ! ! "]) {
+        await page.fill("#query","rp2 "+prefix+"Worker Placement");
+        await page.click('#filters [data-filter="mechanic"]');
+        await page.click('#tag-options [data-tag="2082"]');
+        await verifyQuery("rp2 Worker Placement");
+      }
       for (const query of ["lang:简体中文","有中文"]) {
         await page.fill("#query",query);
         await page.click("#saved");

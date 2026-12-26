@@ -244,7 +244,7 @@ function mergePhrase(tokens, spans, start, end) {
 export function joinTagPhrases(tokens, terms, spans) {
   for (let i = 0; i + 1 < tokens.length; i++) {
     if (!/^[a-z/&]/i.test(tokens[i+1])) continue;
-    const word = tokens[i].replace(/^!/, "");
+    const word = tokens[i].replace(/^!+/, "");
     const field = word.match(/^([^:!=<>]+)(?:!=|==|:|=)(.*)$/);
     const head = field && tagField(field[1]) ? field[2] : word;
     if (!/^[a-z]/i.test(head)) continue;

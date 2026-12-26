@@ -1,6 +1,6 @@
 import {CreditRequests, searchNavigation} from "./search-session.js";
 import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
-import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, editCredit, toggleToken, unfinishedCredit} from "./filters.js";
+import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, editCredit, toggleToken, removeCondition, unfinishedCredit} from "./filters.js";
 import {creditRoles, personalWord, needsCredits, normalizeSyntax} from "./query.js";
 import {appearance, bookDetail} from "./appearance.js";
 import {attachLibrary} from "./library-bridge.js";
@@ -1704,7 +1704,7 @@ document.addEventListener("click", event => {
   }
   if (data.filter) return showMenu(button);
   if (data.tag || data.credit) return chooseTag(button, false);
-  if (data.removeCondition) return toggleFilter(data.removeCondition);
+  if (data.removeCondition) return update(removeCondition(state.q,data.removeCondition,terms));
   if (data.word) return toggleFilter(data.word, data.group);
   if (data.sort) { state.sort = data.sort; return update(state.q); }
   if (data.hint != null) return choose(+data.hint);
