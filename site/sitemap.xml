@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://bbgs.a-zan.xyz/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/two/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/two-under-60/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/solo/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/four/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/party/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/family/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/beginner/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/cooperative/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/strategy/</loc></url>
+  <url><loc>https://bbgs.a-zan.xyz/guides/low-text/</loc></url>
 </urlset>

@@ -6,10 +6,15 @@
   Link: <./llms.txt>; rel="describedby"; type="text/plain"
 /llms.txt
   Cache-Control: no-cache
-/assets/aa83d80197df9d49/*
+/assets/3d4ba2429b7708aa/*
   Cache-Control: public, max-age=31536000, immutable
 /data/*
   Cache-Control: public, max-age=31536000, immutable
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
+
+/guides/*
+  Cache-Control: no-cache
+/sitemap.xml
+  Cache-Control: no-cache
