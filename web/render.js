@@ -189,22 +189,19 @@ function metrics(row, pane = false) {
       pair("语言依赖度",row.ld ? languageLevels[row.ld-1] : "—") : "");
 }
 
-function editionInfo(groups) {
-  if (!groups) return "";
-  const names = [...new Set(groups.flat())];
-  const head = names.slice(0,3).map(escape).join("、") + (names.length>3 ? " 等 "+names.length+" 种" : "");
-  const single = groups.filter(g=>g.length===1).map(g=>escape(g[0]));
-  const multi = groups.filter(g=>g.length>1).map(g=>g.map(escape).join(" + "));
-  const content = (single.length ? "<div>单语版 · "+single.join("、")+"</div>" : "") +
-    (multi.length ? "<div>多语版 · "+multi.join("；")+"</div>" : "");
-  const value = !names.length ? "未知" : names.length === 1 ? head+"（单语）" :
-    '<details><summary>'+head+'</summary>'+content+'</details>';
+function editionInfo(languages) {
+  if (!languages) return "";
+  const names = languages.map(escape);
+  const all = names.join("、");
+  const value = names.length <= 3 ? all || "未知" :
+    '<details><summary><span>'+names.slice(0,3).join("、")+" 等 "+names.length+" 种</span>" +
+    "<span>"+all+"</span></summary></details>";
   return '<div class="credit-row edition-row"><dt>版本语言</dt><dd>'+value+'</dd></div>';
 }
 
 function bylines(row) {
   if (row.pack == null) return "";
-  return `<dl class="bylines"><div hidden data-credits-for="${row.id}" data-credit-pack="${row.pack}"></div>${editionInfo(row.editions)}</dl>`;
+  return `<dl class="bylines"><div hidden data-credits-for="${row.id}" data-credit-pack="${row.pack}"></div>${editionInfo(row.editionLanguages)}</dl>`;
 }
 
 function moreInfo(row) {

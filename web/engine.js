@@ -18,6 +18,12 @@ export function prepare(data, languages) {
         rows.some(i=>!Number.isInteger(i) || i < 0 || i >= patterns.length)) invalid();
     // Keep the original numeric groups for matching. Translate just the visible page.
     detail.editionLabels = languages;
+    // Other languages retain the catalog coverage order encoded by the exporter.
+    const first = ["中文","英语","日语","韩语"];
+    detail.editionOrder = languages.map((label,i) => {
+      const at = first.indexOf(label);
+      return at < 0 ? first.length + i : at;
+    });
     for (const pattern of patterns) for (const group of pattern) {
       if (!Array.isArray(group) || !group.length || new Set(group).size !== group.length) invalid();
       for (const i of group) if (!Number.isInteger(i) || !languages[i]) invalid();
@@ -67,8 +73,13 @@ export function project(data, i, query = {}) {
   }
   const detail = data.extra || data, j = data.extra ? data.slot[i] - 1 : i;
   for (const key of fields) row[key] = detail[key]?.[j];
-  if (detail.editionLabels) row.editions = detail.editionGroups[detail.editionRows[j]]?.map(
-    group=>group.map(code=>detail.editionLabels[code]));
+  if (detail.editionLabels) {
+    const codes = new Set();
+    for (const group of detail.editionGroups[detail.editionRows[j]] ?? [])
+      for (const code of group) codes.add(code);
+    row.editionLanguages = [...codes].sort((a,b)=>detail.editionOrder[a]-detail.editionOrder[b])
+      .map(code=>detail.editionLabels[code]);
+  }
   if (detail.age) {
     row.age = detail.age[j];
     row.rage = detail.rage[j];

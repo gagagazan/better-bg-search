@@ -1034,7 +1034,7 @@ test("edition languages distinguish joint and separate editions and preserve unk
   assert.deepEqual(ids("lang!=Chinese"),[22]);
   assert.equal(index.page({q:"lang:中文"}).unknown,3);
   assert.deepEqual(ids("lang:中文 rp2 60m !x"),[20]);
-  assert.deepEqual(index.resolve([25],true)[0].editions,[["中文"],["中文","英语"]]);
+  assert.deepEqual(index.resolve([25],true)[0].editionLanguages,["中文","英语"]);
   assert.throws(()=>ids("lang:简体中文"),/未收录版本语言/);
   assert.throws(()=>engine().page({q:"lang:zh"}),/暂未收录版本语言/);
   assert.throws(()=>new Search({...source,editionRows:[1,2,3,9]},info,terms),/版本语言索引/);
@@ -1048,4 +1048,19 @@ test("有中文 toggles the same condition as older links without editing groups
   assert.ok(!selectedFilters('(有中文|rp2) "有中文"').has("版本语言:中文"));
   assert.ok(suggestions("有中",terms).some(x=>x.value==="有中文"));
   assert.doesNotMatch(menu("more",{q:""},terms,[]),/data-edition/);
+});
+
+test("edition details list each language once and keep short lists inline", () => {
+  const index = new Search({...top,editionRows:[1,2,0,0],
+    editionGroups:[[],[[0,4,5],[1],[2,3,0],[4]],[[2],[4,3]]]},
+    {...meta,editionLanguages:["Chinese","English","German","French","Korean","Japanese"]},terms);
+  const [a,b] = index.resolve([20,21],true);
+  assert.deepEqual(a.editionLanguages,["中文","英语","日语","韩语","德语","法语"]);
+  assert.deepEqual(b.editionLanguages,["韩语","德语","法语"]);
+  const render = editionLanguages => details({id:1,name:"Test",pack:0,editionLanguages},terms,[])
+    .match(/class="credit-row edition-row"><dt>版本语言<\/dt><dd>(.*?)<\/dd>/)[1];
+  assert.equal(render([]),"未知");
+  assert.equal(render(["中文"]),"中文");
+  assert.equal(render(["中文","英语","日语"]),"中文、英语、日语");
+  assert.doesNotMatch(render(a.editionLanguages),/单语|多语/);
 });

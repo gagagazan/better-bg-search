@@ -890,4 +890,5 @@ div:has(> dt > .player-toggle) {position:relative}
 .credit-row.edition-row details summary {float:none;font-size:14px;line-height:1.65}
 .edition-row summary::after {content:" ＋";font-size:12px}
 .edition-row [open] summary::after {content:" −"}
-.edition-row dd div {margin-top:4px;overflow-wrap:anywhere}
+.edition-row dd {overflow-wrap:anywhere}
+.edition-row details[open] summary span {color:var(--sub);font-weight:400}

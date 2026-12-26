@@ -347,7 +347,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     const config = JSON.stringify({meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
     const blocks = {
       chinese: meta.editionLanguages?.includes("Chinese") ?
-        '<label class="exclude" title="有中文版本记录，含多语版"><input type="checkbox" id="chinese">有中文</label>' : "",
+        '<label class="exclude" title="有中文版本记录"><input type="checkbox" id="chinese">有中文</label>' : "",
       website: home ? structured({"@type":"WebSite",name:"BBGS · 更好的桌游检索",url:home,inLanguage:"zh-CN"}) : "",
       guides: home ? '<a href="/guides/">选游指南</a>' : "",
       verification: home === "https://bbgs.a-zan.xyz/" ? `
