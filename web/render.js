@@ -25,7 +25,7 @@ const link = (url, title) => '<a href="' + url + '" target="_blank" rel="noopene
 const bgg = id => "https://boardgamegeek.com/boardgame/" + id;
 function links(row) {
   return '<div class="links">' + link(bgg(row.id), "BGG") +
-    (row.stone ? link("https://www.gstonegames.com/game/info-" + row.stone + ".html", "集石") : "") + '</div>';
+    (row.stone ? link("https://www.gstonegames.com/game/info-" + row.stone + "-1.html#maodian", "集石") : "") + '</div>';
 }
 
 export function tagButton(id, terms, active, bilingual = false) {

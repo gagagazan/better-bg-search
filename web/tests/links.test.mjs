@@ -12,7 +12,7 @@ const views = row => [
 
 test("卡片和各个详情视图都用普通网页链接打开集石和 BGG", () => {
   for (const html of views({...game, stone:9100002})) {
-    for (const url of ["https://boardgamegeek.com/boardgame/9100001", "https://www.gstonegames.com/game/info-9100002.html"]) {
+    for (const url of ["https://boardgamegeek.com/boardgame/9100001", "https://www.gstonegames.com/game/info-9100002-1.html#maodian"]) {
       assert.ok(html.includes('<a href="' + url + '" target="_blank" rel="noopener noreferrer">'));
     }
   }
