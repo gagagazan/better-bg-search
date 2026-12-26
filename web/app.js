@@ -257,6 +257,9 @@ let deferredPrefetch;
 function readingShare() {
   return location.hash.startsWith("#s=") && $("#site").inert;
 }
+function sharePanelOpen() {
+  return location.hash.startsWith("#s=") && html.dataset.library === "shared" && !$("#library").hidden;
+}
 function resumeSearch() {
   if (!current && !location.hash && html.hasAttribute("data-wait")) {
     html.removeAttribute("data-wait");
@@ -564,7 +567,7 @@ function applyRange(q) {
 // Button edits and syntax normalization set input.value, bypassing browser undo.
 // Keep the same short, page-local history for these and keyboard edits.
 const undoQueries = [], redoQueries = [];
-let beforeEdit, typingRun;
+let beforeEdit, typingRun, typingAt;
 function querySnapshot() {
   return {q:state.q, start:input.selectionStart, end:input.selectionEnd, direction:input.selectionDirection};
 }
@@ -591,7 +594,9 @@ function restoreQuery(redo) {
   input.setSelectionRange(entry.start,entry.end,entry.direction);
 }
 function update(q, typing = false, keepMenu = false) {
-  const merge = typing && typingRun && performance.now()-typingRun.time <= 1000;
+  const now = performance.now();
+  const merge = typing && typingAt != null && now-typingAt <= 1000;
+  typingAt = typing ? now : null;
   if (q !== state.q) rememberQuery(typing);
   beforeEdit = null;
   setQuery(q,typing,keepMenu,merge);
@@ -1464,13 +1469,13 @@ function choose(index) {
 function chooseTag(button, negative) {
   const {tag:id,credit} = button.dataset;
   $("#detail").close();
-  if (readingShare()) state.q = "";
+  const q = sharePanelOpen() ? "" : state.q;
   if (credit) {
     const resolved = current?.sequence === listSequence ? current.resolvedCredits : null;
-    return applyCredit(state.q,{word:credit,negative,id:+button.dataset.creditId,name:button.textContent},resolved);
+    return applyCredit(q,{word:credit,negative,id:+button.dataset.creditId,name:button.textContent},resolved);
   }
-  update(terms[id] ? toggleTag(state.q, id, terms, negative)
-    : toggleToken(state.q, (negative ? "!" : "") + button.textContent.trim()));
+  update(terms[id] ? toggleTag(q, id, terms, negative)
+    : toggleToken(q, (negative ? "!" : "") + button.textContent.trim()));
 }
 function toggleFilter(word, group, force) {
   update(toggleToken(state.q, word, group, force, terms));

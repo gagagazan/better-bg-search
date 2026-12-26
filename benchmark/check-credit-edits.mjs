@@ -69,7 +69,7 @@ async function check(title,run,{width=390,path="",cold=false} = {}) {
   }
 }
 try {
-  await check("限流时进入分享仍保留未写入检索",async page => {
+  for (const width of [390,1366]) await check("限流时进入分享仍保留未写入检索，"+width+"px",async page => {
     await page.fill("#query","rp2");
     await page.waitForFunction(() => location.hash === "#q=rp2");
     await limitHistory(page);
@@ -88,7 +88,80 @@ try {
     assert.equal(await page.inputValue("#query"),"rp2 60m !x");
     await page.evaluate(() => window.restoreHistory = true);
     await page.waitForFunction(() => new URLSearchParams(location.hash.slice(1)).get("q") === "rp2 60m !x");
+  },{width});
+  await check("无编号来源在限流时进入分享仍保留检索",async page => {
+    await limitHistory(page);
+    await page.fill("#query","rp2 60m !x");
+    await count(page,"20,336");
+    assert.equal(await page.evaluate(() => location.hash),"#q=Brass");
+    await page.evaluate(() => location.hash = "#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS");
+    await page.waitForSelector('#library [data-game="224517"]:not([data-resolving])');
+    assert.equal(await page.inputValue("#query"),"rp2 60m !x");
+    await page.evaluate(() => window.restoreHistory = true);
+    await page.click("#library [data-action=close]");
+    await page.waitForFunction(() => new URLSearchParams(location.hash.slice(1)).get("q") === "rp2 60m !x");
+    await count(page,"20,336");
+    await page.goBack();
+    await count(page,"25");
+  },{path:"#q=Brass"});
+  await check("分享首次选择可撤销到底检索",async page => {
+    await page.fill("#query","rp2");
+    await page.waitForFunction(() => location.hash === "#q=rp2");
+    await limitHistory(page);
+    await page.fill("#query","rp2 60m !x");
+    await count(page,"20,336");
+    await page.evaluate(() => location.hash = "#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS");
+    const card = '#library [data-game="224517"]:not([data-resolving])';
+    await page.waitForSelector(card);
+    await page.click(card);
+    await publisher(page,/^Roxley$/,"left");
+    await count(page,"83");
+    await page.locator("#query").focus();
+    await page.keyboard.press("Control+z");
+    await count(page,"20,336");
+    assert.equal(await page.inputValue("#query"),"rp2 60m !x");
+    await page.evaluate(() => window.restoreHistory = true);
   });
+  await check("普通后退目标不继承其他条目的未写入检索",async page => {
+    await page.evaluate(() => location.hash = "#q=rp");
+    await page.waitForFunction(() => document.querySelector("#query").value === "rp");
+    await page.fill("#query","rp2");
+    await page.waitForFunction(() => location.hash === "#q=rp2");
+    await limitHistory(page);
+    await page.fill("#query","rp2 60m !x");
+    await count(page,"20,336");
+    await page.goBack();
+    await count(page,"25");
+    assert.equal(await page.inputValue("#query"),"Brass");
+    await page.evaluate(() => window.restoreHistory = true);
+    await page.waitForTimeout(1500);
+    assert.equal(await page.evaluate(() => location.hash),"#q=Brass");
+    assert.equal(await page.inputValue("#query"),"Brass");
+  },{path:"#q=Brass"});
+  await check("离开检索后，新分享不继承旧 deferred",async page => {
+    await page.evaluate(() => location.hash = "#q=rp");
+    await page.waitForFunction(() => document.querySelector("#query").value === "rp");
+    await page.fill("#query","rp2");
+    await page.waitForFunction(() => location.hash === "#q=rp2");
+    await page.evaluate(() => {
+      const input = document.querySelector("#query");
+      const inputs = [...Array.from({length:12},(_,i) => "rp2"+" ".repeat(i)),"rp2 60m !x"];
+      for (const q of inputs) {
+        input.value = q;
+        input.dispatchEvent(new InputEvent("input",{bubbles:true}));
+      }
+    });
+    await count(page,"20,336");
+    await page.goBack();
+    await count(page,"25");
+    await page.waitForTimeout(1250);
+    await page.evaluate(() => location.hash = "#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS");
+    await page.waitForSelector('#library [data-game="224517"]:not([data-resolving])');
+    await page.click("#library [data-action=close]");
+    await page.waitForSelector("#library[hidden]",{state:"attached"});
+    await count(page,"184,281");
+    assert.equal(await page.inputValue("#query"),"");
+  },{path:"#q=Brass"});
   for (const [version,hash] of [
     ["v1","#s=UgAJ5pen5riF5Y2VAAIFbfPcKdITG1o"],
     ["v2","#s=kmAQaFQrZwAAJE4pWSAAPNiy30ADBW3z3CkkngAcAAIKUHwS"]

@@ -33,6 +33,7 @@ export class CreditRequests {
 // search entry when navigating to a share, and never overwrite an open detail.
 export function searchNavigation(getState,orders,defaultOrder) {
   let timer, pendingMethod = null, serial = history.state?.bbgsSearch || 0;
+  let lastEntry = history.state?.bbgsSearch ?? 0, provisional = 0, shareFallback;
   const deferred = new Map(), writes = [];
   const home = () => location.pathname + location.search;
   const sharing = () => location.hash.startsWith("#s=");
@@ -68,29 +69,31 @@ export function searchNavigation(getState,orders,defaultOrder) {
     clearTimer();
     if (!pendingMethod && (sharing() || history.state?.bbgsDetail)) return;
     const entry = history.state?.bbgsSearch;
+    if (entry != null) lastEntry = entry;
     const target = url();
     if (!pendingMethod && target === home()+location.hash) {
-      deferred.delete(entry);
+      deferred.delete(lastEntry);
       return;
     }
     const now = performance.now();
     while (writes.length && writes[0] <= now-1000) writes.shift();
-    if (entry) deferred.set(entry,{...getState()});
-    if (!flush && entry && writes.length >= 6) {
+    deferred.set(lastEntry,{...getState()});
+    if (!flush && writes.length >= 6) {
       timer = setTimeout(() => sync(true),180);
       return;
     }
     writes.push(now);
     if (write(pendingMethod || "replaceState",{bbgsSearch:entry || ++serial},target)) {
       pendingMethod = null;
-      deferred.delete(entry);
+      deferred.delete(lastEntry);
+      lastEntry = history.state?.bbgsSearch;
     } else {
       const delay = retries < 4 ? 1000 * 2**retries : 2000;
       timer = setTimeout(() => sync(true,retries < 4 ? retries+1 : retries),delay);
     }
   }
   function flushPending() {
-    if (pendingMethod || timer != null || deferred.has(history.state?.bbgsSearch)) sync(true);
+    if (pendingMethod || timer != null || deferred.has(lastEntry)) sync(true);
   }
   function openDetail(id) {
     const point = {bbgsScroll:window.scrollY,bbgsFocus:id};
@@ -100,11 +103,12 @@ export function searchNavigation(getState,orders,defaultOrder) {
       if (pendingMethod) return false;
     }
     const entry = history.state?.bbgsSearch;
+    if (entry != null) lastEntry = entry;
     // A failed write leaves the old search entry and its retry intact.
     if (!write("replaceState",point,sharing() ? undefined : url())) return false;
     clearTimer();
     pendingMethod = null;
-    deferred.delete(entry);
+    deferred.delete(lastEntry);
     return write("pushState",{...point,bbgsDetail:id});
   }
   // A selection converts the detail entry to a search. Until replaceState
@@ -124,14 +128,15 @@ export function searchNavigation(getState,orders,defaultOrder) {
     sync(true);
   }
   function stop() {
+    shareFallback = deferred.get(lastEntry);
+    lastEntry = history.state?.bbgsSearch ?? --provisional;
     clearTimer();
     pendingMethod = null;
   }
   function pending() {
     const entry = history.state?.bbgsSearch;
     if (entry != null) return deferred.get(entry);
-    const values = [...deferred.values()];
-    return values[values.length-1];
+    return sharing() ? shareFallback : undefined;
   }
   return {read,write,sync,flushPending,openDetail,leaveShare,closeShare,consumeDetail,activeDetail,stop,pending};
 }
