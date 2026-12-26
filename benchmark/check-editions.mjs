@@ -9,7 +9,10 @@ const part = name => JSON.parse(readFileSync("dist/"+urls[name]));
 const zh = meta.editionLanguages.indexOf("Chinese");
 assert.ok(zh >= 0);
 const totals = {all:0,single:0,multi:0,unknown:0};
-for (const {editionRows,editionGroups} of [part("top"),urls["rest-extra"]?part("rest-extra"):part("rest").extra]) {
+const rest = part("rest");
+const tail = rest.editionRows ? rest : urls["rest-extra"] ? part("rest-extra") : rest.extra;
+totals.unknown = rest.id.length - (tail?.editionRows.length ?? 0);
+for (const {editionRows,editionGroups} of [part("top"),tail].filter(Boolean)) {
   for (const i of editionRows) {
     const groups = editionGroups[i];
     if (!groups.length) totals.unknown++;
@@ -42,6 +45,20 @@ try {
     const errors = [];
     page.on("pageerror",e=>errors.push(e.message));
     await page.route(url=>url.origin!==base.slice(0,-1),route=>route.abort());
+    if (urls["rest-extra"]) {
+      const pending = Promise.withResolvers();
+      const delayed = new URL(urls["rest-extra"],base).href;
+      await page.route(delayed,async route=>{ await pending.promise; await route.continue(); },{times:1});
+      try {
+        await page.setViewportSize({width:320,height:760});
+        await page.goto(base+"?variant="+variant+"#sort=-average",{waitUntil:"domcontentloaded"});
+        await page.waitForSelector("#count .found-label",{state:"attached"});
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+          document.querySelector("#order").getBoundingClientRect().right<=innerWidth),variant+" 加载时排序溢出");
+      } finally { pending.resolve(); }
+      await page.waitForSelector("html[data-index=full]",{state:"attached"});
+      await page.setViewportSize({width,height:760});
+    }
     await page.goto(base+"?variant="+variant+"#q=id:266192");
     await page.click('.record[data-id="266192"] h2 [data-open]');
     const root = variant==="D" ? "#reader" : "#detail";
@@ -113,6 +130,28 @@ try {
     await checkbox.uncheck();
     assert.equal(await page.inputValue("#query"),"!扩展");
     await page.uncheck("#exclude");
+    if (variant==="A") {
+      for (const draft of ["pub:","m:"]) {
+        await page.fill("#query","rp2 "+draft);
+        await checkbox.check();
+        assert.equal(await page.inputValue("#query"),"rp2 有中文 "+draft);
+        await page.check("#exclude");
+        assert.equal(await page.inputValue("#query"),"rp2 有中文 !扩展 "+draft);
+        await checkbox.uncheck();
+        assert.equal(await page.inputValue("#query"),"rp2 !扩展 "+draft);
+      }
+      for (const query of ["lang:简体中文","有中文"]) {
+        await page.fill("#query",query);
+        await page.click("#saved");
+        await page.waitForSelector("#saved-dialog .search-current");
+        if (query==="有中文") await page.waitForSelector("#saved-dialog .search-save");
+        else {
+          assert.match(await page.innerText("#saved-dialog .search-current"),/未收录版本语言/);
+          assert.equal(await page.locator("#saved-dialog .search-save").count(),0);
+        }
+        await page.click("#saved-dialog .close");
+      }
+    }
     await page.fill("#query","有中");
     await page.locator('#suggestions [role=option]').filter({hasText:"有中文"}).first().click();
     await verify(totals.all);

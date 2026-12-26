@@ -21,10 +21,21 @@ class EditionTests(unittest.TestCase):
         self.assertEqual(pack_editions(top, tail, records), {"editionLanguages": ["Chinese", "English"]})
         self.assertEqual(top["editionRows"], [1, 0])
         self.assertEqual(top["editionGroups"], [(), ((0,), (1,))])
-        self.assertEqual(tail["extra"]["editionRows"], [1])
-        self.assertEqual(tail["extra"]["editionGroups"], [(), ((0, 1),)])
+        self.assertEqual(tail["editionRows"], [0, 1])
+        self.assertEqual(tail["editionGroups"], [(), ((0, 1),)])
 
     def test_no_language_column_for_legacy_data(self):
         top = {"id": [12]}
         self.assertEqual(pack_editions(top, {"id": []}, {12: {3: ()}}), {})
         self.assertNotIn("editionRows", top)
+
+    def test_language_without_gameplay(self):
+        for rows in (None, [1], [0, 1]):
+            with self.subTest(rows=rows):
+                tail = {"id": [17, 18]}
+                if rows is not None:
+                    tail["extra"] = {"rows": rows}
+                pack_editions({"id": []}, tail, {17: {5: ("Chinese",)}})
+                target = tail["extra"] if rows == [0, 1] else tail
+                self.assertEqual(target["editionRows"], [1, 0])
+                self.assertEqual(target["editionGroups"], [(), ((0,),)])

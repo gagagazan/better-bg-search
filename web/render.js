@@ -200,8 +200,10 @@ function editionInfo(languages) {
 }
 
 function bylines(row) {
-  if (row.pack == null) return "";
-  return `<dl class="bylines"><div hidden data-credits-for="${row.id}" data-credit-pack="${row.pack}"></div>${editionInfo(row.editionLanguages)}</dl>`;
+  const credits = row.pack == null ? "" :
+    `<div hidden data-credits-for="${row.id}" data-credit-pack="${row.pack}"></div>`;
+  const languages = editionInfo(row.editionLanguages);
+  return credits || languages ? `<dl class="bylines">${credits}${languages}</dl>` : "";
 }
 
 function moreInfo(row) {

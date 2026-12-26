@@ -1,4 +1,4 @@
-import {compile, dictionary, fold, editionLabel} from "./query.js";
+import {compile, dictionary, fold} from "./query.js";
 import {Masks, position} from "./masks.js";
 
 export const pageSize = 24;
@@ -10,17 +10,26 @@ export const pollColumns = ["age","rage","ld","fewVotes"];
 // Keep the catalog columnar. Only a page or a single shelf travels to the UI.
 export function prepare(data, languages) {
   const detail = data.extra || data;
-  if (languages && (data.time || data.extra)) {
-    const {editionRows:rows, editionGroups:patterns} = detail;
+  const editions = data.editionRows ? data : detail;
+  if (languages && (data.time || data.extra || data.editionRows)) {
+    const {editionRows:rows, editionGroups:patterns} = editions;
+    const packed = editions === data.extra;
     const invalid = () => { throw new Error("版本语言索引与详情不符"); };
-    if (!Array.isArray(rows) || rows.length !== (data.extra?.rows || data.id).length ||
+    if (!Array.isArray(rows) || rows.length !== (packed ? editions.rows : data.id).length ||
         !Array.isArray(patterns) || patterns[0]?.length !== 0 ||
         rows.some(i=>!Number.isInteger(i) || i < 0 || i >= patterns.length)) invalid();
     // Keep the original numeric groups for matching. Translate just the visible page.
-    detail.editionLabels = languages;
+    data.editionLabels = languages;
+    data.editionGroups = patterns;
+    // Older sparse snapshots stored languages in gameplay order. Full snapshots
+    // already use catalog order, so reuse their column without copying.
+    if (packed && rows.length !== data.id.length) {
+      data.editionRows = new Uint32Array(data.id.length);
+      editions.rows.forEach((i,j) => { data.editionRows[i] = rows[j]; });
+    } else data.editionRows = rows;
     // Other languages retain the catalog coverage order encoded by the exporter.
     const first = ["中文","英语","日语","韩语"];
-    detail.editionOrder = languages.map((label,i) => {
+    data.editionOrder = languages.map((label,i) => {
       const at = first.indexOf(label);
       return at < 0 ? first.length + i : at;
     });
@@ -73,12 +82,12 @@ export function project(data, i, query = {}) {
   }
   const detail = data.extra || data, j = data.extra ? data.slot[i] - 1 : i;
   for (const key of fields) row[key] = detail[key]?.[j];
-  if (detail.editionLabels) {
+  if (data.editionLabels) {
     const codes = new Set();
-    for (const group of detail.editionGroups[detail.editionRows[j]] ?? [])
+    for (const group of data.editionGroups[data.editionRows[i]] ?? [])
       for (const code of group) codes.add(code);
-    row.editionLanguages = [...codes].sort((a,b)=>detail.editionOrder[a]-detail.editionOrder[b])
-      .map(code=>detail.editionLabels[code]);
+    row.editionLanguages = [...codes].sort((a,b)=>data.editionOrder[a]-data.editionOrder[b])
+      .map(code=>data.editionLabels[code]);
   }
   if (detail.age) {
     row.age = detail.age[j];
@@ -107,8 +116,7 @@ const types = {expansion: [0, 1, null], box: {}};
 export class Search {
   constructor(top, meta, terms) {
     this.missing = new Set(meta.missingDetails);
-    this.dictionary = dictionary(terms);
-    this.dictionary.editions = meta.editionLanguages?.map(editionLabel) ?? null;
+    this.dictionary = dictionary(terms, meta.editionLanguages);
     this.top = prepare({...top, missing:this.missing},this.dictionary.editions);
     this.meta = meta;
     this.restDetailTypes = meta.restDetailTypes ?? [0, meta.restDetails ?? 0, 0];

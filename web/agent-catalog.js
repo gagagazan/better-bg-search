@@ -48,8 +48,8 @@ export function queryCatalog(engine, job) {
   // Reuse the catalog and its immutable sort orders. Neither a cached personal
   // query nor a membership mask from the search box may answer an agent call.
   const view = Object.create(engine);
-  const {terms,lookup,credits} = engine.dictionary;
-  view.dictionary = {terms,lookup,credits:credits?.partial ? undefined : credits,personal:null};
+  const {terms,lookup,credits,editions} = engine.dictionary;
+  view.dictionary = {terms,lookup,editions,credits:credits?.partial ? undefined : credits,personal:null};
   view.cache = null;
   if (engine.rest) view.masks = new Masks(engine.rest);
   const result = view.page(job);

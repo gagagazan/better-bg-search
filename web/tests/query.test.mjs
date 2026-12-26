@@ -1064,3 +1064,46 @@ test("edition details list each language once and keep short lists inline", () =
   assert.equal(render(["中文","英语","日语"]).replaceAll(/<\/?bdi>/g,""),"中文、英语、日语");
   assert.doesNotMatch(render(a.editionLanguages),/单语|多语/);
 });
+
+test("catalog editions are independent of gameplay slots and random eligibility", () => {
+  for (const partial of [false,true]) {
+    const index = new Search({...top,editionRows:[0,0,0,0],editionGroups:[[]]},
+      {...meta,editionLanguages:["Chinese","English"],restDetails:+partial,restDetailTypes:[+partial,0,0]},terms);
+    assert.equal(index.page({q:"有中文"}).pending,true);
+    const tail = {...rest,editionRows:[1,2,0],editionGroups:[[],[[0]],[[1]]]};
+    if (partial) {
+      tail.extra = {rows:[1]};
+      for (const key of ["minPlayers","maxPlayers","minTime","time","weight","weightVotes","recommended","best","category","mechanic"])
+        tail.extra[key] = [null];
+    }
+    index.complete(tail);
+    const result = index.page({q:"有中文"});
+    assert.deepEqual(result.rows.map(row=>row.id),[24]);
+    assert.equal(result.randomCount,0);
+    assert.equal(result.unknown,5);
+    const [game] = index.resolve([24],true);
+    assert.deepEqual(game.editionLanguages,["中文"]);
+    for (const render of [details,reader]) {
+      const html = render(game,terms,[]);
+      assert.match(html,/版本语言.*中文/);
+      assert.doesNotMatch(html,/data-credits-for/);
+    }
+    assert.deepEqual(index.page({q:"!有中文"}).rows.map(row=>row.id),[25]);
+    assert.equal(index.page({q:"有中文 rp2"}).count,0);
+    assert.throws(()=>compile("lang:简体中文",dictionary(terms,["Chinese"])),/未收录版本语言/);
+  }
+});
+
+test("checkboxes leave unfinished fields at the end for completion", () => {
+  for (const draft of ["pub:","!pub:","m:","lang:","评分>="]) {
+    const q = "rp2 "+draft;
+    for (const word of ["有中文","!扩展"]) {
+      const next = toggleToken(q,word,"",true,terms);
+      assert.equal(next,"rp2 "+word+" "+draft);
+      assert.equal(toggleToken(next,word,"",false,terms),q);
+    }
+  }
+  assert.equal(toggleToken("(rp2|pub:","有中文"),"有中文 (rp2|pub:");
+  assert.equal(toggleToken("rp2 | pub:","有中文"),"有中文 rp2 | pub:");
+  assert.equal(toggleToken('"pub:"',"有中文"),'"pub:" 有中文');
+});

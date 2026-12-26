@@ -203,6 +203,11 @@ export function filterTerm(raw) {
 const titleColon = (key, value) => /^(age|rage|ld)$/i.test(key) &&
   !/^-?\d{1,3}(?:\.\d+)?(?=$|[\s)|])/.test(value);
 
+export function unfinishedField(word) {
+  const field = word.match(/(?:^|[|(])!?([^:!=<>()|"]+)(?:!=|>=|<=|==|[:=<>])$/);
+  return !!field && keys.has(fold(field[1]));
+}
+
 export function compactSpacing(query) {
   return query.split('"').map((part, i) => i % 2 ? part : part
     .replace(/(^|[\s(|])!\s+(?=\S)/g, "$1!")
@@ -375,7 +380,7 @@ function combine(parts, isOr) {
   return Object.assign(predicate, {parts, op:isOr ? "or" : "and"});
 }
 
-export function dictionary(terms) {
+export function dictionary(terms, editionLanguages) {
   const lookup = new Map();
   for (const [id, term] of Object.entries(terms)) {
     for (const word of [term.title, term.english, ...term.aliases]) {
@@ -384,7 +389,7 @@ export function dictionary(terms) {
       lookup.get(key).add(Number(id));
     }
   }
-  return {terms, lookup};
+  return {terms, lookup, editions:editionLanguages?.map(editionLabel) ?? null};
 }
 
 function includesPlayer(ranges, count) {
@@ -442,9 +447,10 @@ export function compile(query, {terms, lookup, personal, credits, editions}) {
     const op = [":", "=="].includes(match[2]) ? "=" : match[2];
     const value = match[3].replace(/^"(.*)"$/, "$1");
     if (Object.hasOwn(editionFields,key)) {
-      if (editions === null) throw new Error("这份索引暂未收录版本语言。");
+      if (editions == null) throw new Error("这份索引暂未收录版本语言。");
       if (!["=","!="].includes(op) || !value) throw new Error("请填写版本语言，例如 lang:中文");
-      const code = editions?.indexOf(value);
+      scope = "catalog";
+      const code = editions.indexOf(value);
       if (code === -1) throw new Error("未收录版本语言「"+value+"」");
       if (key !== "lang" || value !== "中文") filterGroups.add("more");
       return (data,i) => {

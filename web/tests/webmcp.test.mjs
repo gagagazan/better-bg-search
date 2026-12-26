@@ -14,8 +14,9 @@ function fixture(previewImport) {
     id:[20,21,22],name:["Ark Nova","同名","1830"],year:[2021,2020,1986],display:{0:"方舟动物园"},
     alias:{0:["方舟動物園","Zoo"]},rank:[1,2,3],average:[8.5,7,6],expansion:[0,0,0],
     minPlayers:[1,2,3],maxPlayers:[4,2,6],recommended:[[1,3],[2,2],null],best:[[2,2],null,null],
+    editionRows:[2,1,0],editionGroups:[[],[[0]],[[1]]],
     time:[150,60,240],weight:[3.8,2,4],box:{},
-  },{top:3,total:5,restTypes:[1,1,0]}, {});
+  },{top:3,total:5,editionLanguages:["Chinese","English"],restTypes:[1,1,0]}, {});
   engine.complete({id:[24,25],name:["同名","Extra"],alias:{1:["扩展 A"]},year:[2018,2024],
     expansion:[0,1],rank:[null,null],average:[5,7.8],box:{}});
   const api = toolsFor(job => queryCatalog(engine,job),"https://example.org/app/?private=secret#q=%40mine",previewImport);
@@ -177,4 +178,16 @@ test("the static build includes only configured, current, public WebMCP metadata
   }
   await writeFile(file,"");
   assert.equal(await trialTags(file,dir),"");
+});
+
+test("WebMCP and the page share edition labels and missing-language semantics",async () => {
+  const {engine,search} = fixture();
+  for (const query of ["有中文","!有中文","有中文 rp2 60m !x","lang:en"]) {
+    const result = await search({query});
+    const page = engine.page({q:query});
+    assert.equal(result.count,1,query);
+    assert.equal(result.unknown,page.unknown);
+    assert.deepEqual(result.games.map(g=>g.id),page.rows.map(g=>g.id));
+  }
+  assert.match((await search({query:"lang:简体中文"})).error,/未收录版本语言/);
 });

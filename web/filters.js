@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {languageLevels, compactSpacing, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, creditPart, creditToken, parseCreditQuery, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {languageLevels, compactSpacing, unfinishedField, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, creditPart, creditToken, parseCreditQuery, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -166,7 +166,12 @@ function toggle(parts, word, group, force) {
     !(group === "语言依赖" && /^语言依赖(:|<=)[1-5]$/.test(part.key)) &&
     !(group && part.key.startsWith(group) && /^\d+(\.\d+)?$/.test(part.key.slice(group.length))));
   const words = kept.map(part => part.raw);
-  if (force ?? !parts.some(part => part.key === key)) words.push(word);
+  if (force ?? !parts.some(part => part.key === key)) {
+    // Keep the trailing field available for completion. Never insert inside an OR group.
+    const last = kept.at(-1);
+    if (last && unfinishedField(last.raw)) words.splice(last.key ? words.length-1 : 0, 0, word);
+    else words.push(word);
+  }
   return words.join(" ");
 }
 

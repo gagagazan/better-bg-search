@@ -920,7 +920,7 @@ function paint(data) {
     requestAnimationFrame(() => { if (!$("dialog[open]")) randomButton.click(); });
   }
   // End local preview
-  $("#count").innerHTML = (pending ? "已找到 " : "共 ") + "<b>" + number(count) + "</b> 款";
+  $("#count").innerHTML = (pending ? "<span class=found-label>已找到</span> " : "共 ") + "<b>" + number(count) + "</b> 款";
   if (!pending && state.page !== page) {
     state.page = page;
     navigation.sync();
@@ -1729,7 +1729,7 @@ $("#saved").onclick = async () => {
     const [module, db] = await Promise.all([import("./saved-searches.js"), library.storage()]);
     if (!dialog.open || opening !== savedOpening) return;
     module.openSearches(dialog, db, {
-      q:state.q.trim(), sort:state.sort, terms,
+      q:state.q.trim(), sort:state.sort, terms, editionLanguages:meta.editionLanguages,
       apply(search) {
         state.sort = search.sort;
         update(search.q);

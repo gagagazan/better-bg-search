@@ -29,10 +29,11 @@ def pack_editions(core, tail, records):
     names = sorted(counts, key=lambda x: (x != "Chinese", -counts[x], x))
     codes = {name: i for i, name in enumerate(names)}
     for part in (core, tail):
-        detail = part if part is core else part.get("extra")
-        if detail is None:
-            continue
-        rows = range(len(core["id"])) if part is core else detail["rows"]
+        # A partial gameplay snapshot may still have editions for every catalog row.
+        # Keep the existing split file layout when the tail is fully populated.
+        extra = part.get("extra")
+        detail = extra if extra and len(extra["rows"]) == len(part["id"]) else part
+        rows = range(len(part["id"]))
         patterns = {(): 0}
         slots = []
         for i in rows:
