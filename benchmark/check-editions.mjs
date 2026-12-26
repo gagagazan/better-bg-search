@@ -48,16 +48,26 @@ try {
     const edition = page.locator(root+" .edition-row");
     const summary = edition.locator("summary");
     const collapsed = await summary.innerText();
-    const total = Number(collapsed.match(/等 (\d+) 种/)[1]);
+    const total = 3 + Number(collapsed.match(/另 (\d+) 种/)[1]);
     await summary.click();
     const expanded = await summary.innerText();
     assert.doesNotMatch(expanded,/单语|多语|等 \d+ 种|\+/);
-    const names = expanded.split("、");
+    assert.match(expanded,/收起$/);
+    const names = await summary.locator("bdi:visible").evaluateAll(nodes=>nodes.map(el=>el.textContent.replace(/、$/,"")));
+    const aligned = async () => edition.evaluate(el=>{
+      const label = el.querySelector("dt").getBoundingClientRect();
+      const words = [...el.querySelectorAll("bdi")].filter(node=>node.offsetWidth);
+      return Math.abs(label.top-words[0].getBoundingClientRect().top)<3 &&
+        words.every(word=>word.getBoundingClientRect().height<30);
+    });
+    assert.ok(await aligned(),variant+" 语言首行对齐且整词换行");
     assert.deepEqual(names.slice(0,4),["中文","英语","日语","韩语"]);
     assert.ok(collapsed.startsWith(names.slice(0,3).join("、")));
     assert.equal(names.length,total);
     assert.equal(new Set(names).size,total);
     assert.ok(await edition.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await summary.click();
+    assert.equal(await summary.innerText(),collapsed);
     if (variant!=="D") await page.click("#detail .close");
     await page.click("#clear");
     const checkbox = page.locator("#chinese");

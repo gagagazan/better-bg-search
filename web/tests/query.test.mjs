@@ -1060,7 +1060,7 @@ test("edition details list each language once and keep short lists inline", () =
   const render = editionLanguages => details({id:1,name:"Test",pack:0,editionLanguages},terms,[])
     .match(/class="credit-row edition-row"><dt>版本语言<\/dt><dd>(.*?)<\/dd>/)[1];
   assert.equal(render([]),"未知");
-  assert.equal(render(["中文"]),"中文");
-  assert.equal(render(["中文","英语","日语"]),"中文、英语、日语");
+  assert.equal(render(["中文"]),"<bdi>中文</bdi>");
+  assert.equal(render(["中文","英语","日语"]).replaceAll(/<\/?bdi>/g,""),"中文、英语、日语");
   assert.doesNotMatch(render(a.editionLanguages),/单语|多语/);
 });

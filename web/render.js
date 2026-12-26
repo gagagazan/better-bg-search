@@ -191,11 +191,11 @@ function metrics(row, pane = false) {
 
 function editionInfo(languages) {
   if (!languages) return "";
-  const names = languages.map(escape);
-  const all = names.join("、");
-  const value = names.length <= 3 ? all || "未知" :
-    '<details><summary><span>'+names.slice(0,3).join("、")+" 等 "+names.length+" 种</span>" +
-    "<span>"+all+"</span></summary></details>";
+  const list = names => names.map((name,i) =>
+    "<bdi>"+escape(name)+(i < names.length-1 ? "、" : "")+"</bdi>").join("");
+  const value = languages.length <= 3 ? list(languages) || "未知" :
+    '<details><summary><span>'+list(languages.slice(0,3))+"<strong>另 "+(languages.length-3)+" 种</strong></span>" +
+    "<span>"+list(languages)+"<strong>收起</strong></span></summary></details>";
   return '<div class="credit-row edition-row"><dt>版本语言</dt><dd>'+value+'</dd></div>';
 }
 
