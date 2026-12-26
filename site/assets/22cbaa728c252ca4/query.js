@@ -69,7 +69,38 @@ export function simplifiedTitle(text) {
 // Query grammar: adjacent groups are ANDed. | combines alternatives inside a group.
 // A predicate returns true, false or null (unknown). Negation preserves null.
 export const languageLevels = ["无需阅读文字", "少量文字，容易记忆", "需要翻译对照表或贴条", "需要大量汉化", "不懂该语言无法游玩"];
+// BGG labels identify recorded editions, separately from the language dependence poll.
+const editionNames = {
+  "Crimean Tatar":"克里米亚鞑靼语", Chinese:"中文", English:"英语", Japanese:"日语", German:"德语", French:"法语", Spanish:"西班牙语",
+  Italian:"意大利语", Dutch:"荷兰语", Polish:"波兰语", Portuguese:"葡萄牙语", Russian:"俄语",
+  Swedish:"瑞典语", Korean:"韩语", Czech:"捷克语", Hungarian:"匈牙利语", Finnish:"芬兰语",
+  Danish:"丹麦语", Norwegian:"挪威语", Greek:"希腊语", Ukrainian:"乌克兰语", Slovak:"斯洛伐克语",
+  Romanian:"罗马尼亚语", Estonian:"爱沙尼亚语", Lithuanian:"立陶宛语", Catalan:"加泰罗尼亚语",
+  Serbian:"塞尔维亚语", Turkish:"土耳其语", Thai:"泰语", Bulgarian:"保加利亚语", Persian:"波斯语",
+  Latvian:"拉脱维亚语", Galician:"加利西亚语", Basque:"巴斯克语", Vietnamese:"越南语",
+  Slovenian:"斯洛文尼亚语", Croatian:"克罗地亚语", Hebrew:"希伯来语", Afrikaans:"南非荷兰语",
+  Icelandic:"冰岛语", Arabic:"阿拉伯语", Malay:"马来语", Bosnian:"波斯尼亚语", Welsh:"威尔士语",
+  Romansh:"罗曼什语", Belarusian:"白俄罗斯语", Indonesian:"印度尼西亚语", Macedonian:"马其顿语",
+  Esperanto:"世界语", Filipino:"菲律宾语", Latin:"拉丁语", "Northern Sami":"北萨米语",
+  Faroese:"法罗语", Albanian:"阿尔巴尼亚语", Hindi:"印地语", Irish:"爱尔兰语",
+  Luxembourgish:"卢森堡语", Maltese:"马耳他语", "Sign Languages":"手语", Breton:"布列塔尼语",
+  Azerbaijani:"阿塞拜疆语", "Scottish Gaelic":"苏格兰盖尔语", Burmese:"缅甸语", Dhivehi:"迪维希语",
+  Tamil:"泰米尔语", Sardinian:"撒丁语", Georgian:"格鲁吉亚语", Armenian:"亚美尼亚语",
+  Mapudungun:"马普切语", "Salishan languages":"萨利希语系", "Western Frisian":"西弗里斯兰语",
+  Cherokee:"切罗基语", Bengali:"孟加拉语", "American Sign Language":"美国手语",
+  Swahili:"斯瓦希里语", Urdu:"乌尔都语", Maori:"毛利语",
+};
+const editionLabels = new Map(Object.entries(editionNames).map(([key,label])=>[key.toLowerCase(),label]));
+const editionAliases = {zh:"中文",en:"英语",ja:"日语",ko:"韩语",de:"德语",fr:"法语",es:"西班牙语",
+  it:"意大利语",ru:"俄语",pt:"葡萄牙语",英文:"英语",日文:"日语",韩文:"韩语",德文:"德语",法文:"法语"};
+export function editionLabel(value) {
+  const name = fold(value.replace(/^"(.*)"$/, "$1"));
+  if (Object.prototype.hasOwnProperty.call(editionAliases,name)) return editionAliases[name];
+  return editionLabels.get(name) ?? name;
+}
+const editionFields = {lang:"版本语言",mono:"单语",multi:"多语"};
 const fields = {
+  lang:"版本语言|出版语言", mono:"单语|单语版", multi:"多语|多语版",
   age:"厂商年龄|官方年龄|厂商建议年龄", rage:"玩家年龄|玩家建议年龄|推荐年龄", ld:"语言依赖|语言依赖度",
   id: "编号|bggid", rank: "排名|排行|bgg排名|r", year: "年份|年|出版年份|y",
   average: "评分|均分|bgg评分|bgg|score|rating|s", geek: "贝叶斯评分|极客评分|geekrating|bayesaverage|g",
@@ -116,27 +147,20 @@ const digit = /[0-9０-９]/;
 const halfWidth = c => String.fromCharCode(c.charCodeAt(0) - 0xfee0);
 const plain = (c, i, text) => {
   if (c === "。") return digit.test(text[i-1]) && digit.test(text[i+1]) ? "." : c;
-  if (quotes.test(c) || c === "《" || c === "》") return '"';
+  if (quotes.test(c)) return '"';
   return symbols[c] ?? halfWidth(c);
 };
 
+const timeUnit = /(分|分钟|min|m)$/i;
+const dimensionUnit = /(cm|厘米)$/i;
+const numeric = /^-?(?:\d+\.?\d*|\.\d+)$/;
+
 // Shared by typed input, pasted text, shared links and the worker. Quoted
-// names stay literal. 《 and 》 also occur on Chinese keyboards for < and >.
+// names stay literal. Chinese keyboard brackets always mean comparison operators.
 export function normalizeSyntax(text) {
-  let quoted = false, title = false;
+  let quoted = false;
   return text.replace(marked, (c, i) => {
-    if (c === "《" && !quoted && (!i || /[\s(（:：!！|｜，、；]/.test(text[i-1]))) {
-      const previous = text.slice(0, i).trimEnd().match(/[a-zＡ-Ｚａ-ｚ\p{Script=Han}]+$/iu);
-      if (previous && keys.has(fold(previous[0]))) return "<";
-      quoted = title = true;
-      // Leave an unfinished title bracket intact until the IME commits its mate.
-      return text.indexOf("》", i + 1) < 0 ? c : '"';
-    }
-    if (title && c === "》") {
-      quoted = title = false;
-      return '"';
-    }
-    if (quotes.test(c) && !title) {
+    if (quotes.test(c)) {
       quoted = !quoted;
       return '"';
     }
@@ -207,7 +231,7 @@ export function creditReference(role,raw) {
 export const personalField = field => keys.get(fold(field)) === "personal";
 
 // Both the UI filters and the parser must recognize the same conditions.
-const compactKeys = {age:"厂商年龄", rage:"玩家年龄", ld:"语言依赖", players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长", minTime:"最短时长",
+const compactKeys = {...editionFields,age:"厂商年龄", rage:"玩家年龄", ld:"语言依赖", players:"人数", recommended:"推荐人数", best:"最佳人数", time:"时长", minTime:"最短时长",
   weight:"重度", mechanic:"机制", category:"类别", expansion:"扩展", personal:"清单"};
 export function filterTerm(raw) {
   const word = raw.replace(/^(ld|rp|bp|p|rec|best|tj|zj)(\d+)$/i, "$1:$2");
@@ -221,6 +245,7 @@ export function filterTerm(raw) {
   if (duration && (duration[1] || duration[3] === "小时" || duration[4]))
     return "时长<=" + (cnNumbers[duration[2]] ?? Number(duration[2])) * (duration[3] === "小时" ? 60 : 1);
   if (/^(扩展包?|expansion)$/i.test(shortcut)) return "扩展:1";
+  if (word === "有中文") return "版本语言:中文";
   if (["排除扩展", "本体", "基础游戏", "非扩展"].includes(shortcut)) return "扩展:0";
   if (/^\d+(?:分(?:钟)?(?:内|以内)|m|min)$/i.test(shortcut)) return "时长<=" + parseInt(word, 10);
   const field = word.match(/^([^:!=<>]+)(!=|>=|<=|==|[:=<>])(.*)$/);
@@ -228,17 +253,22 @@ export function filterTerm(raw) {
   const key = keys.get(fold(field[1]));
   if (!compactKeys[key]) return word;
   const op = field[2] === "=" || field[2] === "==" ? ":" : field[2];
-  const value = key === "time" || key === "minTime" ? field[3].replace(/(分|分钟|min|m)$/i, "") : field[3];
-  return compactKeys[key] + op + value;
+  const value = key === "time" || key === "minTime" ? field[3].replace(timeUnit, "") : field[3];
+  return compactKeys[key] + op + (Object.prototype.hasOwnProperty.call(editionFields,key) ? editionLabel(value) : value);
 }
 
 // "Age:" and "Rage:" also occur in titles such as Blood Rage: Valhalla.
 const titleColon = (key, value) => /^(age|rage|ld)$/i.test(key) &&
   !/^-?\d{1,3}(?:\.\d+)?(?=$|[\s)|])/.test(value);
 
+export function unfinishedField(word) {
+  const field = word.match(/(?:^|[|(])!*([^:!=<>()|"]+)(?:!=|>=|<=|==|[:=<>])$/);
+  return !!field && keys.has(fold(field[1]));
+}
+
 export function compactSpacing(query) {
   return query.split('"').map((part, i) => i % 2 ? part : part
-    .replace(/(^|[\s(|])!\s+(?=\S)/g, "$1!")
+    .replace(/(^|[\s(|])((?:!\s*)+)(?=[^\s!])/g, (_,sep,ops) => sep + ops.replace(/\s/g,""))
     .replace(/(\d)\s+(?=分[钟鐘]?以?[内內]|人(?:\s|$))/g, "$1")
     .replace(/(^|[\s(!|])([^\s():!|]+)\s*:\s*/g, (all, sep, key, offset, text) =>
       keys.has(fold(key)) && !titleColon(key, text.slice(offset + all.length)) ? sep + key + ":" : all)
@@ -270,7 +300,7 @@ function mergePhrase(tokens, spans, start, end) {
 export function joinTagPhrases(tokens, terms, spans) {
   for (let i = 0; i + 1 < tokens.length; i++) {
     if (!/^[a-z/&]/i.test(tokens[i+1])) continue;
-    const word = tokens[i].replace(/^!/, "");
+    const word = tokens[i].replace(/^!+/, "");
     const field = word.match(/^([^:!=<>]+)(?:!=|==|:|=)(.*)$/);
     const head = field && tagField(field[1]) ? field[2] : word;
     if (!/^[a-z]/i.test(head)) continue;
@@ -408,7 +438,7 @@ function combine(parts, isOr) {
   return Object.assign(predicate, {parts, op:isOr ? "or" : "and"});
 }
 
-export function dictionary(terms) {
+export function dictionary(terms, editionLanguages) {
   const lookup = new Map();
   for (const [id, term] of Object.entries(terms)) {
     for (const word of [term.title, term.english, ...term.aliases]) {
@@ -417,7 +447,7 @@ export function dictionary(terms) {
       lookup.get(key).add(Number(id));
     }
   }
-  return {terms, lookup};
+  return {terms, lookup, editions:editionLanguages?.map(editionLabel) ?? null};
 }
 
 function includesPlayer(ranges, count) {
@@ -428,11 +458,11 @@ function includesPlayer(ranges, count) {
   return false;
 }
 
-export function compile(query, {terms, lookup, personal, credits}) {
+export function compile(query, {terms, lookup, personal, credits, editions}) {
   if (query.length > 1024) throw new Error("检索条件太长，请减少条件");
   const {tokens,pendingName,resolvedCredits} = parseCreditQuery(query,terms,credits);
   const active = new Set(), filterGroups = new Set();
-  let at = 0, usesBox = false, usesCredits = false, needsCatalog = false, scope;
+  let at = 0, usesPolls = false, usesBox = false, usesCredits = false, needsCatalog = false, scope;
   const nameTest = (text, original = false) => {
     scope = "catalog";
     const field = original ? "lower" : "search";
@@ -453,7 +483,7 @@ export function compile(query, {terms, lookup, personal, credits}) {
     }), true);
   }
 
-  function atom(word) {
+  function atom(word, negated) {
     if (word.startsWith('"') && word.endsWith('"')) return nameTest(word.slice(1, -1));
     if (word[0] === "@") word = "清单:" + word.slice(1);
     word = bareCredit(word) || filterTerm(word)
@@ -474,6 +504,22 @@ export function compile(query, {terms, lookup, personal, credits}) {
     }
     const op = [":", "=="].includes(match[2]) ? "=" : match[2];
     const value = match[3].replace(/^"(.*)"$/, "$1");
+    if (Object.prototype.hasOwnProperty.call(editionFields,key)) {
+      if (editions == null) throw new Error("这份索引暂未收录版本语言。");
+      if (!["=","!="].includes(op) || !value) throw new Error("请填写版本语言，例如 lang:中文");
+      scope = "catalog";
+      const code = editions.indexOf(value);
+      if (code === -1) throw new Error("未收录版本语言「"+value+"」");
+      // Only a positive Chinese condition is already visible as a checkbox.
+      if (key !== "lang" || value !== "中文" || negated !== (op === "!=")) filterGroups.add("more");
+      return (data,i) => {
+        const groups = data.editionGroups?.[data.editionRows?.[i]];
+        if (!groups?.length) return null;
+        const hit = groups.some(group => (key === "lang" || (key === "mono") === (group.length === 1)) &&
+          group.includes(code));
+        return op === "=" ? hit : !hit;
+      };
+    }
     if (key === "personal" && personal === null)
       throw new Error("只能检索公开目录，不能通过工具查询本机清单。");
     if (!value && key === "personal")
@@ -500,9 +546,9 @@ export function compile(query, {terms, lookup, personal, credits}) {
       return op === "=" ? test : (data, i) => invert(test(data, i));
     }
     const axis = dimensions.indexOf(key);
-    const unitless = axis > 0 ? value.replace(/(cm|厘米)$/i, "") :
+    const unitless = axis > 0 ? value.replace(dimensionUnit, "") :
       key === "time" || key === "minTime" ? value.replace(/(分|分钟|min)$/i, "") : value;
-    if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(unitless)) throw new Error("「" + match[1] + "」需要数字");
+    if (!numeric.test(unitless)) throw new Error("「" + match[1] + "」需要数字");
     const number = Number(unitless);
     const compare = ops[op];
     if (axis > 0) {
@@ -525,6 +571,7 @@ export function compile(query, {terms, lookup, personal, credits}) {
     if (key === "minPlayers" || key === "maxPlayers") filterGroups.add("players");
     if (key === "minTime" || key === "time") filterGroups.add("time");
     if (["ld","age","rage"].includes(key)) {
+      usesPolls = true;
       if (!Number.isSafeInteger(number) || number < 1 || (key === "ld" && number > 5))
         throw new Error(key === "ld" ? "语言依赖请用 1 到 5 档" : "年龄请用正整数");
       filterGroups.add("more");
@@ -538,10 +585,10 @@ export function compile(query, {terms, lookup, personal, credits}) {
     };
   }
 
-  function primary() {
+  function primary(negated = false) {
     const token = tokens[at++];
     if (token === "!") {
-      const test = primary();
+      const test = primary(!negated);
       return Object.assign((data, i, box) => invert(test(data, i, box)), {op:"not", parts:[test]});
     }
     if (token === "(") {
@@ -551,7 +598,7 @@ export function compile(query, {terms, lookup, personal, credits}) {
     }
     if (!token || token === "|" || token === ")") throw new Error("请补全检索条件");
     scope = "detail";
-    const predicate = atom(token);
+    const predicate = atom(token, negated);
     needsCatalog ||= scope === "catalog";
     // Tail gameplay columns are packed independently of the catalog. A zero
     // slot reads as missing, even under negation. Box predicates use the same
@@ -586,6 +633,6 @@ export function compile(query, {terms, lookup, personal, credits}) {
     return verdict;
   }
   if (usesBox) testBox.unboxed = predicate;
-  return {test: usesBox ? testBox : predicate, needsCatalog, usesCredits, pendingName, resolvedCredits, active, filterGroups,
+  return {test: usesBox ? testBox : predicate, needsCatalog, usesPolls, usesCredits, pendingName, resolvedCredits, active, filterGroups,
     matchBox: usesBox ? (data, i) => data.box[i]?.find(box => predicate(data, i, box)) : null};
 }

@@ -116,7 +116,7 @@ function readSheet(doc, strings) {
         throw new Error("第 " + n + " 行有公式或错误，请粘贴为值后再导入。");
       const value = nodes(cell,"v")[0]?.textContent ?? "";
       if (type === "s") {
-        if (!/^\d+$/.test(value) || !Object.hasOwn(strings,value)) throw new Error("第 " + n + " 行文字引用无效。");
+        if (!/^\d+$/.test(value) || !Object.prototype.hasOwnProperty.call(strings,value)) throw new Error("第 " + n + " 行文字引用无效。");
         cells[j] = strings[value];
       } else cells[j] = type === "inlineStr" ? richText(cell) : value;
     }

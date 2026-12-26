@@ -189,9 +189,21 @@ function metrics(row, pane = false) {
       pair("语言依赖度",row.ld ? languageLevels[row.ld-1] : "—") : "");
 }
 
+function editionInfo(languages) {
+  if (!languages) return "";
+  const list = names => names.map((name,i) =>
+    "<bdi>"+escape(name)+(i < names.length-1 ? "、" : "")+"</bdi>").join("");
+  const value = languages.length <= 3 ? list(languages) || "未知" :
+    '<details><summary><span>'+list(languages.slice(0,3))+"<strong>另 "+(languages.length-3)+" 种</strong></span>" +
+    "<span>"+list(languages)+"<strong>收起</strong></span></summary></details>";
+  return '<div class="credit-row edition-row"><dt>版本语言</dt><dd>'+value+'</dd></div>';
+}
+
 function bylines(row) {
-  if (row.pack == null) return "";
-  return `<dl class="bylines"><div hidden data-credits-for="${row.id}" data-credit-pack="${row.pack}"></div></dl>`;
+  const credits = row.pack == null ? "" :
+    `<div hidden data-credits-for="${row.id}" data-credit-pack="${row.pack}"></div>`;
+  const languages = editionInfo(row.editionLanguages);
+  return credits || languages ? `<dl class="bylines">${credits}${languages}</dl>` : "";
 }
 
 function moreInfo(row) {

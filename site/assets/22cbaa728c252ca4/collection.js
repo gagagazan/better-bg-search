@@ -112,7 +112,7 @@ export function checkBoard({id, type, title, groups, description, labels, cloudI
     }
   }
   if (color !== undefined) {
-    if (type !== "list" || typeof color !== "string" || !Object.hasOwn(listPalette,color))
+    if (type !== "list" || typeof color !== "string" || !Object.prototype.hasOwnProperty.call(listPalette,color))
       throw new Error("清单颜色无效。");
     board.color = color;
   }

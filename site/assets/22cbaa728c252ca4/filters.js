@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {languageLevels, compactSpacing, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, creditPart, creditToken, parseCreditQuery, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {languageLevels, compactSpacing, unfinishedField, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, creditPart, creditToken, parseCreditQuery, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -22,14 +22,20 @@ const shortcuts = [
   ["mt>=", "最短时长"], ["o:", "BGG 原名"], ["n:", "名称"], ["id:", "BGG ID"],
 ];
 const inputs = ["人数:", "推荐人数:", "最佳人数:", "最少人数>=", "最多人数<=", "时长<=", "最短时长>=",
-  "排名<=", "评分>=", "评分数>=", "重度<=", "年份>=", "年份<=", "长<=", "宽<=", "高<=", "排除扩展", "有集石", "有详情"];
+  "排名<=", "评分>=", "评分数>=", "重度<=", "年份>=", "年份<=", "长<=", "宽<=", "高<=", "排除扩展", "有中文", "有集石", "有详情"];
 
 function equivalent(raw) {
-  if (/^!(x|exp)$/i.test(raw)) return "!扩展";
-  let negative = raw.startsWith("!");
-  let word = filterTerm(negative ? raw.slice(1) : raw);
+  // Only leading negations affect polarity. A field's != is applied separately.
+  const count = raw.match(/^!+/)?.[0].length ?? 0;
+  const value = raw.slice(count);
+  if (!value) return raw;
+  let negative = count % 2 === 1;
+  if (count && /^(x|exp)$/i.test(value)) return negative ? "!扩展" : "扩展";
+  let word = filterTerm(value);
   word = word.replace(/^(语言依赖|厂商年龄|玩家年龄)(:|<=)(\d+)(?:\.0+)?$/,
     (_, field, op, digits) => field + op + Number(digits));
+  const edition = word.match(/^(版本语言|单语|多语)(:|!=)(.+)$/);
+  if (edition) return (negative !== (edition[2] === "!=") ? "!" : "") + edition[1]+":"+edition[3];
   const mine = word.match(/^(?:@|清单(:|!=))(.+)$/);
   if (mine) return (negative !== (mine[1] === "!=") ? "!@" : "@") + fold(listName(mine[2]));
   const named = word.match(fieldPattern);
@@ -53,14 +59,29 @@ function equivalent(raw) {
 
 // Preserve the spelling of unrelated filters, quoted titles and grouped expressions.
 function standalone(q, terms) {
-  const parts = compactSpacing(normalizeSyntax(q)).match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
+  // Protect unfinished literal text from spacing corrections and filter matching.
+  const source = normalizeSyntax(q);
+  let prefix = source, literal = "";
+  for (const match of source.matchAll(/"[^"]*"|"/g)) {
+    if (match[0].length > 1) continue;
+    literal = source.slice(match.index);
+    prefix = source.slice(0,match.index) + '"';
+    break;
+  }
+  const parts = compactSpacing(prefix).match(/(?:[^\s"]+|"[^"]*(?:"|$))+/g) ?? [];
+  if (literal) parts[parts.length-1] = parts[parts.length-1].slice(0,-1) + literal;
   if (terms) joinTagPhrases(parts, terms);
   let depth = 0;
   return parts.map((raw, i) => {
-    const bare = raw.replace(/"[^"]*"/g, "");
+    const open = literal && i === parts.length-1;
+    const bare = (open ? raw.slice(0,-literal.length) : raw).replace(/"[^"]*"/g, "");
     const grouped = depth || /[()|]/.test(bare) || parts[i-1]?.endsWith("|") || parts[i+1]?.startsWith("|");
     for (const c of bare) depth += c === "(" ? 1 : c === ")" ? -1 : 0;
-    return {raw, key:grouped ? "" : equivalent(raw)};
+    // A separated operator still belongs to the preceding field or group.
+    const operator = /^(?:!=|>=|<=|==|[:=<>])$/.test(raw);
+    const draft = i === parts.length-1 &&
+      (open || operator || depth > 0 || /[|!]$/.test(bare) || unfinishedField(raw));
+    return {raw, draft, key:grouped || operator ? "" : equivalent(raw)};
   });
 }
 
@@ -81,6 +102,12 @@ export function toggleToken(q, word, group = "", force, terms) {
   return toggle(standalone(q, terms), word, group, force);
 }
 
+// Removing a chip must not also clear the opposite condition.
+export function removeCondition(q, word, terms) {
+  const key = equivalent(word);
+  return standalone(q,terms).filter(part => part.key !== key).map(part => part.raw).join(" ");
+}
+
 // Only reuse dictionary identities for the expression that produced them.
 // Incomplete queries have no worker response, but use the same grammar.
 function editableCredits(q,terms,resolved) {
@@ -94,7 +121,7 @@ function editableCredits(q,terms,resolved) {
 }
 
 function trailingDraft({source,fields}) {
-  const last = fields.at(-1);
+  const last = fields[fields.length-1];
   return last && !last.raw && !source.slice(last.to).trim() ? last : null;
 }
 
@@ -164,7 +191,13 @@ function toggle(parts, word, group, force) {
     !(group === "语言依赖" && /^语言依赖(:|<=)[1-5]$/.test(part.key)) &&
     !(group && part.key.startsWith(group) && /^\d+(\.\d+)?$/.test(part.key.slice(group.length))));
   const words = kept.map(part => part.raw);
-  if (force ?? !parts.some(part => part.key === key)) words.push(word);
+  if (force ?? !parts.some(part => part.key === key)) {
+    // Keep the trailing field available for completion. Never insert inside an OR group.
+    const last = kept[kept.length-1];
+    if (!last?.draft) words.push(word);
+    else if (!last.key || /!$/.test(words[words.length-2] || "")) words.unshift(word);
+    else words.splice(words.length-1, 0, word);
+  }
   return words.join(" ");
 }
 
@@ -240,6 +273,12 @@ export function summaries(q, terms, active = []) {
     (result[kind] ??= []).push({raw,label,full,bound});
   }
   for (const {raw,key} of parts) {
+    const edition = key.match(/^(!?)(版本语言|单语|多语):(.+)$/);
+    if (edition) {
+      if (key === "版本语言:中文") continue;
+      add("more",raw,(edition[1] ? "排除" : "") + edition[3] + (edition[2]==="版本语言" ? "版" : " · "+edition[2]));
+      continue;
+    }
     const extra = key.match(/^(!?)(厂商年龄|玩家年龄|语言依赖)(:|<=|>=|<|>|!=)([0-9]+)$/);
     if (extra && (extra[2] !== "语言依赖" || languageLevels[extra[4]-1])) {
       const [,not,name,op,value] = extra;

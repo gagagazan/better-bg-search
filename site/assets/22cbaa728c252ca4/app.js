@@ -142,7 +142,7 @@ export function searchNavigation(getState,orders,defaultOrder) {
 }
 
 import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
-import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, editCredit, toggleToken, unfinishedCredit} from "./filters.js";
+import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, editCredit, toggleToken, removeCondition, unfinishedCredit} from "./filters.js";
 import {creditRoles, personalWord, needsCredits, normalizeSyntax} from "./query.js";
 import {appearance, bookDetail} from "./appearance.js";
 // Only this bridge runs on a fresh search page. The editor, database, image
@@ -838,10 +838,14 @@ function observeCovers() {
   if (hasCovers) for (const button of results.querySelectorAll("[data-pack]:not(.loaded)")) observer.observe(button);
 }
 
+const chinese = $("#chinese");
+if (!chinese) document.querySelectorAll("[data-requires-editions]").forEach(el=>el.remove());
 if (!meta.pollPacks) {
   for (const item of document.querySelectorAll("[data-requires-polls]")) item.remove();
 }
 const filterButtons = document.querySelectorAll("#filters [data-filter]");
+const chipOrder = Array.from(filterButtons,button => button.dataset.filter);
+if (!chipOrder.includes("more")) chipOrder.push("more");
 const compactFilters = matchMedia("(max-width: 960px)");
 compactFilters.addEventListener("change", () => {
   if (current) markFilters(current.filterGroups,current.active);
@@ -865,12 +869,6 @@ function markFilters(groups = [], active = []) {
     const grouped = complex || !items.length;
     const full = grouped ? state.q : items.map(item => item.full).join(" · ");
     const condensed = compactFilters.matches || kind === "more";
-    if (selected && condensed && !grouped) {
-      for (const {raw,full} of items) {
-        const text = kind === "players" && !full.endsWith("人") ? full+" 人" : full;
-        applied.push(`<button data-remove-condition="${escape(raw)}" aria-label="移除 ${escape(text)}">${escape(text)}<span aria-hidden="true">×</span></button>`);
-      }
-    }
     label.textContent = !selected || condensed ? name : grouped ? name+"·组合" : filterLabel(kind,items,false);
     button.title = selected ? name+" · "+full : name;
     button.setAttribute("aria-label",button.title);
@@ -878,17 +876,34 @@ function markFilters(groups = [], active = []) {
     if (selected) button.setAttribute("aria-description","已筛选");
     else button.removeAttribute("aria-description");
   }
+  // Edition chips also exist on snapshots without the poll menu.
+  if (!complex) {
+    for (const kind of chipOrder) {
+      if (!groups.includes(kind) || (!compactFilters.matches && kind !== "more")) continue;
+      for (const {raw,full} of info[kind] || []) {
+        const text = kind === "players" && !full.endsWith("人") ? full+" 人" : full;
+        applied.push(`<button data-remove-condition="${escape(raw)}" aria-label="移除 ${escape(text)}">${escape(text)}<span aria-hidden="true">×</span></button>`);
+      }
+    }
+  }
   const strip = $("#applied");
   strip.hidden = !applied.length;
   strip.innerHTML = applied.join("");
 }
+const shortOrders = {rank:"排名","-rank":"排名↓","-average":"评分↓",average:"评分↑","-votes":"票数↓",
+  "-year":"年份↓",year:"年份↑",time:"时长↑","-time":"时长↓",weight:"重度↑","-weight":"重度↓","-geek":"贝叶斯"};
 function controls() {
   if (input.value !== state.q && !composing) input.value = state.q;
   $("#clear").hidden = !state.q;
   $("#search kbd").hidden = !!state.q;
-  $("#exclude").checked = selectedFilters(state.q, terms).has("!扩展");
+  const selected = selectedFilters(state.q, terms);
+  $("#exclude").checked = selected.has("!扩展");
+  if (chinese) chinese.checked = selected.has("版本语言:中文");
   const label = $("#order span");
-  if (label.textContent !== orders.get(state.sort)) label.textContent = orders.get(state.sort);
+  if (label.textContent !== orders.get(state.sort)) {
+    label.textContent = orders.get(state.sort);
+    label.parentElement.dataset.short = shortOrders[state.sort] || "排序";
+  }
 }
 function send(query) {
   const pending = library.prepareQuery(query.q);
@@ -1278,7 +1293,7 @@ function paint(data) {
   html.removeAttribute("data-wait");
   syncRandom();
   drawHint(data);
-  $("#count").innerHTML = (pending ? "已找到 " : "共 ") + "<b>" + number(count) + "</b> 款";
+  $("#count").innerHTML = (pending ? "<span class=found-label>已找到</span> " : "共 ") + "<b>" + number(count) + "</b> 款";
   if (!pending && state.page !== page) {
     state.page = page;
     navigation.sync();
@@ -1781,6 +1796,7 @@ function showCreditOptions({request,choices,to}) {
 function completeText(browse = false) {
   if (credits.edit || composing || input.selectionStart !== input.selectionEnd || document.activeElement !== input) return hideOptions();
   const choices = suggestions(input.value, terms, input.selectionStart, browse, library.labels, !!urls.credits)
+    .filter(({value}) => chinese || value !== "有中文")
     .filter(({value,browse}) => meta.credits?.publisher || !browse || !/^(pub|publisher|出版社):$/i.test(value))
     .filter(({shortcut}) => meta.pollPacks || !shortcut)
     .filter(({alias}) => !alias || aliasCounts?.[alias.role+alias.id]);
@@ -2055,7 +2071,7 @@ document.addEventListener("click", event => {
   }
   if (data.filter) return showMenu(button);
   if (data.tag || data.credit) return chooseTag(button, false);
-  if (data.removeCondition) return toggleFilter(data.removeCondition);
+  if (data.removeCondition) return update(removeCondition(state.q,data.removeCondition,terms));
   if (data.word) return toggleFilter(data.word, data.group);
   if (data.sort) { state.sort = data.sort; return update(state.q); }
   if (data.hint != null) return choose(+data.hint);
@@ -2086,7 +2102,7 @@ $("#saved").onclick = async () => {
     const [module, db] = await Promise.all([import("./saved-searches.js"), library.storage()]);
     if (!dialog.open || opening !== savedOpening) return;
     module.openSearches(dialog, db, {
-      q:state.q.trim(), sort:state.sort, terms,
+      q:state.q.trim(), sort:state.sort, terms, editionLanguages:meta.editionLanguages,
       apply(search) {
         state.sort = search.sort;
         update(search.q);
@@ -2104,6 +2120,7 @@ $("#home").onclick = event => {
   state.sort = defaultOrder;
   update("");
 };
+if (chinese) chinese.onchange = event => toggleFilter("有中文", "", event.target.checked);
 $("#exclude").onchange = event => toggleFilter("!扩展", "", event.target.checked);
 randomButton.onclick = () => startDraw();
 function showGuide() {
@@ -2197,7 +2214,8 @@ window.addEventListener("resize", () => {
 
 if (!composing && (config.edited || (input.value && document.activeElement === input))) state.q = correctInput();
 if (config.exclude != null) state.q = toggleToken(state.q,"!扩展","",config.exclude,terms);
-if ((!composing && config.edited) || config.exclude != null) state.page = 1;
+if (config.chinese != null) state.q = toggleToken(state.q,"有中文","",config.chinese,terms);
+if ((!composing && config.edited) || config.exclude != null || config.chinese != null) state.page = 1;
 const initialPage = queuedPage ?? (queuedTap === $("#next") ? state.page + 1 : null);
 if (initialPage && !composing) state.page = Math.min(initialPage,Number($("#pages").textContent.replaceAll(",","")));
 submit();

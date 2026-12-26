@@ -5,7 +5,7 @@ import {compile, dictionary} from "./query.js";
 import {escape} from "./render.js";
 
 // Loaded on the first explicit visit. Ordinary queries are never recorded.
-export function openSearches(dialog, db, {q, sort, terms, apply, focus}) {
+export function openSearches(dialog, db, {q, sort, terms, editionLanguages, apply, focus}) {
   if (!document.getElementById("searches-style")) {
     const style = document.createElement("style");
     style.id = "searches-style";
@@ -18,7 +18,7 @@ export function openSearches(dialog, db, {q, sort, terms, apply, focus}) {
   const signal = session.signal;
   let before, editing, action, pending = false, issue = "";
   if (q) {
-    try { compile(q, dictionary(terms)); }
+    try { compile(q, dictionary(terms, editionLanguages)); }
     catch (error) { issue = error.message; }
   }
 
