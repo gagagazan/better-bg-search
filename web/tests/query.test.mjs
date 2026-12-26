@@ -7,22 +7,75 @@ import {dictionary, compile, fold, normalizeSyntax, personalWord} from "../query
 import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken, removeCondition} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
 import {boxInfo, cards, coverage, details, reader, pollBreakdown} from "../render.js";
+import {topics} from "../guides.mjs";
 
 test("the agent guide uses portable links with valid, single-encoded search conditions", () => {
   const file = readFileSync(new URL("../llms.txt",import.meta.url),"utf8");
+  assert.doesNotMatch(file,/localhost|127\.0\.0\.1|192\.168\./);
   const urls = Array.from(file.matchAll(/\]\((\.\/#q=[^)]+)\)/g),m=>new URL(m[1],"https://example.com/bbgs/llms.txt"));
+  const guideDict = dictionary({
+    ...terms,
+    1010:{kind:"category", title:"奇幻", english:"Fantasy", aliases:["幻想"], count:22424},
+    1024:{kind:"category", title:"恐怖", english:"Horror", aliases:[], count:5723},
+    1030:{kind:"category", title:"聚会", english:"Party Game", aliases:["派对"], count:17213},
+    2082:{kind:"mechanic", title:"工人放置", english:"Worker Placement", aliases:["工放","工人派遣"], count:4187},
+  },["Chinese","English","Japanese"]);
   const examples = urls.map(url => {
     assert.equal(url.pathname,"/bbgs/");
     assert.equal(url.search,"");
     const parameters = new URLSearchParams(url.hash.slice(1));
     const q = parameters.get("q"), sort = parameters.get("sort") ?? "rank";
     assert.ok(orders.has(sort));
-    compile(q,dictionary(terms));
+    compile(q,guideDict);
     return [q,sort];
   });
   assert.deepEqual(examples,[
-    ["rp2 60m !x","rank"], ["r<=100","average"], ["p5 (合作|推理)","-year"]
+    ["rp2 60m !x", "rank"],
+    ["bp2 !x", "rank"],
+    ["p2 !x", "rank"],
+    ["minp:2 maxp:2 !x", "rank"],
+    ["rp1 !x", "rank"],
+    ["rp4 !x", "rank"],
+    ["p6 c:聚会 !x", "rank"],
+    ["rage<=8 30m ld<=2 !x", "rank"],
+    ["age<=8 !x", "rank"],
+    ["ld1 !x", "rank"],
+    ["ld<=2 !x", "rank"],
+    ["有中文 rp2 !x", "rank"],
+    ["mono:中文", "rank"],
+    ["!有中文", "rank"],
+    ["lang:日语 !x", "rank"],
+    ["w<=2 45m !x", "rank"],
+    ["w>=3 m:工人放置 !x", "rank"],
+    ["合作 rp2 !x", "rank"],
+    ["合作 !c:恐怖 !x", "rank"],
+    ["c:奇幻 rp2 !x", "rank"],
+    ["p5 (合作|推理)", "-year"],
+    ["w<2 !x", "-geek"],
+    ["s>=7.5 v>=1000 !x", "-geek"],
+    ["v>=1000 s>=8 !x", "rank"],
+    ["y>=2020 s>=8 !x", "rank"],
+    ["y<=2015 !x", "rank"],
+    ["y>=2026 rp2 !x", "-year"],
+    ["mt>=120 w>=3.5 !x", "rank"],
+    ["r<=100 !x", "rank"],
+    ["r<=100", "average"],
+    ["r<=1000 !x", "-votes"],
+    ["rp2 45m !x", "time"],
+    ["n:伯明翰", "rank"],
+    ["\"Ark Nova\"", "rank"],
+    ["o:\"Ark Nova\"", "rank"],
+    ["id:342942", "rank"],
+    ["pub:FFG rp2 !x", "rank"],
+    ["pub:艾赐魔袋 rp2 !x", "rank"],
+    ["d:\"Martin Wallace\" !x", "rank"],
+    ["d:Wallace rp2 !x", "rank"],
   ]);
+  for (const [id,,filter] of topics) {
+    assert.ok(file.includes(`https://bbgs.a-zan.xyz/guides/${id}/ |`),"guide URL missing: "+id);
+    assert.ok(file.includes(`| \`${filter} !x\` |`),"guide filter mismatch: "+id);
+  }
+  assert.ok(file.includes("https://bbgs.a-zan.xyz/guides/ |"));
 });
 
 const terms = {
