@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {editionLabel, languageLevels, compactSpacing, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, creditPart, creditToken, parseCreditQuery, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {languageLevels, compactSpacing, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, creditPart, creditToken, parseCreditQuery, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -22,7 +22,7 @@ const shortcuts = [
   ["mt>=", "最短时长"], ["o:", "BGG 原名"], ["n:", "名称"], ["id:", "BGG ID"],
 ];
 const inputs = ["人数:", "推荐人数:", "最佳人数:", "最少人数>=", "最多人数<=", "时长<=", "最短时长>=",
-  "排名<=", "评分>=", "评分数>=", "重度<=", "年份>=", "年份<=", "长<=", "宽<=", "高<=", "排除扩展", "有集石", "有详情"];
+  "排名<=", "评分>=", "评分数>=", "重度<=", "年份>=", "年份<=", "长<=", "宽<=", "高<=", "排除扩展", "有中文", "有集石", "有详情"];
 
 function equivalent(raw) {
   if (/^!(x|exp)$/i.test(raw)) return "!扩展";
@@ -244,6 +244,7 @@ export function summaries(q, terms, active = []) {
   for (const {raw,key} of parts) {
     const edition = key.match(/^(!?)(版本语言|单语|多语):(.+)$/);
     if (edition) {
+      if (key === "版本语言:中文") continue;
       add("more",raw,(edition[1] ? "排除" : "") + edition[3] + (edition[2]==="版本语言" ? "版" : " · "+edition[2]));
       continue;
     }
@@ -315,31 +316,7 @@ export function rangeSuggestions(text) {
   return options;
 }
 
-// Edit one visible condition. Preserve additional languages, negations and grouped searches.
-export function changeEdition(q, previous, mode, value, terms) {
-  const parts = standalone(q,terms);
-  const old = parts.find(part=>part.key === previous && previous);
-  const word = value ? mode + ":" + value : "";
-  if (old) old.raw = word;
-  else if (word) parts.push({raw:word});
-  return parts.map(p=>p.raw).filter(Boolean).join(" ");
-}
-
-function editionMenu(selected, names) {
-  if (!names?.length) return "";
-  const current = [...selected].find(key=>/^(版本语言|单语|多语):/.test(key)) || "";
-  const [mode,value] = current.split(":");
-  const options = names.map(label=>`<option${label === value ? " selected" : ""}>${escape(label)}</option>`);
-  return `<div class="age-pair edition-pair" data-current="${escape(current)}">
-    <label>版本语言<select data-edition><option value="">不限</option>${options.join("")}</select></label>
-    <label>版本类型<select data-edition-mode${current ? "" : " disabled"}>
-      <option value="版本语言">单语或多语</option>
-      <option value="单语"${mode==="单语"?" selected":""}>仅单语版</option>
-      <option value="多语"${mode==="多语"?" selected":""}>仅多语版</option>
-    </select></label></div>`;
-}
-
-export function menu(kind, state, terms, active, languages, polls = true) {
+export function menu(kind, state, terms, active) {
   if (kind === "sort") return [...orders].map(([key, label]) =>
     '<button class="option" data-sort="' + key + '" aria-pressed="' + (key === state.sort) + '">' +
     label + (key === state.sort ? icon("check") : "") + '</button>').join("");
@@ -347,8 +324,6 @@ export function menu(kind, state, terms, active, languages, polls = true) {
     '<button class="option" data-remove-condition="'+escape(raw)+'">移除 '+escape(full)+' ×</button>').join("");
   if (kind === "more") {
     const selected = selectedFilters(state.q, terms);
-    const editions = editionMenu(selected,languages);
-    if (!polls) return '<div class="level-head"><h3>出版版本</h3><button class="close-filter" aria-label="关闭筛选" data-close-filter>'+icon("close")+'</button></div>'+editions;
     const exact = [...selected].some(key => /^语言依赖:[1-5]$/.test(key));
     const modes = [["<=","至多"],[":","仅此档"]].map(([op,label]) =>
       `<button data-mode="${escape(op)}" aria-pressed="${exact === (op === ":")}">${label}</button>`);
@@ -368,7 +343,7 @@ export function menu(kind, state, terms, active, languages, polls = true) {
     return `<div class="level-head"><h3>语言依赖度</h3>
       <div role="group" aria-label="语言匹配方式">${modes.join("")}</div>
       <button class="close-filter" aria-label="关闭筛选" data-close-filter>${icon("close")}</button></div>
-      <div class="level-choice">${rows.join("")}</div><div class="age-pair">${ages.join("")}</div>${editions}`;
+      <div class="level-choice">${rows.join("")}</div><div class="age-pair">${ages.join("")}</div>`;
   }
   if (kind in groups) return remove + choices(kind, selectedFilters(state.q, terms));
   return remove + '<input id="find-tag" type="search" autocomplete="off" aria-label="查找标签" placeholder="查找' +
@@ -407,7 +382,7 @@ function fragment(text, caret, terms) {
   // Also accept "机制 ： 工" (the query parser permits spaces around a colon).
   if (from && /\s/.test(text[from - 1])) {
     const before = text.slice(0, from).match(/([^\s():!|=<>"]+)\s*:\s+$/);
-    if (before && (/^(lang|mono|multi|版本语言|出版语言|单语版?|多语版?)$/i.test(fold(before[1])) || tagField(before[1]) || personalField(before[1]) || creditField(before[1]))) {
+    if (before && (tagField(before[1]) || personalField(before[1]) || creditField(before[1]))) {
       from -= before[0].length;
       word = before[1] + ":" + word;
     }
@@ -449,16 +424,9 @@ class PersonalChoice {
   get hint() { return "清单 · " + number(this.entry.count) + " 款"; }
 }
 
-export function suggestions(text, terms, caret = text.length, browse = false, personal = [], withCredits = false, extendName = true, languages = []) {
+export function suggestions(text, terms, caret = text.length, browse = false, personal = [], withCredits = false, extendName = true) {
   let {from, to, word} = fragment(text, caret, terms);
   const normalized = fold(word);
-  const edition = normalized.match(/^(lang|mono|multi|版本语言|出版语言|单语版?|多语版?)[:：](.*)$/);
-  if (edition) {
-    const field = filterTerm(edition[1]+":").slice(0,-1);
-    const needle = editionLabel(edition[2]);
-    return languages.filter(name=>editionLabel(name).startsWith(needle) || name.toLowerCase().startsWith(edition[2]))
-      .map(name=>({from,to,value:field+":"+editionLabel(name),display:editionLabel(name),hint:field+" · "+name}));
-  }
   const age = normalized.match(/^([1-9][0-9]?)岁$/);
   if (age || normalized === "年龄") return ["厂商","玩家"].map((label,i) => ({
     from,to,value:label+"年龄<="+(age?.[1] || ""),hint:label+"建议年龄 ≤ "+(age ? age[1]+" 岁" : "…"),

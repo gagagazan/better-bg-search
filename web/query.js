@@ -187,6 +187,7 @@ export function filterTerm(raw) {
   if (duration && (duration[1] || duration[3] === "小时" || duration[4]))
     return "时长<=" + (cnNumbers[duration[2]] ?? Number(duration[2])) * (duration[3] === "小时" ? 60 : 1);
   if (/^(扩展包?|expansion)$/i.test(shortcut)) return "扩展:1";
+  if (word === "有中文") return "版本语言:中文";
   if (["排除扩展", "本体", "基础游戏", "非扩展"].includes(shortcut)) return "扩展:0";
   if (/^\d+(?:分(?:钟)?(?:内|以内)|m|min)$/i.test(shortcut)) return "时长<=" + parseInt(word, 10);
   const field = word.match(/^([^:!=<>]+)(!=|>=|<=|==|[:=<>])(.*)$/);
@@ -445,7 +446,7 @@ export function compile(query, {terms, lookup, personal, credits, editions}) {
       if (!["=","!="].includes(op) || !value) throw new Error("请填写版本语言，例如 lang:中文");
       const code = editions?.indexOf(value);
       if (code === -1) throw new Error("未收录版本语言「"+value+"」");
-      filterGroups.add("more");
+      if (key !== "lang" || value !== "中文") filterGroups.add("more");
       return (data,i) => {
         const groups = data.editionGroups?.[data.editionRows?.[i]];
         if (!groups?.length) return null;

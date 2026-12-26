@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {Search} from "../engine.js";
 import {packPollColumns} from "../build.mjs";
 import {dictionary, compile, fold, normalizeSyntax, personalWord} from "../query.js";
-import {changeEdition, changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
+import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagWord, toggleTag, toggleToken} from "../filters.js";
 import {simplified, simplifiedTitle} from "../han.js";
 import {boxInfo, cards, coverage, details, reader, pollBreakdown} from "../render.js";
 
@@ -1025,7 +1025,7 @@ test("edition languages distinguish joint and separate editions and preserve unk
     extra[key] = [null];
   index.complete({...rest,extra});
   const ids = q=>index.page({q}).rows.map(row=>row.id);
-  for (const q of ["lang:zh","版本語言：中文","出版语言:Chinese","lang=中文"])
+  for (const q of ["有中文","lang:zh","版本語言：中文","出版语言:Chinese","lang=中文"])
     assert.deepEqual(ids(q),[20,21,25]);
   assert.deepEqual(ids("单语:中文"),[20,25]);
   assert.deepEqual(ids("multi:中文"),[21,25]);
@@ -1040,11 +1040,12 @@ test("edition languages distinguish joint and separate editions and preserve unk
   assert.throws(()=>new Search({...source,editionRows:[1,2,3,9]},info,terms),/版本语言索引/);
 });
 
-test("edition menus edit a single condition and respect exclusions and grouped alternatives", () => {
-  const q = 'lang:zh !lang:日语 (单语:中文|多语:英语) "lang:中文"';
-  assert.equal(changeEdition(q,"版本语言:中文","多语","德语",terms),q.replace("lang:zh","多语:德语"));
-  assert.equal(changeEdition(q,"版本语言:中文","单语","",terms),q.slice(8));
-  assert.equal(summaries("!mono:zh",terms,[]).more[0].full,"排除中文 · 单语");
-  assert.equal(suggestions("lang:Chin",terms,9,false,[],false,true,["Chinese"])[0].value,"版本语言:中文");
+test("有中文 toggles the same condition as older links without editing groups or quoted titles", () => {
+  const q = 'lang:zh !lang:日语 (单语:中文|多语:英语) "有中文"';
+  assert.equal(toggleToken(q,"有中文","",false,terms),q.slice(8));
+  assert.equal(toggleToken("rp2 !有中文","有中文","",true,terms),"rp2 有中文");
+  assert.ok(selectedFilters("有中文").has("版本语言:中文"));
+  assert.ok(!selectedFilters('(有中文|rp2) "有中文"').has("版本语言:中文"));
+  assert.ok(suggestions("有中",terms).some(x=>x.value==="有中文"));
   assert.doesNotMatch(menu("more",{q:""},terms,[]),/data-edition/);
 });

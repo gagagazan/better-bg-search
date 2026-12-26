@@ -23,6 +23,19 @@ const server = await serve("dist");
 const base = "http://127.0.0.1:"+server.address().port+"/";
 const browser = await uiBrowser();
 try {
+  // A tap on the static shell must survive initialization of the search module.
+  const cold = await browser.newPage({viewport:{width:320,height:680},hasTouch:true});
+  const gate = Promise.withResolvers();
+  await cold.route(url=>url.origin!==base.slice(0,-1),route=>route.abort());
+  await cold.route(/\/app\.js$/,async route=>{ await gate.promise; await route.continue(); });
+  await cold.goto(base,{waitUntil:"commit"});
+  await cold.tap('label:has(#chinese)');
+  await cold.tap('label:has(#exclude)');
+  gate.resolve();
+  await cold.waitForFunction(()=>document.querySelector("#query").value==="!扩展 有中文");
+  assert.ok(await cold.isChecked("#chinese") && await cold.isChecked("#exclude"));
+  await cold.close();
+  console.log("首屏脚本未就绪时两项勾选均保留");
   for (const [variant,width] of [["A",390],["B",320],["C",1280],["D",1280],["E",390]]) {
     const page = await browser.newPage({viewport:{width,height:760},hasTouch:width<500});
     page.setDefaultTimeout(10000);
@@ -38,29 +51,47 @@ try {
     assert.ok(await edition.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     if (variant!=="D") await page.click("#detail .close");
     await page.click("#clear");
-    await page.click('[data-filter="more"]');
-    const select = page.locator("[data-edition]");
-    await select.selectOption({label:"中文"});
+    const checkbox = page.locator("#chinese");
+    await checkbox.check();
+    assert.equal(await page.inputValue("#query"),"有中文");
+    assert.equal(await page.locator("#applied:visible").count(),0);
     async function verify(count) {
       await page.waitForFunction(n=>document.querySelector("#count b")?.innerText===n &&
         document.querySelector("#results").ariaBusy==="false",count.toLocaleString("en-US"));
       assert.equal(+await page.getAttribute("#results","data-unknown"),totals.unknown);
     }
     await verify(totals.all);
-    for (const [mode,count] of [["单语",totals.single],["多语",totals.multi]]) {
-      await page.selectOption("[data-edition-mode]",mode);
-      await verify(count);
-      assert.equal(await page.inputValue("#query"),mode+":中文");
-    }
-    await page.keyboard.press("Escape");
-    await page.reload();
-    await verify(totals.multi);
-    await page.click('[aria-label="移除 中文 · 多语"]');
-    await page.fill("#query","lang:Chin");
-    await page.locator('#suggestions [role=option]').filter({hasText:"中文"}).first().click();
+    await page.check("#exclude");
+    assert.equal(await page.inputValue("#query"),"有中文 !扩展");
+    await checkbox.uncheck();
+    assert.equal(await page.inputValue("#query"),"!扩展");
+    await page.uncheck("#exclude");
+    await page.fill("#query","有中");
+    await page.locator('#suggestions [role=option]').filter({hasText:"有中文"}).first().click();
     await verify(totals.all);
+    assert.ok(await checkbox.isChecked());
+    await page.reload();
+    await verify(totals.all);
+    assert.ok(await checkbox.isChecked());
+    await page.goto(base+"?variant="+variant+"#q=lang:zh");
+    await verify(totals.all);
+    await checkbox.uncheck();
+    assert.equal(await page.inputValue("#query"),"");
+    await page.waitForFunction(n=>document.querySelector("#count b")?.innerText===n,meta.total.toLocaleString("en-US"));
+    for (const w of [320,360,390,401,430,768,901,1024,1200,1280]) {
+      await page.setViewportSize({width:w,height:760});
+      const sizes = await page.evaluate(async()=>{
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        return [".criteria","#filters",".summary","#count","#order"].map(sel=>{
+          const el=document.querySelector(sel);
+          return [sel,el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight];
+        });
+      });
+      assert.ok(sizes.every(([,x,y])=>x<=1 && y<=1),variant+" "+w+" "+JSON.stringify(sizes));
+    }
+    await page.setViewportSize({width,height:760});
     await page.click("#help"); await page.click("#codes-tab");
-    await page.click('[data-requires-editions] code:text("lang:中文")');
+    await page.click('[data-requires-editions] code:text("有中文")');
     await verify(totals.all);
     assert.deepEqual(errors,[]);
     console.log(variant,width,"详情、筛选、分享链接、删除、补全、帮助通过");

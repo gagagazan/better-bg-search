@@ -126,10 +126,11 @@
             <button data-requires-polls data-filter="more" aria-expanded="false" aria-controls="popup"><svg class="icon" viewBox="0 0 20 20" fill="currentColor"><circle cx="4" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg>更多<svg class="icon arrow"><use href="#i-down"/></svg></button>
           </div>
           <label class="exclude"><input type="checkbox" id="exclude">排除扩展</label>
+          {{chinese}}
         </div>
         <div class="summary">
           <button id="count" title="查看数据范围" aria-haspopup="dialog" aria-controls="coverage" aria-live="polite">共 <b>{{count}}</b> 款</button>
-          <button id="order" data-filter="sort" aria-label="切换排序"><span>BGG 排名</span><svg class="icon arrow"><use href="#i-down"/></svg></button>
+          <button id="order" data-short="排名" data-filter="sort" aria-label="切换排序"><span>BGG 排名</span><svg class="icon arrow"><use href="#i-down"/></svg></button>
         </div>
       </div>
     </div>
@@ -167,7 +168,7 @@
       function edit(event) {
         reset();
         if (event.target.id === "query") config.edited = true;
-        if (event.target.id === "exclude") config.exclude = event.target.checked;
+        if (event.target.id === "exclude" || event.target.id === "chinese") config[event.target.id] = event.target.checked;
       }
       function composition(event) {
         config.composing = event.type === "compositionstart";
@@ -271,7 +272,7 @@
           <button data-example><code>rp2</code><span>推荐人数:2</span><small>玩家推荐双人</small></button>
           <button data-requires-polls data-example><code>age&lt;=8</code><span>厂商年龄≤8</span><small class="input-hint">输入「8岁」选来源</small></button>
           <button data-requires-polls data-example><code>rage&lt;=8</code><span>玩家年龄≤8</span><small>玩家建议年龄</small></button>
-          <button data-requires-editions data-example><code>lang:中文</code><span>版本语言:中文</span><small>含多语版，不分简繁</small></button>
+          <button data-requires-editions data-example><code>有中文</code><span>有中文版本</span><small>含多语版，不分简繁</small></button>
           <button data-requires-polls data-example><code>ld&lt;=2</code><span>至多少量文字</span><small class="input-hint">输入「语」看五档</small></button>
           <button data-example><code>bp2</code><span>最佳人数:2</span><small>玩家票选最佳</small></button>
           <button data-example><code>60m</code><span>最长时长≤60</span><small>等同于 t≤60</small></button>
@@ -284,8 +285,6 @@
         <details>
           <summary>更多条件</summary>
           <div class="quick-list">
-            <button data-requires-editions data-example><code>单语:中文</code><span>有中文单语版</span><small>按版本记录判断</small></button>
-            <button data-requires-editions data-example><code>多语:中文</code><span>有含中文的多语版</span><small>出版社按游戏筛选</small></button>
             <button data-example><code>t&lt;=90</code><span>最长时长≤90</span><small>时长上限（分钟）</small></button>
             <button data-example><code>mt&gt;=15</code><span>最短时长≥15</span><small>时长下限（分钟）</small></button>
             <button data-example><code>minp:2</code><span>最少人数:2</span></button>
