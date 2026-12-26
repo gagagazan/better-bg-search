@@ -1215,3 +1215,19 @@ test("a negated expansion before a title still accepts legacy numeric comparison
     }
   }
 });
+
+test("numeric expansion comparisons stop at Chinese separators and later comparisons", () => {
+  for (const prefix of ["!x","! x","！ ｘ","!扩展","! 扩展"]) {
+    for (const sep of [" ","，","、","；","　"]) {
+      for (const [suffix,expected] of [["rp2","rp2"],["评分》7","评分>7"],["评分 》＝ ７","评分>=7"]]) {
+        const query = prefix+" 《1"+sep+suffix;
+        assert.deepEqual(find(query),find("!x<1 "+expected),query);
+      }
+    }
+    for (const title of ["7","1984","1984 版","1，2","7 评分"]) {
+      const edited = toggleToken(prefix+" 《"+title,"有中文","",true,terms);
+      assert.ok(edited.endsWith(" 有中文 《"+title),edited);
+      assert.ok(normalizeSyntax(edited+"》").endsWith(' 有中文 "'+title+'"'),edited);
+    }
+  }
+});

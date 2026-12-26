@@ -86,6 +86,19 @@ const plain = (c, i, text) => {
   return symbols[c] ?? halfWidth(c);
 };
 
+// After !x, 《 can start a title or stand for < in a legacy query.
+// Preserve unfinished numeric titles during editing. A later 评分》7 has
+// its own comparison operator, not a closing bracket for the earlier number.
+function expansionComparison(tail, editing) {
+  const explicit = /^\s*[=＝]/.test(tail);
+  if (!explicit && !/^\s*[-0-9０-９.．]+(?:$|[\s)|）｜丨，、；])/.test(tail)) return false;
+  const bracket = tail.match(/[《》]/);
+  if (bracket?.[0] !== "》") return explicit || !editing;
+  const before = tail.slice(0,bracket.index).trimEnd().match(/[a-zＡ-Ｚａ-ｚ\p{Script=Han}]+$/iu);
+  return !!before && keys.has(fold(before[0])) &&
+    /^\s*[=＝]?\s*[-0-9０-９.．]/.test(tail.slice(bracket.index+1));
+}
+
 // Shared by typed input, pasted text, shared links and the worker. Quoted
 // names stay literal. 《 and 》 also occur on Chinese keyboards for < and >.
 export function normalizeSyntax(text, {editing = false} = {}) {
@@ -97,12 +110,7 @@ export function normalizeSyntax(text, {editing = false} = {}) {
       if (field) {
         const exclusion = field === "expansion" && /[!！]\s*$/.test(text.slice(0,previous.index));
         if (!exclusion) return "<";
-        // !x can stand alone before a title, or be the field in an old comparison.
-        // Do not rewrite the start of 《1984》 while the user is still typing.
-        const tail = text.slice(i+1);
-        const comparison = /^\s*[=＝]/.test(tail) ||
-          (!editing && /^\s*[-0-9０-９.．]+(?:$|[\s)|）｜])/.test(tail));
-        if (comparison && tail.match(/[《》]/)?.[0] !== "》") return "<";
+        if (expansionComparison(text.slice(i+1),editing)) return "<";
       }
       quoted = title = true;
       // Leave an unfinished title bracket intact until the IME commits its mate.
