@@ -1249,6 +1249,17 @@ test("legacy comparisons accept units only for the matching numeric field", () =
   }
 });
 
+test("logical operators before a duration field distinguish comparisons from titles", () => {
+  for (const suffix of ["!t》 60m","(t》 60m | rp2)","|t》 60m","| t》 60m","!!t》 60m",
+    "( !t》 60m | rp2)","((t》 60m))","！ｔ》 ６０ｍ","｜ｔ》 ６０ｍ","（ 时长》 60min ）"]) {
+    const raw = "!x 《1 "+suffix;
+    const canonical = normalizeSyntax("!x <1 "+suffix.replace("》",">"));
+    assert.equal(normalizeSyntax(raw),canonical);
+    assert.equal(normalizeSyntax(raw,{editing:true}),canonical);
+    assert.deepEqual(find(raw),find(canonical),raw);
+  }
+});
+
 test("a separated duration after a numeric title fragment is a standalone filter", () => {
   for (const title of ["3 Time","1 T","2 最短时长"]) {
     for (const sep of [" ","　","，","、","；"]) {

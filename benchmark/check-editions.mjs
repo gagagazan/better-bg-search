@@ -242,6 +242,16 @@ try {
         assert.equal(+await page.getAttribute("#results","data-unknown"),expected.unknown);
         console.log(original,expected.count);
       }
+      async function verifyLinkAndInput(raw,canonical) {
+        await page.goto(base+"?variant="+variant+"#q="+encodeURIComponent(raw));
+        await page.waitForFunction(q=>document.querySelector("#query").value===q,canonical);
+        await verifyQuery(canonical);
+        await page.fill("#query",raw);
+        await verifyQuery(canonical);
+      }
+      for (const suffix of ["!t》 60m","(t》 60m | rp2)","|t》 60m"]) {
+        await verifyLinkAndInput("!x 《1 "+suffix,"!x <1 "+suffix.replace("》",">"));
+      }
       for (const original of ["!x 《1 rp2","! x 《1，rp2"]) {
         await page.fill("#query",original);
         await checkbox.check();
@@ -251,13 +261,7 @@ try {
         await verifyQuery("!x<1 rp2");
       }
       for (const title of ["5 Score","3 Secrets: Crime Time","3 Time","1 T"]) {
-        const raw = "!x 《"+title+"》 60m";
-        await page.goto(base+"?variant="+variant+"#q="+encodeURIComponent(raw));
-        const canonical = '!x "'+title+'" 60m';
-        await page.waitForFunction(q=>document.querySelector("#query").value===q,canonical);
-        await verifyQuery(canonical);
-        await page.fill("#query",raw);
-        await verifyQuery(canonical);
+        await verifyLinkAndInput("!x 《"+title+"》 60m",'!x "'+title+'" 60m');
       }
       await page.fill("#query","!x ");
       for (const c of "《1984》") await page.keyboard.insertText(c);

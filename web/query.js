@@ -110,16 +110,18 @@ function expansionComparison(tail, editing) {
     const field = rest.match(/(?:^|[\s(!|])([^\s()|!:=<>]+)$/);
     const key = field && keys.get(fold(field[1]));
     if (!key) return false;
+    // Keep the delimiter captured with the field: !t, (t and |t are expressions.
+    const prefix = rest.slice(0,-field[1].length);
     const after = tail.slice(bracket.index+1).replace(marked,plain);
     const operand = compactSpacing(after).trim();
     // 《3 Time》 60m can be a title fragment and a separate shortcut.
     // Attached units, explicit <= and earlier filters still mark comparisons.
-    if (!number[1] && !field.index && /^\s/.test(after) && startsFilter(operand)) return false;
+    if (!number[1] && !prefix && /^\s/.test(after) && startsFilter(operand)) return false;
     const value = operand.replace(/^=?\s*/,"").split(/[\s)|]/,1)[0];
     if (numeric.test(value)) return !/^\S+\s+(?:分钟|分鐘|人)(?:$|\s)/.test(operand);
     // In 《3 Secrets: Crime Time》 60m, Time is part of the title.
     // A filter chain such as 《1 rp2 t》60m still accepts the unit.
-    if (field.index && !startsFilter(rest)) return false;
+    if (!/^[\s(!|]*$/.test(prefix) && !startsFilter(rest)) return false;
     if (key === "time" || key === "minTime") return numeric.test(value.replace(timeUnit,""));
     return dimensions.includes(key) && numeric.test(value.replace(dimensionUnit,""));
   }
