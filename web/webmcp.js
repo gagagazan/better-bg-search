@@ -48,9 +48,9 @@ function validate(value,schema,field = "参数") {
   switch (schema.type) {
     case "object":
       if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
-      for (const key of schema.required) if (!Object.hasOwn(value,key)) throw new Error("请提供 " + key);
+      for (const key of schema.required) if (!Object.prototype.hasOwnProperty.call(value,key)) throw new Error("请提供 " + key);
       for (const key of Object.keys(value)) {
-        if (!Object.hasOwn(schema.properties,key)) invalid();
+        if (!Object.prototype.hasOwnProperty.call(schema.properties,key)) invalid();
         validate(value[key],schema.properties[key],key);
       }
       break;

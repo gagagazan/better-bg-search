@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {uiBrowser} from "./ui-browser.mjs";
+import {Search} from "../web/engine.js";
 import {serve} from "../web/serve.mjs";
 
 const {meta,urls} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
@@ -10,7 +11,8 @@ const zh = meta.editionLanguages.indexOf("Chinese");
 assert.ok(zh >= 0);
 const totals = {all:0,single:0,multi:0,unknown:0};
 const rest = part("rest");
-const tail = rest.editionRows ? rest : urls["rest-extra"] ? part("rest-extra") : rest.extra;
+if (urls["rest-extra"]) rest.extra = part("rest-extra");
+const tail = rest.editionRows ? rest : rest.extra;
 totals.unknown = rest.id.length - (tail?.editionRows.length ?? 0);
 for (const {editionRows,editionGroups} of [part("top"),tail].filter(Boolean)) {
   for (const i of editionRows) {
@@ -22,12 +24,21 @@ for (const {editionRows,editionGroups} of [part("top"),tail].filter(Boolean)) {
   }
 }
 console.log(totals);
+const index = new Search(part("top"),meta,part("terms"));
+index.complete(rest);
 const server = await serve("dist");
 const base = "http://127.0.0.1:"+server.address().port+"/";
 const browser = await uiBrowser();
 try {
   // A tap on the static shell must survive initialization of the search module.
   const cold = await browser.newPage({viewport:{width:320,height:680},hasTouch:true});
+  const startupErrors = [];
+  cold.on("pageerror",e=>startupErrors.push(e.message));
+  await cold.addInitScript(()=>{
+    delete Array.prototype.at;
+    delete Object.hasOwn;
+    window.Worker = class { constructor() { throw new DOMException("Blocked","SecurityError"); } };
+  });
   const gate = Promise.withResolvers();
   await cold.route(url=>url.origin!==base.slice(0,-1),route=>route.abort());
   await cold.route(/\/app\.js$/,async route=>{ await gate.promise; await route.continue(); });
@@ -37,8 +48,26 @@ try {
   gate.resolve();
   await cold.waitForFunction(()=>document.querySelector("#query").value==="!扩展 有中文");
   assert.ok(await cold.isChecked("#chinese") && await cold.isChecked("#exclude"));
+  async function checkCold(query) {
+    assert.equal(await cold.inputValue("#query"),query);
+    await cold.waitForFunction(n=>document.documentElement.dataset.index==="full" &&
+      document.querySelector("#results").ariaBusy==="false" && document.querySelector("#count b")?.innerText===n,
+      index.page({q:query}).count.toLocaleString("en-US"));
+  }
+  await checkCold("!扩展 有中文");
+  await cold.uncheck("#exclude");
+  await checkCold("有中文");
+  await cold.uncheck("#chinese");
+  await cold.fill("#query","rp2");
+  await checkCold("rp2");
+  await cold.check("#chinese");
+  await cold.check("#exclude");
+  await checkCold("rp2 有中文 !扩展");
+  await cold.fill("#query","lang:zh");
+  await checkCold("lang:zh");
+  assert.deepEqual(startupErrors,[]);
   await cold.close();
-  console.log("首屏脚本未就绪时两项勾选均保留");
+  console.log("缺少 Array.at、Object.hasOwn 且禁用 Worker 时，初始化前后勾选和检索通过");
   for (const [variant,width] of [["A",390],["B",320],["C",1280],["D",1280],["E",390]]) {
     const page = await browser.newPage({viewport:{width,height:760},hasTouch:width<500});
     page.setDefaultTimeout(10000);
@@ -53,8 +82,14 @@ try {
         await page.setViewportSize({width:320,height:760});
         await page.goto(base+"?variant="+variant+"#sort=-average",{waitUntil:"domcontentloaded"});
         await page.waitForSelector("#count .found-label",{state:"attached"});
-        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
-          document.querySelector("#order").getBoundingClientRect().right<=innerWidth),variant+" 加载时排序溢出");
+        for (const w of [320,375,400,401,414,425,426,430]) {
+          await page.setViewportSize({width:w,height:760});
+          assert.ok(await page.evaluate(async w=>{
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            return document.documentElement.scrollWidth<=w &&
+              document.querySelector("#order").getBoundingClientRect().right<=w;
+          },w),variant+" "+w+" 加载时排序溢出");
+        }
       } finally { pending.resolve(); }
       await page.waitForSelector("html[data-index=full]",{state:"attached"});
       await page.setViewportSize({width,height:760});
@@ -131,7 +166,7 @@ try {
     assert.equal(await page.inputValue("#query"),"!扩展");
     await page.uncheck("#exclude");
     if (variant==="A") {
-      for (const draft of ["pub:","m:"]) {
+      for (const draft of ["pub:","m:","!",'pub:"Foo Bar']) {
         await page.fill("#query","rp2 "+draft);
         await checkbox.check();
         assert.equal(await page.inputValue("#query"),"rp2 有中文 "+draft);
@@ -139,6 +174,18 @@ try {
         assert.equal(await page.inputValue("#query"),"rp2 有中文 !扩展 "+draft);
         await checkbox.uncheck();
         assert.equal(await page.inputValue("#query"),"rp2 !扩展 "+draft);
+      }
+      await page.fill("#query","rp2 |");
+      await checkbox.check();
+      assert.equal(await page.inputValue("#query"),"有中文 rp2 |");
+      await checkbox.uncheck();
+      assert.equal(await page.inputValue("#query"),"rp2 |");
+      for (const query of ["!有中文","lang!=zh"]) {
+        await page.fill("#query",query);
+        await verify(meta.total-totals.all-totals.unknown);
+        assert.ok(!await checkbox.isChecked());
+        await page.click('#applied [aria-label="移除 排除中文版"]');
+        assert.equal(await page.inputValue("#query"),"");
       }
       for (const query of ["lang:简体中文","有中文"]) {
         await page.fill("#query",query);

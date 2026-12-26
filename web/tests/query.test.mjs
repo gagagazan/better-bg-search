@@ -1107,3 +1107,28 @@ test("checkboxes leave unfinished fields at the end for completion", () => {
   assert.equal(toggleToken("rp2 | pub:","有中文"),"有中文 rp2 | pub:");
   assert.equal(toggleToken('"pub:"',"有中文"),'"pub:" 有中文');
 });
+
+test("a checkbox cannot become the operand of an unfinished expression", () => {
+  for (const q of ['rp2 !','rp2 |','rp2|','rp2 | !','rp2 (','rp2 (bp2 | 60m',
+    'rp2 "partial  title','rp2 pub:"Foo !扩展 有中文','rp2 (pub:"Foo | Bar','rp2 名称:"有中文']) {
+    for (const [word,key] of [["有中文","版本语言:中文"],["!扩展","!扩展"]]) {
+      const next = toggleToken(q,word,"",true,terms);
+      assert.ok(selectedFilters(next,terms).has(key),next);
+      assert.equal(toggleToken(next,word,"",false,terms),q);
+    }
+  }
+  assert.equal(toggleToken("rp2 !","有中文"),"rp2 有中文 !");
+  assert.equal(toggleToken("rp2 |","有中文"),"有中文 rp2 |");
+  assert.equal(toggleToken('rp2 pub:"Foo Bar',"有中文"),'rp2 有中文 pub:"Foo Bar');
+  assert.equal(toggleToken('rp2 "Foo Bar"',"有中文"),'rp2 "Foo Bar" 有中文');
+});
+
+test("only the positive Chinese filter is represented by the checkbox alone", () => {
+  for (const q of ["!有中文","!lang:zh","lang!=zh","版本语言!=中文"]) {
+    assert.ok(compile(q,dictionary(terms,["Chinese"])).filterGroups.has("more"));
+    assert.equal(summaries(q,terms).more[0].label,"排除中文版");
+    assert.equal(toggleToken(q,summaries(q,terms).more[0].raw),"");
+  }
+  for (const q of ["有中文","lang:zh","!lang!=zh"])
+    assert.ok(!compile(q,dictionary(terms,["Chinese"])).filterGroups.has("more"));
+});

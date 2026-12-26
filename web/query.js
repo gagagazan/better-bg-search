@@ -30,7 +30,7 @@ const editionAliases = {zh:"中文",en:"英语",ja:"日语",ko:"韩语",de:"德�
   it:"意大利语",ru:"俄语",pt:"葡萄牙语",英文:"英语",日文:"日语",韩文:"韩语",德文:"德语",法文:"法语"};
 export function editionLabel(value) {
   const name = fold(value.replace(/^"(.*)"$/, "$1"));
-  if (Object.hasOwn(editionAliases,name)) return editionAliases[name];
+  if (Object.prototype.hasOwnProperty.call(editionAliases,name)) return editionAliases[name];
   return editionLabels.get(name) ?? name;
 }
 const editionFields = {lang:"版本语言",mono:"单语",multi:"多语"};
@@ -196,7 +196,7 @@ export function filterTerm(raw) {
   if (!compactKeys[key]) return word;
   const op = field[2] === "=" || field[2] === "==" ? ":" : field[2];
   const value = key === "time" || key === "minTime" ? field[3].replace(/(分|分钟|min|m)$/i, "") : field[3];
-  return compactKeys[key] + op + (Object.hasOwn(editionFields,key) ? editionLabel(value) : value);
+  return compactKeys[key] + op + (Object.prototype.hasOwnProperty.call(editionFields,key) ? editionLabel(value) : value);
 }
 
 // "Age:" and "Rage:" also occur in titles such as Blood Rage: Valhalla.
@@ -425,7 +425,7 @@ export function compile(query, {terms, lookup, personal, credits, editions}) {
     }), true);
   }
 
-  function atom(word) {
+  function atom(word, negated) {
     if (word.startsWith('"') && word.endsWith('"')) return nameTest(word.slice(1, -1));
     if (word[0] === "@") word = "清单:" + word.slice(1);
     word = bareCredit(word) || filterTerm(word)
@@ -446,13 +446,14 @@ export function compile(query, {terms, lookup, personal, credits, editions}) {
     }
     const op = [":", "=="].includes(match[2]) ? "=" : match[2];
     const value = match[3].replace(/^"(.*)"$/, "$1");
-    if (Object.hasOwn(editionFields,key)) {
+    if (Object.prototype.hasOwnProperty.call(editionFields,key)) {
       if (editions == null) throw new Error("这份索引暂未收录版本语言。");
       if (!["=","!="].includes(op) || !value) throw new Error("请填写版本语言，例如 lang:中文");
       scope = "catalog";
       const code = editions.indexOf(value);
       if (code === -1) throw new Error("未收录版本语言「"+value+"」");
-      if (key !== "lang" || value !== "中文") filterGroups.add("more");
+      // Only a positive Chinese condition is already visible as a checkbox.
+      if (key !== "lang" || value !== "中文" || negated !== (op === "!=")) filterGroups.add("more");
       return (data,i) => {
         const groups = data.editionGroups?.[data.editionRows?.[i]];
         if (!groups?.length) return null;
@@ -526,10 +527,10 @@ export function compile(query, {terms, lookup, personal, credits, editions}) {
     };
   }
 
-  function primary() {
+  function primary(negated = false) {
     const token = tokens[at++];
     if (token === "!") {
-      const test = primary();
+      const test = primary(!negated);
       return Object.assign((data, i, box) => invert(test(data, i, box)), {op:"not", parts:[test]});
     }
     if (token === "(") {
@@ -539,7 +540,7 @@ export function compile(query, {terms, lookup, personal, credits, editions}) {
     }
     if (!token || token === "|" || token === ")") throw new Error("请补全检索条件");
     scope = "detail";
-    const predicate = atom(token);
+    const predicate = atom(token, negated);
     needsCatalog ||= scope === "catalog";
     // Tail gameplay columns are packed independently of the catalog. A zero
     // slot reads as missing, even under negation. Box predicates use the same

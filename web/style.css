@@ -877,7 +877,7 @@ div:has(> dt > .player-toggle) {position:relative}
 @media (max-width:900px) {
   #site .criteria:has(#chinese) {grid-template-columns:max-content max-content minmax(0,1fr);column-gap:clamp(10px,3vw,18px)}
 }
-@media (max-width:400px) {
+@media (max-width:425px) {
   .criteria:has(#chinese) #count:has(.found-label)::before {content:"≥"}
   .criteria:has(#chinese) .found-label,
   .criteria:has(#chinese) #order span {display:none}

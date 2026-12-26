@@ -140,7 +140,7 @@ function lines(ctx, title, font, width, limit = Infinity, id) {
       if (fits(row.slice(split).join("") + chars.join(""))) chars.unshift(...row.splice(split));
     }
     const space = row.lastIndexOf(" ");
-    if (space > row.length / 2 && /[a-z0-9]/i.test(chars[0] || "") && /[a-z0-9]/i.test(row.at(-1)))
+    if (space > row.length / 2 && /[a-z0-9]/i.test(chars[0] || "") && /[a-z0-9]/i.test(row[row.length-1]))
       chars.unshift(...row.splice(space + 1));
     rows.push(row.join("").trim());
     while (chars[0] === " ") chars.shift();

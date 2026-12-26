@@ -301,7 +301,7 @@ export function mountLibrary(app) {
         if (!newBoards) return done("已有相同的清单，已跳过");
         await db.save(data,before);
         if (!dialog.open || !save.isConnected) return;
-        const added = data.boards.at(-1);
+        const added = data.boards[data.boards.length-1];
         done("已保存「" + added.title + "」",before);
         if (shared) close(false);
         select(added);
@@ -315,7 +315,7 @@ export function mountLibrary(app) {
   function orderOf(board) {
     if (board?.type !== "list" || board === shared) return "forward";
     const mode = preferences.get(board.id) || local("order-" + board.id);
-    return Object.hasOwn(modes,mode) ? mode : "forward";
+    return Object.prototype.hasOwnProperty.call(modes,mode) ? mode : "forward";
   }
   function ordered(board) {
     return orderedList(board,orderOf(board));

@@ -55,14 +55,17 @@ function equivalent(raw) {
 
 // Preserve the spelling of unrelated filters, quoted titles and grouped expressions.
 function standalone(q, terms) {
-  const parts = compactSpacing(normalizeSyntax(q)).match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
+  // Keep an open quote and its entire suffix together, including spaces and operators.
+  const parts = compactSpacing(normalizeSyntax(q)).match(/(?:[^\s"]+|"[^"]*(?:"|$))+/g) ?? [];
   if (terms) joinTagPhrases(parts, terms);
   let depth = 0;
   return parts.map((raw, i) => {
     const bare = raw.replace(/"[^"]*"/g, "");
     const grouped = depth || /[()|]/.test(bare) || parts[i-1]?.endsWith("|") || parts[i+1]?.startsWith("|");
     for (const c of bare) depth += c === "(" ? 1 : c === ")" ? -1 : 0;
-    return {raw, key:grouped ? "" : equivalent(raw)};
+    const draft = i === parts.length-1 &&
+      (depth > 0 || bare.includes('"') || /[|!]$/.test(bare) || unfinishedField(raw));
+    return {raw, draft, key:grouped ? "" : equivalent(raw)};
   });
 }
 
@@ -96,7 +99,7 @@ function editableCredits(q,terms,resolved) {
 }
 
 function trailingDraft({source,fields}) {
-  const last = fields.at(-1);
+  const last = fields[fields.length-1];
   return last && !last.raw && !source.slice(last.to).trim() ? last : null;
 }
 
@@ -168,8 +171,8 @@ function toggle(parts, word, group, force) {
   const words = kept.map(part => part.raw);
   if (force ?? !parts.some(part => part.key === key)) {
     // Keep the trailing field available for completion. Never insert inside an OR group.
-    const last = kept.at(-1);
-    if (last && unfinishedField(last.raw)) words.splice(last.key ? words.length-1 : 0, 0, word);
+    const last = kept[kept.length-1];
+    if (last?.draft) words.splice(last.key ? words.length-1 : 0, 0, word);
     else words.push(word);
   }
   return words.join(" ");
