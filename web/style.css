@@ -614,6 +614,9 @@ html[data-variant=B] #collection :is(.record,#columns) {padding-right:34px}
 footer {padding-bottom:20px;gap:16px;align-items:center;flex-wrap:wrap}
 .bgg-credit {display:inline-flex;align-items:center;padding:4px 6px;border-radius:3px}
 [data-theme=dark] .bgg-credit {background:#fff}
+@media (max-width:400px) {
+  footer:has(a[href="/guides/"]) .bgg-credit {margin-inline:calc(50% - 74px)}
+}
 .bgg-credit img {display:block;max-width:100%;height:auto}
 #scope {min-height:36px}
 .repo-link svg {width:18px;height:18px}

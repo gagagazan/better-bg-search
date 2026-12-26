@@ -48,7 +48,7 @@ async function session(mobile, agent = false, context) {
   });
   await page.goto(base);
   await page.waitForSelector("html[data-index=full] #results[aria-busy=false]");
-  assert.equal(await page.title(),"BBGS · 更好的桌游检索");
+  assert.equal(await page.title(),"BBGS · 更好的桌游检索｜BGG 中文查询与桌游筛选");
   assert(!requests.some(url => /\/(sheet-actions|list-table|xlsx|table-zip|agent-import)\.js$/.test(url)));
   return {page,requests};
 }

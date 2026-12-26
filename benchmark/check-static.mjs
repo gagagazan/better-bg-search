@@ -68,7 +68,7 @@ try {
   assert.ok(headers.includes("/assets/" + bundle + "/*\n  Cache-Control: public, max-age=31536000, immutable"));
   assert.doesNotMatch(headers,/^\/assets\/\*/m);
   assert.doesNotMatch(await readFile(join(root,"404.html"),"utf8"),/<script/i);
-  assert.deepEqual((await readdir(root)).sort(),["404.html","_headers","assets","index.html","llms.txt","robots.txt","sitemap.xml"]);
+  assert.deepEqual((await readdir(root)).sort(),["404.html","_headers","assets","guides","index.html","llms.txt","robots.txt","sitemap.xml"]);
   assert.ok(html.includes('<link rel="canonical" href="https://example.org/">'));
   const parts = ["top","rest","terms",...(urls["rest-extra"] ? ["rest-extra"] : []),...(meta.boxes ? ["boxes"] : []),
     ...(meta.credits ? ["credits"] : []),...(urls["credits-front"] ? ["credits-front"] : [])].sort();
@@ -103,7 +103,9 @@ try {
   assert.equal(await robots.text(),"User-agent: *\nAllow: /\n\nSitemap: https://example.org/sitemap.xml\n");
   const sitemap = await fetch(origin + "/sitemap.xml");
   assert.match(sitemap.headers.get("content-type"), /^application\/xml/);
-  assert.deepEqual((await sitemap.text()).match(/<loc>.*?<\/loc>/g),["<loc>https://example.org/</loc>"]);
+  const paths = ["","guides/",...(await readdir(join(root,"guides"))).filter(x=>x!=="index.html").map(x=>"guides/"+x+"/")];
+  assert.deepEqual((await sitemap.text()).match(/<loc>.*?<\/loc>/g).sort(),
+    paths.map(path=>"<loc>https://example.org/"+path+"</loc>").sort());
   browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE || undefined});
   const ctx = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,ignoreHTTPSErrors:true});
   ctx.setDefaultTimeout(10000);

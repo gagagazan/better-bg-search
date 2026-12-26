@@ -6,6 +6,7 @@ import {join} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {parseArgs} from "node:util";
 import {brotliCompressSync, constants} from "node:zlib";
+import {structured, writeGuides} from "./guides.mjs";
 import {hash} from "./serve.mjs";
 import {Search, pollColumns} from "./engine.js";
 import {creditAliases, creditHints} from "./query.js";
@@ -345,6 +346,8 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     }
     const config = JSON.stringify({meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
     const blocks = {
+      website: home ? structured({"@type":"WebSite",name:"BBGS · 更好的桌游检索",url:home,inLanguage:"zh-CN"}) : "",
+      guides: home ? '<a href="/guides/">选游指南</a>' : "",
       verification: home === "https://bbgs.a-zan.xyz/" ? `
   <meta name="google-site-verification" content="oY99oZ8-4vEJnV_2-0JSacYPNOqtXjZ-5wM2GypgbEU">
   <meta name="msvalidate.01" content="B1D24F712E01F01A0B8E891540CCE68F">` : "",
@@ -367,11 +370,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       '<p>页面不存在。<a href="/">返回更好的桌游检索</a></p></html>\n');
     if (home) {
       await writeFile(join(site, "robots.txt"), `User-agent: *\nAllow: /\n\nSitemap: ${home}sitemap.xml\n`);
-      await writeFile(join(site, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>${home}</loc></url>
-</urlset>
-`);
+      await writeGuides(site,home,index,meta,await source("guides.css"));
     }
     await writeFile(join(site, "llms.txt"), await source("llms.txt"));
     await writeFile(join(site, "_headers"), headers.replace("{{prefix}}",prefix));

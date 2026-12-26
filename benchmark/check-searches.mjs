@@ -52,7 +52,7 @@ const getName = page => page.locator(".search-use strong").first().textContent()
 try {
   const context = await browser.newContext({viewport:{width:1366,height:768}, reducedMotion:"reduce"});
   const page = await open(context);
-  assert.equal(await page.title(),"BBGS · 更好的桌游检索");
+  assert.equal(await page.title(),"BBGS · 更好的桌游检索｜BGG 中文查询与桌游筛选");
   assert.ok(![...paths].some(p => /\/(saved-searches|vault|collection|library)\.js$/.test(p)));
   await page.click("#scope");
   assert.equal(await page.getAttribute("#privacy-tab","aria-selected"),"true");

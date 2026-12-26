@@ -17,9 +17,12 @@ export async function staticHandler(root, index) {
     for (const entry of await readdir(join(root, dir), {withFileTypes:true})) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (["assets", "data"].includes(entry.name) || dir === "assets" && /^[a-f0-9]{16}$/.test(entry.name)) await walk(path);
+        if ((!dir && ["assets","data","guides"].includes(entry.name)) ||
+            (dir === "guides" && /^[a-z0-9-]+$/.test(entry.name)) ||
+            (dir === "assets" && /^[a-f0-9]{16}$/.test(entry.name))) await walk(path);
         continue;
       }
+      if (dir.startsWith("guides") && entry.name !== "index.html") continue;
       const type = path === "sitemap.xml" ? "application/xml; charset=utf-8"
         : path === "robots.txt" || path === "llms.txt" || /^assets\/[a-f0-9]{16}\/LICENSE\.txt$/.test(path)
         ? "text/plain; charset=utf-8" : types[extname(path)];
@@ -38,7 +41,7 @@ export async function staticHandler(root, index) {
   await walk("");
   return (req, res) => {
     const path = req.url.split("?")[0];
-    const file = files.get(path === "/" ? "/index.html" : path);
+    const file = files.get(path.endsWith("/") ? path+"index.html" : path);
     if (!file || !["GET", "HEAD"].includes(req.method)) return res.writeHead(404).end();
     const accepted = (req.headers["accept-encoding"] || "").toLowerCase().split(/\s*,\s*/);
     const encoding = ["br", "gzip"].find(name => file[name] && accepted.includes(name));
@@ -46,9 +49,9 @@ export async function staticHandler(root, index) {
     res.writeHead(200, {
       "Content-Type": file.type, "Content-Length": body.length,
       "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding",
-      ...(file.type.startsWith("text/html") && files.has("/llms.txt") ?
+      ...((path === "/" || path === "/index.html") && files.has("/llms.txt") ?
         {Link:'<./llms.txt>; rel="describedby"; type="text/plain"'} : {}),
-      "Cache-Control": path === "/" || rootFiles.has(path.slice(1)) ? "no-cache" : "public, max-age=31536000, immutable",
+      "Cache-Control": file.type.startsWith("text/html") || rootFiles.has(path.slice(1)) ? "no-cache" : "public, max-age=31536000, immutable",
       ...(encoding ? {"Content-Encoding": encoding} : {}),
     }).end(req.method === "HEAD" ? undefined : body);
   };

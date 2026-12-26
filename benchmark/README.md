@@ -95,6 +95,7 @@ done
 部分用例依赖快照中的特定条目、排名或包装尺寸。多条 `npm run check:…` 命令都会重新构建默认目录，具体步骤见 [package.json](../package.json)。
 
 - `npm run check:library` 验证多选清单、卡片配色、`@` 补全与组合检索，以及清单与夯拉榜的相互转换、备份和分享。
+- 用全量索引和 `--site-url` 构建后，运行 `node benchmark/check-guides.mjs`。它会在禁用 JavaScript 时检查站点地图、指南、专题和结构化数据，再打开实际检索，对照每个专题的前 20 款、匹配总数和资料不足数。
 - 已构建 `dist/` 时，可单独跑 `node benchmark/check-entry.mjs`。它会逐条核对分享标题与抽取范围，检查手机打开小清单时的请求、长清单的加载、首次点击和取消等待，并模拟浏览器无法使用弹窗、画布或 Worker 的情况。
 - `npm run check:tables` 验证评分、短评、分享范围，以及 XLSX 和 CSV 的下载、预览和导回。
 - `npm run check:searches` 验证「常用检索」的跨页通知、文件和文本备份、手机端恢复以及受限存储提示。

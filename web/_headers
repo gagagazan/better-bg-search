@@ -13,3 +13,8 @@
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
+
+/guides/*
+  Cache-Control: no-cache
+/sitemap.xml
+  Cache-Control: no-cache

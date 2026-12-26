@@ -1,0 +1,25 @@
+:root{color-scheme:light dark;--paper:#faf7f0;--ink:#28251f;--accent:#a03921;--sub:#625c52;--line:#d8d2c6}
+@media(prefers-color-scheme:dark){:root{--paper:#1e1d1b;--ink:#f4eee3;--accent:#ffab8e;--sub:#c9c2b5;--line:#47433d}}
+*{box-sizing:border-box}
+body{max-width:50rem;margin:auto;padding:0 clamp(16px,4vw,40px);background:var(--paper);color:var(--ink);font:1rem/1.75 system-ui,sans-serif;overflow-wrap:anywhere}
+header,footer,li,nav a{display:flex;justify-content:space-between;gap:1em;align-items:center}
+header,footer{padding:1.1rem 0;border-bottom:2px solid;font-size:.9rem;flex-wrap:wrap}
+header a:first-child,h1,h2{font-family:Georgia,"Songti SC",serif;color:var(--ink);font-weight:700}
+header a:first-child{font-size:clamp(1rem,4vw,1.45rem)}
+i{color:var(--accent);font-weight:400}
+main{padding:2rem 0}
+h1{font-size:clamp(1.9rem,6vw,3rem);line-height:1.22;margin:1.2rem 0}
+h2{font-size:1.35rem;margin:2.3rem 0 .6rem}
+a{color:var(--accent);text-underline-offset:.2em;text-decoration:none}
+a:hover,p a{text-decoration:underline}
+.lead{font-size:1.12rem;max-width:36em}
+code,.rank{font-variant-numeric:tabular-nums}
+aside{border-left:3px solid var(--accent);padding-left:1em;margin:1rem 0;color:var(--sub)}
+.action{display:inline-block;padding:.6em 1em;color:var(--paper);background:var(--accent);font-weight:600;margin:.4em 0}
+nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));column-gap:2rem}
+nav a,li{padding:.9rem 0;border-bottom:1px solid var(--line);font-weight:600}
+nav span,.rank{white-space:nowrap;font-size:.88rem;flex:none;text-align:right}
+small,.note,nav span{display:block;color:var(--sub);font-weight:400;font-size:.875rem}
+ol{padding:0;list-style:none;border-top:2px solid}
+li div a{font-size:1.1rem}
+footer{border-top:2px solid;border-bottom:0}

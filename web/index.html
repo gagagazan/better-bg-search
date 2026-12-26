@@ -3,12 +3,12 @@
 <html lang="zh-CN" data-variant="A">
 <head>
   <meta charset="utf-8">
-  {{trials}}{{canonical}}{{verification}}
+  {{trials}}{{canonical}}{{website}}{{verification}}
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
-  <title>BBGS · 更好的桌游检索</title>
+  <title>BBGS · 更好的桌游检索｜BGG 中文查询与桌游筛选</title>
   <meta name="description" content="用中文搜 BoardGameGeek 上的桌游，按人数、时长、重度和玩法组合筛选。还可以做清单、排夯拉榜，分享给朋友。">
-  <meta property="og:title" content="BBGS · 更好的桌游检索">
+  <meta property="og:title" content="BBGS · 更好的桌游检索｜BGG 中文查询与桌游筛选">
   <meta property="og:description" content="用中文搜 BoardGameGeek 上的桌游，按人数、时长、重度和玩法组合筛选。还可以做清单、排夯拉榜，分享给朋友。">
   <meta property="og:type" content="website">
   <link rel="describedby" type="text/plain" href="./llms.txt" title="BBGS 检索条件、排序与链接示例">
@@ -228,6 +228,7 @@
       </nav>
       <footer>
         <a class="bgg-credit" target="_blank" rel="noopener noreferrer" href="https://boardgamegeek.com/"><img alt="Powered by BoardGameGeek" loading="lazy" decoding="async" width="136" height="40" src="./assets/{{prefix}}powered-by-bgg.png"></a>
+        {{guides}}
         <button id="scope" aria-haspopup="dialog" aria-controls="coverage">数据与隐私</button>
         <a class="repo-link" href="{{repository}}" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 上查看 BBGS 源码" title="GitHub 仓库"><svg aria-hidden="true"><use href="#i-github"/></svg></a>
         <div class="site-credit">
