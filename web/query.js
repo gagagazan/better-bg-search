@@ -212,7 +212,7 @@ export function unfinishedField(word) {
 
 export function compactSpacing(query) {
   return query.split('"').map((part, i) => i % 2 ? part : part
-    .replace(/(^|[\s(|])!\s+(?=\S)/g, "$1!")
+    .replace(/(^|[\s(|])((?:!\s*)+)(?=[^\s!])/g, (_,sep,ops) => sep + ops.replace(/\s/g,""))
     .replace(/(\d)\s+(?=分[钟鐘]?以?[内內]|人(?:\s|$))/g, "$1")
     .replace(/(^|[\s(!|])([^\s():!|]+)\s*:\s*/g, (all, sep, key, offset, text) =>
       keys.has(fold(key)) && !titleColon(key, text.slice(offset + all.length)) ? sep + key + ":" : all)

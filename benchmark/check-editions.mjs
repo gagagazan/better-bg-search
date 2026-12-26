@@ -185,7 +185,7 @@ try {
         await checkbox.uncheck();
         assert.equal(await page.inputValue("#query"),"rp2 !扩展 "+draft);
       }
-      for (const [draft,end] of [['rp2 ! "方舟','"'],['rp2 | ! "方舟','"'],["rp2 《方舟","》"]]) {
+      for (const [draft,end] of [['rp2 ! "方舟','"'],['rp2 | ! "方舟','"'],["rp2 《方舟","》"],["rp2 评分 >=","7"]]) {
         await page.fill("#query",draft);
         await checkbox.check();
         const edited = await page.inputValue("#query");
@@ -202,7 +202,17 @@ try {
       assert.equal(await page.inputValue("#query"),"有中文 rp2 |");
       await checkbox.uncheck();
       assert.equal(await page.inputValue("#query"),"rp2 |");
-      for (const query of ["!有中文","lang!=zh"]) {
+      await page.fill("#query","!!有中文");
+      await verify(totals.all);
+      assert.ok(await checkbox.isChecked());
+      await checkbox.uncheck();
+      assert.equal(await page.inputValue("#query"),"");
+      await page.fill("#query","!!!有中文");
+      await verify(meta.total-totals.all-totals.unknown);
+      await checkbox.check();
+      await verify(totals.all);
+      assert.equal(await page.inputValue("#query"),"有中文");
+      for (const query of ["!有中文","lang!=zh","!!!有中文"]) {
         await page.fill("#query",query);
         await verify(meta.total-totals.all-totals.unknown);
         assert.ok(!await checkbox.isChecked());

@@ -1146,3 +1146,31 @@ test("finishing a negated title or field keeps both quick filters outside the dr
     }
   }
 });
+
+test("independent filter toggles agree with repeated negations and inequality", () => {
+  for (const prefix of ["!","!!","!!!","!!!!","! ! ","!! ! "]) {
+    const odd = prefix.replaceAll(" ","").length % 2 === 1;
+    for (const term of ["有中文","lang:zh","lang!=zh"]) {
+      const q = prefix + term;
+      const excluded = odd !== term.includes("!=");
+      assert.equal(selectedFilters(q).has("版本语言:中文"),!excluded,q);
+      assert.equal(summaries(q,terms).more?.[0].label,excluded ? "排除中文版" : undefined,q);
+      assert.equal(toggleToken(q,"有中文","",true,terms),"有中文");
+      assert.equal(toggleToken(q,"有中文","",false,terms),"");
+    }
+    assert.equal(selectedFilters(prefix+"x").has("!扩展"),odd);
+  }
+  assert.equal(toggleToken('"!!!有中文" (!!有中文|rp2)',"有中文"),'"!!!有中文" (!!有中文|rp2) 有中文');
+});
+
+test("a spaced comparison keeps its operand slot when adding a checkbox", () => {
+  for (const op of [">=","<=","=","!=","==",">","<"]) {
+    const draft = "rp2 评分 "+op;
+    for (const word of ["有中文","!扩展"]) {
+      const edited = toggleToken(draft,word,"",true,terms);
+      assert.ok(edited.endsWith("评分 "+op),edited);
+      assert.equal(toggleToken(edited,word,"",false,terms),draft);
+      assert.equal(toggleToken(edited+"7",word,"",false,terms),"rp2 评分"+op+"7");
+    }
+  }
+});

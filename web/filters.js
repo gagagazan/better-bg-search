@@ -25,9 +25,13 @@ const inputs = ["人数:", "推荐人数:", "最佳人数:", "最少人数>=", "
   "排名<=", "评分>=", "评分数>=", "重度<=", "年份>=", "年份<=", "长<=", "宽<=", "高<=", "排除扩展", "有中文", "有集石", "有详情"];
 
 function equivalent(raw) {
-  if (/^!(x|exp)$/i.test(raw)) return "!扩展";
-  let negative = raw.startsWith("!");
-  let word = filterTerm(negative ? raw.slice(1) : raw);
+  // Only leading negations affect polarity. A field's != is applied separately.
+  const count = raw.match(/^!+/)?.[0].length ?? 0;
+  const value = raw.slice(count);
+  if (!value) return raw;
+  let negative = count % 2 === 1;
+  if (count && /^(x|exp)$/i.test(value)) return negative ? "!扩展" : "扩展";
+  let word = filterTerm(value);
   word = word.replace(/^(语言依赖|厂商年龄|玩家年龄)(:|<=)(\d+)(?:\.0+)?$/,
     (_, field, op, digits) => field + op + Number(digits));
   const edition = word.match(/^(版本语言|单语|多语)(:|!=)(.+)$/);
@@ -73,9 +77,11 @@ function standalone(q, terms) {
     const bare = (open ? raw.slice(0,-literal.length) : raw).replace(/"[^"]*"/g, "");
     const grouped = depth || /[()|]/.test(bare) || parts[i-1]?.endsWith("|") || parts[i+1]?.startsWith("|");
     for (const c of bare) depth += c === "(" ? 1 : c === ")" ? -1 : 0;
+    // A separated operator still belongs to the preceding field or group.
+    const operator = /^(?:!=|>=|<=|==|[:=<>])$/.test(raw);
     const draft = i === parts.length-1 &&
-      (open || depth > 0 || /[|!]$/.test(bare) || unfinishedField(raw));
-    return {raw, draft, key:grouped ? "" : equivalent(raw)};
+      (open || operator || depth > 0 || /[|!]$/.test(bare) || unfinishedField(raw));
+    return {raw, draft, key:grouped || operator ? "" : equivalent(raw)};
   });
 }
 
