@@ -1132,3 +1132,17 @@ test("only the positive Chinese filter is represented by the checkbox alone", ()
   for (const q of ["有中文","lang:zh","!lang!=zh"])
     assert.ok(!compile(q,dictionary(terms,["Chinese"])).filterGroups.has("more"));
 });
+
+test("finishing a negated title or field keeps both quick filters outside the draft", () => {
+  for (const [draft,end] of [['! "方舟','"'],['| ! "方舟','"'],['! "Ark Nova','"'],
+    ['《方舟','》'],['《方舟  2 人 有中文','》'],['!!pub:','FFG'],['!!m:','合作']]) {
+    const q = "rp2 "+draft;
+    for (const word of ["有中文","!扩展"]) {
+      const next = toggleToken(q,word,"",true,terms);
+      assert.equal(toggleToken(next,word,"",false,terms),q);
+      const completed = normalizeSyntax(next+end);
+      assert.ok(completed.startsWith(word+" ") || completed.startsWith("rp2 "+word+" "),completed);
+      assert.equal(toggleToken(completed,word,"",false,terms),normalizeSyntax(q+end));
+    }
+  }
+});

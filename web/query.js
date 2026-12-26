@@ -93,7 +93,9 @@ export function normalizeSyntax(text) {
   return text.replace(marked, (c, i) => {
     if (c === "《" && !quoted && (!i || /[\s(（:：!！|｜，、；]/.test(text[i-1]))) {
       const previous = text.slice(0, i).trimEnd().match(/[a-zＡ-Ｚａ-ｚ\p{Script=Han}]+$/iu);
-      if (previous && keys.has(fold(previous[0]))) return "<";
+      // A complete exclusion (!x or !扩展) before a title is not a comparison.
+      const field = previous && keys.get(fold(previous[0]));
+      if (field && !(field === "expansion" && /[!！]/.test(text[previous.index-1]))) return "<";
       quoted = title = true;
       // Leave an unfinished title bracket intact until the IME commits its mate.
       return text.indexOf("》", i + 1) < 0 ? c : '"';
@@ -204,7 +206,7 @@ const titleColon = (key, value) => /^(age|rage|ld)$/i.test(key) &&
   !/^-?\d{1,3}(?:\.\d+)?(?=$|[\s)|])/.test(value);
 
 export function unfinishedField(word) {
-  const field = word.match(/(?:^|[|(])!?([^:!=<>()|"]+)(?:!=|>=|<=|==|[:=<>])$/);
+  const field = word.match(/(?:^|[|(])!*([^:!=<>()|"]+)(?:!=|>=|<=|==|[:=<>])$/);
   return !!field && keys.has(fold(field[1]));
 }
 

@@ -471,6 +471,8 @@ if (!meta.pollPacks) {
   for (const item of document.querySelectorAll("[data-requires-polls]")) item.remove();
 }
 const filterButtons = document.querySelectorAll("#filters [data-filter]");
+const chipOrder = Array.from(filterButtons,button => button.dataset.filter);
+if (!chipOrder.includes("more")) chipOrder.push("more");
 const compactFilters = matchMedia("(max-width: 960px)");
 compactFilters.addEventListener("change", () => {
   if (current) markFilters(current.filterGroups,current.active);
@@ -494,18 +496,22 @@ function markFilters(groups = [], active = []) {
     const grouped = complex || !items.length;
     const full = grouped ? state.q : items.map(item => item.full).join(" · ");
     const condensed = compactFilters.matches || kind === "more";
-    if (selected && condensed && !grouped) {
-      for (const {raw,full} of items) {
-        const text = kind === "players" && !full.endsWith("人") ? full+" 人" : full;
-        applied.push(`<button data-remove-condition="${escape(raw)}" aria-label="移除 ${escape(text)}">${escape(text)}<span aria-hidden="true">×</span></button>`);
-      }
-    }
     label.textContent = !selected || condensed ? name : grouped ? name+"·组合" : filterLabel(kind,items,false);
     button.title = selected ? name+" · "+full : name;
     button.setAttribute("aria-label",button.title);
     button.toggleAttribute("data-active",selected);
     if (selected) button.setAttribute("aria-description","已筛选");
     else button.removeAttribute("aria-description");
+  }
+  // Edition chips also exist on snapshots without the poll menu.
+  if (!complex) {
+    for (const kind of chipOrder) {
+      if (!groups.includes(kind) || (!compactFilters.matches && kind !== "more")) continue;
+      for (const {raw,full} of info[kind] || []) {
+        const text = kind === "players" && !full.endsWith("人") ? full+" 人" : full;
+        applied.push(`<button data-remove-condition="${escape(raw)}" aria-label="移除 ${escape(text)}">${escape(text)}<span aria-hidden="true">×</span></button>`);
+      }
+    }
   }
   const strip = $("#applied");
   strip.hidden = !applied.length;

@@ -55,16 +55,26 @@ function equivalent(raw) {
 
 // Preserve the spelling of unrelated filters, quoted titles and grouped expressions.
 function standalone(q, terms) {
-  // Keep an open quote and its entire suffix together, including spaces and operators.
-  const parts = compactSpacing(normalizeSyntax(q)).match(/(?:[^\s"]+|"[^"]*(?:"|$))+/g) ?? [];
+  // Protect unfinished literal text from spacing corrections and filter matching.
+  const source = normalizeSyntax(q);
+  let prefix = source, literal = "";
+  for (const match of source.matchAll(/"[^"]*"|["《]/g)) {
+    if (match[0].length > 1) continue;
+    literal = source.slice(match.index);
+    prefix = source.slice(0,match.index) + '"';
+    break;
+  }
+  const parts = compactSpacing(prefix).match(/(?:[^\s"]+|"[^"]*(?:"|$))+/g) ?? [];
+  if (literal) parts[parts.length-1] = parts[parts.length-1].slice(0,-1) + literal;
   if (terms) joinTagPhrases(parts, terms);
   let depth = 0;
   return parts.map((raw, i) => {
-    const bare = raw.replace(/"[^"]*"/g, "");
+    const open = literal && i === parts.length-1;
+    const bare = (open ? raw.slice(0,-literal.length) : raw).replace(/"[^"]*"/g, "");
     const grouped = depth || /[()|]/.test(bare) || parts[i-1]?.endsWith("|") || parts[i+1]?.startsWith("|");
     for (const c of bare) depth += c === "(" ? 1 : c === ")" ? -1 : 0;
     const draft = i === parts.length-1 &&
-      (depth > 0 || bare.includes('"') || /[|!]$/.test(bare) || unfinishedField(raw));
+      (open || depth > 0 || /[|!]$/.test(bare) || unfinishedField(raw));
     return {raw, draft, key:grouped ? "" : equivalent(raw)};
   });
 }
@@ -172,8 +182,9 @@ function toggle(parts, word, group, force) {
   if (force ?? !parts.some(part => part.key === key)) {
     // Keep the trailing field available for completion. Never insert inside an OR group.
     const last = kept[kept.length-1];
-    if (last?.draft) words.splice(last.key ? words.length-1 : 0, 0, word);
-    else words.push(word);
+    if (!last?.draft) words.push(word);
+    else if (!last.key || /!$/.test(words[words.length-2] || "")) words.unshift(word);
+    else words.splice(words.length-1, 0, word);
   }
   return words.join(" ");
 }

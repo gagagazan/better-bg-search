@@ -42,6 +42,9 @@ try {
   const gate = Promise.withResolvers();
   await cold.route(url=>url.origin!==base.slice(0,-1),route=>route.abort());
   await cold.route(/\/app\.js$/,async route=>{ await gate.promise; await route.continue(); });
+  // A snapshot can contain editions without the player poll menu.
+  await cold.route(base,route=>route.fulfill({contentType:"text/html",
+    body:readFileSync("dist/index.html","utf8").replace(/"pollPacks":\s*\d+/, '"pollPacks":0')}));
   await cold.goto(base,{waitUntil:"commit"});
   await cold.tap('label:has(#chinese)');
   await cold.tap('label:has(#exclude)');
@@ -65,6 +68,13 @@ try {
   await checkCold("rp2 有中文 !扩展");
   await cold.fill("#query","lang:zh");
   await checkCold("lang:zh");
+  assert.equal(await cold.locator('[data-filter="more"]').count(),0);
+  for (const query of ["!有中文","lang!=zh"]) {
+    await cold.fill("#query",query);
+    await checkCold(query);
+    await cold.click('#applied [aria-label="移除 排除中文版"]');
+    assert.equal(await cold.inputValue("#query"),"");
+  }
   assert.deepEqual(startupErrors,[]);
   await cold.close();
   console.log("缺少 Array.at、Object.hasOwn 且禁用 Worker 时，初始化前后勾选和检索通过");
@@ -166,7 +176,7 @@ try {
     assert.equal(await page.inputValue("#query"),"!扩展");
     await page.uncheck("#exclude");
     if (variant==="A") {
-      for (const draft of ["pub:","m:","!",'pub:"Foo Bar']) {
+      for (const draft of ["pub:","m:","!!pub:","!!m:","!",'pub:"Foo Bar']) {
         await page.fill("#query","rp2 "+draft);
         await checkbox.check();
         assert.equal(await page.inputValue("#query"),"rp2 有中文 "+draft);
@@ -174,6 +184,18 @@ try {
         assert.equal(await page.inputValue("#query"),"rp2 有中文 !扩展 "+draft);
         await checkbox.uncheck();
         assert.equal(await page.inputValue("#query"),"rp2 !扩展 "+draft);
+      }
+      for (const [draft,end] of [['rp2 ! "方舟','"'],['rp2 | ! "方舟','"'],["rp2 《方舟","》"]]) {
+        await page.fill("#query",draft);
+        await checkbox.check();
+        const edited = await page.inputValue("#query");
+        await page.fill("#query",edited+end);
+        const expected = index.page({q:"有中文 "+draft+end});
+        await page.waitForFunction(n=>document.querySelector("#count b")?.innerText===n &&
+          document.querySelector("#results").ariaBusy==="false",expected.count.toLocaleString("en-US"));
+        assert.ok(await checkbox.isChecked(),edited);
+        assert.equal(+await page.getAttribute("#results","data-unknown"),expected.unknown);
+        console.log(edited+end,expected.count);
       }
       await page.fill("#query","rp2 |");
       await checkbox.check();
