@@ -887,6 +887,7 @@ div:has(> dt > .player-toggle) {position:relative}
   [data-variant=E] #filters .exclude + .exclude {border-top:0}
 }
 .edition-row {align-items:start}
+.edition-row dd {color:var(--text)}
 .edition-row dt {line-height:1.78;margin:0}
 .credit-row.edition-row details,.credit-row.edition-row summary {display:block;float:none;margin:0}
 .credit-row.edition-row summary {font:inherit;color:inherit;text-align:left}

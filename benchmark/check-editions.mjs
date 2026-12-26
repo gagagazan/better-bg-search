@@ -47,10 +47,38 @@ try {
     const root = variant==="D" ? "#reader" : "#detail";
     const edition = page.locator(root+" .edition-row");
     const summary = edition.locator("summary");
+    await page.locator(root+" [data-credit]").first().waitFor();
+    // Compare settled colors in both modes, without sampling a button mid-transition.
+    await page.addStyleTag({content:".credit-row button {transition:none!important}"});
+    const checkColors = async () => {
+      await page.mouse.move(0,0);
+      const matches = await edition.evaluate(el=>{
+        const data = document.documentElement.dataset;
+        const original = data.theme;
+        const bylines = el.closest(".bylines");
+        const color = node=>getComputedStyle(node).color;
+        try {
+          return ["light","dark"].map(theme=>{
+            data.theme = theme;
+            const text = color(bylines.querySelector("[data-credit]"));
+            const accent = color(bylines.querySelector(".credit-row:has(.publisher-list) summary"));
+            const visibleColors = selector=>[...new Set([...el.querySelectorAll(selector)]
+              .filter(node=>node.offsetWidth).map(color))];
+            return {theme,text,accent,words:visibleColors("bdi"),actions:visibleColors("strong")};
+          });
+        } finally { data.theme = original; }
+      });
+      for (const {theme,text,accent,words,actions} of matches) {
+        assert.deepEqual(words,[text],variant+" "+theme+" 版本语言与署名正文配色一致");
+        assert.deepEqual(actions,[accent],variant+" "+theme+" 展开操作配色一致");
+      }
+    };
     const collapsed = await summary.innerText();
+    await checkColors();
     const total = 3 + Number(collapsed.match(/另 (\d+) 种/)[1]);
     await summary.click();
     const expanded = await summary.innerText();
+    await checkColors();
     assert.doesNotMatch(expanded,/单语|多语|等 \d+ 种|\+/);
     assert.match(expanded,/收起$/);
     const names = await summary.locator("bdi:visible").evaluateAll(nodes=>nodes.map(el=>el.textContent.replace(/、$/,"")));
