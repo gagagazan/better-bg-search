@@ -239,6 +239,21 @@ try {
           [canonical,expected.count.toLocaleString("en-US")]);
         console.log(original,expected.count);
       }
+      for (const original of ["!x 《1 rp2","! x 《1，rp2"]) {
+        await page.fill("#query",original);
+        await checkbox.check();
+        await verifyQuery("!x<1 rp2 有中文");
+        assert.ok(!await page.isChecked("#exclude"));
+        await checkbox.uncheck();
+        await verifyQuery("!x<1 rp2");
+      }
+      for (const title of ["5 Score","3 Secrets: Crime Time"]) {
+        const raw = "!x 《"+title+"》 60m";
+        await page.goto(base+"?variant="+variant+"#q="+encodeURIComponent(raw));
+        const canonical = '!x "'+title+'" 60m';
+        await page.waitForFunction(q=>document.querySelector("#query").value===q,canonical);
+        await verifyQuery(canonical);
+      }
       await page.fill("#query","!x ");
       for (const c of "《1984》") await page.keyboard.insertText(c);
       await verifyQuery('!x "1984"');

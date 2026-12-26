@@ -1231,3 +1231,24 @@ test("numeric expansion comparisons stop at Chinese separators and later compari
     }
   }
 });
+
+test("pasted comparison chains and completed numeric titles retain their meaning on toggle", () => {
+  for (const prefix of ["!x","! x","!扩展"]) {
+    for (const rest of ["1 rp2","1，rp2","1 60m","1 评分>=7","1 评分》7"]) {
+      const q = prefix+" 《"+rest;
+      const edited = toggleToken(q,"有中文","",true,terms);
+      assert.deepEqual(find(toggleToken(edited,"有中文","",false,terms)),find(q),edited);
+      assert.ok(selectedFilters(edited,terms).has("版本语言:中文"),edited);
+      assert.equal(selectedFilters(edited,terms).has("!扩展"),false,edited);
+    }
+    for (const title of ["5 Score","3 Secrets: Crime Time","7 评分","1984"]) {
+      for (const after of ["60m","2人","3 分钟","rp2"]) {
+        const raw = prefix+" 《"+title+"》 "+after;
+        assert.equal(normalizeSyntax(raw),prefix+' "'+title+'" '+after);
+        let typed = "";
+        for (const c of raw) typed = normalizeSyntax(typed+c,{editing:true});
+        assert.equal(typed,prefix+' "'+title+'" '+after);
+      }
+    }
+  }
+});

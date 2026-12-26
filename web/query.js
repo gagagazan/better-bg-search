@@ -90,13 +90,25 @@ const plain = (c, i, text) => {
 // Preserve unfinished numeric titles during editing. A later 评分》7 has
 // its own comparison operator, not a closing bracket for the earlier number.
 function expansionComparison(tail, editing) {
-  const explicit = /^\s*[=＝]/.test(tail);
-  if (!explicit && !/^\s*[-0-9０-９.．]+(?:$|[\s)|）｜丨，、；])/.test(tail)) return false;
   const bracket = tail.match(/[《》]/);
-  if (bracket?.[0] !== "》") return explicit || !editing;
-  const before = tail.slice(0,bracket.index).trimEnd().match(/[a-zＡ-Ｚａ-ｚ\p{Script=Han}]+$/iu);
-  return !!before && keys.has(fold(before[0])) &&
-    /^\s*[=＝]?\s*[-0-9０-９.．]/.test(tail.slice(bracket.index+1));
+  const start = bracket ? tail.slice(0,bracket.index) : tail;
+  const normalized = compactSpacing(start.replace(marked,plain)).trim();
+  const number = normalized.match(/^(=?)-?(?:\d+\.?\d*|\.\d+)(?=$|[\s)|])/);
+  if (!number) return false;
+  const rest = normalized.slice(number[0].length).trim();
+  if (bracket?.[0] === "》") {
+    // Require a complete numeric operand. In 《5 Score》 60m the duration
+    // belongs to the query, not to a comparison against Score.
+    const field = rest.match(/(?:^|[\s(!|])([^\s()|!:=<>]+)$/);
+    const operand = compactSpacing(tail.slice(bracket.index+1).replace(marked,plain)).trim();
+    return !!field && keys.has(fold(field[1])) &&
+      /^=?\s*-?(?:\d+\.?\d*|\.\d+)(?!\s*(?:分钟|分鐘|人)(?:$|\s))(?=$|[\s)|])/.test(operand);
+  }
+  if (!editing || number[1]) return true;
+  // A following filter disambiguates a pasted comparison from 《1984 in progress.
+  const next = rest.replace(/^[(!|]+/,"").split(/[\s()|]/,1)[0];
+  const field = next.match(/^([^:!=<>]+)[:!=<>]/);
+  return filterTerm(next) !== next || (!!field && keys.has(fold(field[1])));
 }
 
 // Shared by typed input, pasted text, shared links and the worker. Quoted
