@@ -1234,6 +1234,7 @@ test("numeric expansion comparisons stop at Chinese separators and later compari
 
 test("legacy comparisons accept units only for the matching numeric field", () => {
   for (const suffix of ["时长》60m","t》60分钟","t》=60m","最短时长》30分","rp2 t》60MIN",
+    "t》 = 60m","rp2 t》 60min","时长》 60分钟","Time》60m",
     "长》30cm","宽》=20厘米","盒高》8.5CM","评分》7.5"]) {
     const raw = "!x 《1 "+suffix;
     const canonical = "!x <1 "+suffix.replace("》",">");
@@ -1248,6 +1249,20 @@ test("legacy comparisons accept units only for the matching numeric field", () =
   }
 });
 
+test("a separated duration after a numeric title fragment is a standalone filter", () => {
+  for (const title of ["3 Time","1 T","2 最短时长"]) {
+    for (const sep of [" ","　","，","、","；"]) {
+      for (const duration of ["60m","60MIN","６０ｍ"]) {
+        const raw = "!x 《"+title+"》"+sep+duration+" rp2";
+        const canonical = '!x "'+title+'" '+normalizeSyntax(duration)+" rp2";
+        assert.equal(normalizeSyntax(raw),canonical);
+        assert.equal(normalizeSyntax(raw,{editing:true}),canonical);
+      }
+    }
+  }
+  assert.equal(normalizeSyntax("!x 《=1 t》 60m"),"!x <=1 t> 60m");
+});
+
 test("pasted comparison chains and completed numeric titles retain their meaning on toggle", () => {
   for (const prefix of ["!x","! x","!扩展"]) {
     for (const rest of ["1 rp2","1，rp2","1 60m","1 评分>=7","1 评分》7"]) {
@@ -1257,7 +1272,7 @@ test("pasted comparison chains and completed numeric titles retain their meaning
       assert.ok(selectedFilters(edited,terms).has("版本语言:中文"),edited);
       assert.equal(selectedFilters(edited,terms).has("!扩展"),false,edited);
     }
-    for (const title of ["5 Score","3 Secrets: Crime Time","7 评分","1984"]) {
+    for (const title of ["5 Score","3 Secrets: Crime Time","3 Time","1 T","7 评分","1984"]) {
       for (const after of ["60m","2人","3 分钟","rp2"]) {
         const raw = prefix+" 《"+title+"》 "+after;
         assert.equal(normalizeSyntax(raw),prefix+' "'+title+'" '+after);

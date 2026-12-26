@@ -110,7 +110,11 @@ function expansionComparison(tail, editing) {
     const field = rest.match(/(?:^|[\s(!|])([^\s()|!:=<>]+)$/);
     const key = field && keys.get(fold(field[1]));
     if (!key) return false;
-    const operand = compactSpacing(tail.slice(bracket.index+1).replace(marked,plain)).trim();
+    const after = tail.slice(bracket.index+1).replace(marked,plain);
+    const operand = compactSpacing(after).trim();
+    // 《3 Time》 60m can be a title fragment and a separate shortcut.
+    // Attached units, explicit <= and earlier filters still mark comparisons.
+    if (!number[1] && !field.index && /^\s/.test(after) && startsFilter(operand)) return false;
     const value = operand.replace(/^=?\s*/,"").split(/[\s)|]/,1)[0];
     if (numeric.test(value)) return !/^\S+\s+(?:分钟|分鐘|人)(?:$|\s)/.test(operand);
     // In 《3 Secrets: Crime Time》 60m, Time is part of the title.

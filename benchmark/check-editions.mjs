@@ -250,11 +250,13 @@ try {
         await checkbox.uncheck();
         await verifyQuery("!x<1 rp2");
       }
-      for (const title of ["5 Score","3 Secrets: Crime Time"]) {
+      for (const title of ["5 Score","3 Secrets: Crime Time","3 Time","1 T"]) {
         const raw = "!x 《"+title+"》 60m";
         await page.goto(base+"?variant="+variant+"#q="+encodeURIComponent(raw));
         const canonical = '!x "'+title+'" 60m';
         await page.waitForFunction(q=>document.querySelector("#query").value===q,canonical);
+        await verifyQuery(canonical);
+        await page.fill("#query",raw);
         await verifyQuery(canonical);
       }
       await page.fill("#query","!x ");
