@@ -58,6 +58,8 @@ try {
     await page.locator("#detail .relations summary").click();
     await related(471469).click();
     await page.getByText("关联的前置扩展",{exact:false}).waitFor();
+    assert.doesNotMatch(await page.locator("#detail .relations").innerText(),
+      /通常需搭配本体游玩|关联条目不一定都需要|能否独立游玩请查阅规则书/);
     await page.locator(".relation-back").click();
     await related(266192).waitFor();
     await page.goBack();

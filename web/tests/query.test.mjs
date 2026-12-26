@@ -974,6 +974,7 @@ test("only player counts expand and each breakdown uses its own denominator", ()
   const votes = pollBreakdown([["2",241,5,1],["2+",2,1,195]]);
   assert.match(votes,/247 票.*97.6%.*241 票/);
   assert.match(votes,/2[+] 人.*198 票.*98.5%.*195 票/);
+  assert.doesNotMatch(votes,/有效票数计算占比/);
   assert.throws(() => pollBreakdown([["2",2,-1,0]]));
 });
 

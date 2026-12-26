@@ -41,13 +41,10 @@ export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail
   const play = row.id === 366161 ? "亚洲篇可供 1–2 人独立游玩。6–7 人模式需搭配《展翅翱翔》本体。"
     : [290448,300580,461932].includes(row.id) ? "需搭配《展翅翱翔》本体或《亚洲篇》游玩。"
     : mode === "standalone" ? "BGG 简介注明可独立游玩。"
-    : mode === "requires" ? "BGG 简介注明不能独立游玩，需搭配本体。"
-    : row.expansion && bases.length ? "BGG 将此条目标为扩展，通常需搭配本体游玩。"
-    : row.expansion ? "BGG 将此条目标为扩展，能否独立游玩请查阅规则书。" : "";
+    : mode === "requires" ? "BGG 简介注明不能独立游玩，需搭配本体。" : "";
   const counts = [children.length && children.length + " 款扩展",peers.length && peers.length + " 款可合玩"].filter(Boolean);
   const list = [["扩展",children],["可合玩",peers]].map(([title,rows],i) => group(title,rows,i+3,saved?.expanded)).join("");
   slot.innerHTML = (play ? '<p class="play-mode">' + play + '</p>' : "") +
-    (parents.length > 1 || upstream.length ? '<p>关联条目不一定都需要，具体搭配以规则书为准。</p>' : "") +
     [["关联本体",bases],["关联的前置扩展",upstream],["其他关联条目",unknown]]
       .map(([title,rows],i) => group(title,rows,i,saved?.expanded)).join("") +
     (list ? `<details class="detail-fold" ${saved?.open ? "open" : ""}><summary>本体与扩展<small>${counts.join(" · ")}</small></summary>${list}</details>` : "") +

@@ -162,8 +162,7 @@ export function pollBreakdown(groups) {
       <tr aria-hidden="true"><td colspan="4"><div class="poll-bar">${bar}</div></td></tr>`;
   });
   return `<table aria-label="BGG 玩家人数投票"><thead><tr><th scope="col">人数</th>${labels.map(label =>
-    '<th scope="col"><i></i>'+label+'</th>').join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>
-    <p>每行按该人数的有效票数计算占比。</p>`;
+    '<th scope="col"><i></i>'+label+'</th>').join("")}</tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
 
 function metrics(row, pane = false) {
