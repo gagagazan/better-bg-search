@@ -227,6 +227,17 @@ try {
         assert.equal(+await page.getAttribute("#results","data-unknown"),expected.unknown);
         console.log(q,expected.count);
       }
+      for (const [original,canonical] of [["!x 《=0","!x <=0"],["!x 《1","!x <1"],['! x 《方舟》','! x "方舟"']]) {
+        await page.goto(base+"?variant="+variant+"#q="+encodeURIComponent(original));
+        const expected = index.page({q:canonical});
+        await page.waitForFunction(([q,n])=>document.querySelector("#query").value===q &&
+          document.querySelector("#count b")?.innerText===n && document.querySelector("#results").ariaBusy==="false",
+          [canonical,expected.count.toLocaleString("en-US")]);
+        console.log(original,expected.count);
+      }
+      await page.fill("#query","!x ");
+      for (const c of "《1984》") await page.keyboard.insertText(c);
+      await verifyQuery('!x "1984"');
       await page.fill("#query","rp2 !!有中文 lang!=zh");
       await page.click('#applied [aria-label="移除 排除中文版"]');
       await verifyQuery("rp2 !!有中文");

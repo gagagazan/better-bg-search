@@ -88,14 +88,22 @@ const plain = (c, i, text) => {
 
 // Shared by typed input, pasted text, shared links and the worker. Quoted
 // names stay literal. 《 and 》 also occur on Chinese keyboards for < and >.
-export function normalizeSyntax(text) {
+export function normalizeSyntax(text, {editing = false} = {}) {
   let quoted = false, title = false;
   return text.replace(marked, (c, i) => {
     if (c === "《" && !quoted && (!i || /[\s(（:：!！|｜，、；]/.test(text[i-1]))) {
       const previous = text.slice(0, i).trimEnd().match(/[a-zＡ-Ｚａ-ｚ\p{Script=Han}]+$/iu);
-      // A complete exclusion (!x or !扩展) before a title is not a comparison.
       const field = previous && keys.get(fold(previous[0]));
-      if (field && !(field === "expansion" && /[!！]/.test(text[previous.index-1]))) return "<";
+      if (field) {
+        const exclusion = field === "expansion" && /[!！]\s*$/.test(text.slice(0,previous.index));
+        if (!exclusion) return "<";
+        // !x can stand alone before a title, or be the field in an old comparison.
+        // Do not rewrite the start of 《1984》 while the user is still typing.
+        const tail = text.slice(i+1);
+        const comparison = /^\s*[=＝]/.test(tail) ||
+          (!editing && /^\s*[-0-9０-９.．]+(?:$|[\s)|）｜])/.test(tail));
+        if (comparison && tail.match(/[《》]/)?.[0] !== "》") return "<";
+      }
       quoted = title = true;
       // Leave an unfinished title bracket intact until the IME commits its mate.
       return text.indexOf("》", i + 1) < 0 ? c : '"';

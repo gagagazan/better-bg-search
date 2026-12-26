@@ -1510,10 +1510,10 @@ function changePage(value) {
 // characters, so map both ends of the selection before replacing the value.
 function correctInput() {
   const raw = input.value;
-  const normalized = normalizeSyntax(raw);
+  const normalized = normalizeSyntax(raw,{editing:true});
   if (raw !== normalized) {
     const {selectionStart:start, selectionEnd:end, selectionDirection:direction} = input;
-    const position = i => i === raw.length ? normalized.length : normalizeSyntax(raw.slice(0, i)).length;
+    const position = i => i === raw.length ? normalized.length : normalizeSyntax(raw.slice(0, i),{editing:true}).length;
     input.value = normalized;
     input.setSelectionRange(position(start), position(end), direction);
   }

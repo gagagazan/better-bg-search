@@ -1200,3 +1200,18 @@ test("tag toggles recognize long English phrases after repeated negation", () =>
     assert.equal(toggleTag("rp2 !!"+term,id,labels),"rp2");
   }
 });
+
+test("a negated expansion before a title still accepts legacy numeric comparisons", () => {
+  for (const prefix of ["!x","! x","！ ｘ","!扩展","! 扩展"]) {
+    for (const [raw,op] of [["《=0","<=0"],["《＝０","<=0"],["《1","<1"],["《 １","<1"]]) {
+      assert.deepEqual(find(prefix+" "+raw),find("!x"+op));
+      assert.deepEqual(find(prefix+" "+raw+" rp2"),find("!x"+op+" rp2"));
+    }
+    for (const title of ["方舟","1984","1984 版","１号"]) {
+      let input = "";
+      for (const c of prefix+" 《"+title+"》") input = normalizeSyntax(input+c,{editing:true});
+      assert.deepEqual(find(input),find('!x "'+title+'"'));
+      assert.ok(input.endsWith('"'+title+'"'),input);
+    }
+  }
+});
