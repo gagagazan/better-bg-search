@@ -628,6 +628,7 @@ export function mountLibrary(app) {
         !get("popup").hidden || !get("suggestions").hidden || !get("variants").hidden) return;
     if (drag?.ghost) {
       event.preventDefault();
+      cancelledDrag = {id:drag.id};
       stopDrag();
       return;
     }
@@ -682,7 +683,7 @@ export function mountLibrary(app) {
   });
   // Tier moves stay in the page even when native HTML drag is unavailable.
   // On touch screens only covers start a drag, leaving captions scrollable.
-  let drag;
+  let drag, cancelledDrag, disarmClick = () => {};
   function stopDrag() {
     if (!drag) return;
     cancelAnimationFrame(drag.frame);
@@ -690,6 +691,28 @@ export function mountLibrary(app) {
     if (drag.tile.hasPointerCapture(drag.id)) drag.tile.releasePointerCapture(drag.id);
     drag = null;
     highlight(null);
+  }
+  // After a real drag ends, the browser can still emit one compatibility click at
+  // the release point (not always on the captured source tile). Swallow only that
+  // click; a new pointerdown or timeout disarms the guard before the next click.
+  function swallowDragClick() {
+    disarmClick();
+    const cleanup = () => {
+      window.removeEventListener("click", cancel, true);
+      window.removeEventListener("pointerdown", cleanup, true);
+      clearTimeout(timer);
+      disarmClick = () => {};
+    };
+    const cancel = event => {
+      if (!panel.contains(event.target) || !event.target.closest?.("[data-game]")) return;
+      cleanup();
+      event.stopImmediatePropagation();
+      event.preventDefault();
+    };
+    const timer = setTimeout(cleanup, 400);
+    disarmClick = cleanup;
+    window.addEventListener("click", cancel, true);
+    window.addEventListener("pointerdown", cleanup, true);
   }
   window.addEventListener("blur",stopDrag);
   panel.onlostpointercapture = event => {
@@ -720,6 +743,7 @@ export function mountLibrary(app) {
     if (!manual || !event.isPrimary || event.button !== 0 || (mouse && tab !== "tier")) return;
     const tile = (mouse ? event.target : event.target.closest(".book-pic"))?.closest("[data-game]");
     if (!tile) return;
+    cancelledDrag = null;
     stopDrag();
     if (mouse) tile.setPointerCapture(event.pointerId);
     drag = {tile, id:event.pointerId, x:event.clientX, y:event.clientY, mouse};
@@ -748,13 +772,16 @@ export function mountLibrary(app) {
     }
   };
   panel.onpointerup = panel.onpointercancel = guard(event => {
+    if (cancelledDrag?.id === event.pointerId) {
+      cancelledDrag = null;
+      if (event.type !== "pointercancel") swallowDragClick();
+      return;
+    }
     if (drag?.id !== event.pointerId) return;
     const {tile,ghost} = drag;
     stopDrag();
     if (!ghost || event.type === "pointercancel") return;
-    const cancel = e => { e.stopImmediatePropagation(); e.preventDefault(); };
-    tile.addEventListener("click",cancel,{capture:true,once:true});
-    setTimeout(() => tile.removeEventListener("click",cancel,true),400);
+    swallowDragClick();
     const hit = document.elementFromPoint(event.clientX,event.clientY);
     if (event.pointerType === "mouse" && mine.contains(hit)) return quick(+tile.dataset.game);
     highlight(hit,event.clientX);
