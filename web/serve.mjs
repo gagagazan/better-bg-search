@@ -13,6 +13,12 @@ const types = {".html": "text/html; charset=utf-8", ".json": "application/json",
 
 export async function staticHandler(root, index) {
   const files = new Map();
+  // BBGS_BROTLI_Q simulates hosts (such as Cloudflare Pages) that compress every
+  // response dynamically at a fixed quality instead of serving prebuilt q11 files.
+  const qEnv = process.env.BBGS_BROTLI_Q;
+  const liveQuality = qEnv === undefined || qEnv === "" ? null : Number(qEnv);
+  if (liveQuality !== null && (!Number.isInteger(liveQuality) || liveQuality < 0 || liveQuality > 11))
+    throw new Error("BBGS_BROTLI_Q 须为 0 到 11 的整数");
   async function walk(dir) {
     for (const entry of await readdir(join(root, dir), {withFileTypes:true})) {
       const path = join(dir, entry.name);
@@ -29,10 +35,11 @@ export async function staticHandler(root, index) {
       if (!entry.isFile() || !type || (!dir && !rootFiles.has(entry.name))) continue;
       const raw = path === "index.html" && index ? index : await readFile(join(root, path));
       let br;
-      if (path.endsWith(".json")) {
+      if (liveQuality === null && path.endsWith(".json")) {
         br = await readFile(join(".benchmark/web-cache", hash(raw) + ".br")).catch(() => null);
       }
-      if (!br && !path.endsWith(".webp")) br = brotliCompressSync(raw, {params:{[constants.BROTLI_PARAM_QUALITY]:5}});
+      if (!br && !path.endsWith(".webp"))
+        br = brotliCompressSync(raw, {params:{[constants.BROTLI_PARAM_QUALITY]:liveQuality ?? 5}});
       // Browsers on a plain HTTP LAN origin may only advertise gzip.
       const gzip = br && gzipSync(raw, {level: 5});
       files.set("/" + path, {type, raw, br, gzip});
@@ -62,7 +69,7 @@ export async function serve(root, port = 0, host = "127.0.0.1") {
   return server;
 }
 
-if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const server = await serve(process.argv[2] ?? "dist", Number(process.env.PORT || 4173), process.env.PREVIEW_HOST);
   console.log("桌游检索 http://" + server.address().address + ":" + server.address().port + "/");
 }

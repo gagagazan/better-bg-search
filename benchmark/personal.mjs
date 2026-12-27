@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {parseArgs} from "node:util";
-import {Search, pageSize} from "../web/engine.js";
+import {Search, pageSize, mergeTop} from "../web/engine.js";
 
 const {values:args} = parseArgs({options:{
   cold:{type:"string",default:"20"}, warm:{type:"string",default:"100"}, json:{type:"boolean"},
@@ -20,7 +20,7 @@ function data(key) {
   assert.equal(buf.length,sizes[key].raw);
   return JSON.parse(buf);
 }
-const top = data("top"), rest = data("rest"), terms = data("terms");
+const rawTop = data("top"), top = urls["top-tail"] ? mergeTop(rawTop, data("top-tail")) : rawTop, rest = data("rest"), terms = data("terms");
 if (urls["rest-extra"]) rest.extra = data("rest-extra");
 const ids = top.id.concat(rest.id);
 assert.equal(top.id.length,meta.top);
@@ -174,7 +174,7 @@ for (const {tagged,set,first,queries} of scenarios) {
 }
 const report = {node:process.version,platform:process.platform,arch:process.arch,urls,
   total:ids.length,top:top.id.length,details:meta.details,
-  brotliBytes:Object.fromEntries(["top","rest","rest-extra","terms","boxes"].filter(k => sizes[k]).map(k => [k,sizes[k].compressed])),results};
+  brotliBytes:Object.fromEntries(["top","top-tail","rest","rest-extra","terms","boxes"].filter(k => sizes[k]).map(k => [k,sizes[k].compressed])),results};
 if (args.json) console.log(JSON.stringify(report,null,2));
 else {
   const {results,...snapshot} = report;

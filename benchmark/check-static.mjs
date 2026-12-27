@@ -70,12 +70,15 @@ try {
   assert.doesNotMatch(await readFile(join(root,"404.html"),"utf8"),/<script/i);
   assert.deepEqual((await readdir(root)).sort(),["404.html","_headers","assets","guides","index.html","llms.txt","robots.txt","sitemap.xml"]);
   assert.ok(html.includes('<link rel="canonical" href="https://example.org/">'));
-  const parts = ["top","rest","terms",...(urls["rest-extra"] ? ["rest-extra"] : []),...(meta.boxes ? ["boxes"] : []),
+  const parts = ["top","rest","terms",...(urls["top-tail"] ? ["top-tail"] : []),...(urls["rest-extra"] ? ["rest-extra"] : []),...(meta.boxes ? ["boxes"] : []),
     ...(meta.credits ? ["credits"] : []),...(urls["credits-front"] ? ["credits-front"] : [])].sort();
-  assert.deepEqual(Object.keys(urls).sort(),parts);
-  const {cardFiles,shelfFiles,creditFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
+  const packKey = key => /^(?:thumb|large|print|poll|relation)-/.test(key);
+  assert.deepEqual(Object.keys(urls).filter(key => !packKey(key) && key !== "url-map").sort(),parts);
+  assert.deepEqual(Object.keys(urls).sort(),Object.keys(sizes).sort());
+  const {cardFiles,shelfFiles,creditFiles,urlMap:urlMapUrl} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
+  assert.equal(urls["url-map"],urlMapUrl);
   assert.equal(!!creditFiles,!!meta.credits);
-  assert.equal((await readdir(bucket)).length, parts.length + cardFiles.count + shelfFiles.count + (creditFiles?.count || 0));
+  assert.equal((await readdir(bucket)).length, Object.keys(urls).length + cardFiles.count + shelfFiles.count + (creditFiles?.count || 0));
   const groups = [["cards",cardFiles],["shelf",shelfFiles]];
   if (creditFiles) groups.push(["people",creditFiles]);
   for (const [name,{count,prefix}] of groups) {
@@ -131,7 +134,8 @@ try {
   const doc = await page.goto(origin+"/#q=rp2+60m+%21x");
   await page.waitForSelector('html[data-index=full] #results[aria-busy=false]');
   if (urls.boxes) await page.waitForSelector('html[data-boxes=ready]');
-  const common = Object.values(urls).filter(url => url !== urls.credits && url !== urls["credits-front"]).sort();
+  const common = Object.entries(urls).filter(([key,url]) => !packKey(key) &&
+    url !== urls.credits && url !== urls["credits-front"]).map(([,url]) => url).sort();
   assert.deepEqual(calls.sort(),common);
   assert.ok(await page.locator(".record").count() > 0);
   const hint = page.locator('head link[rel~="describedby"]');
@@ -208,7 +212,8 @@ try {
     const part = key => JSON.parse(brotliDecompressSync(files.get(urls[key])));
     const credits = part(urls["credits-front"] ? "credits-front" : "credits");
     const row = credits.designer.findIndex((people,i) => people || credits.artist[i]);
-    const data = part(row < meta.top ? "top" : "rest");
+    let data = part(row < meta.top ? "top" : "rest");
+    if (row < meta.top && urls["top-tail"]) data = {...data,id:data.id.concat(part("top-tail").id)};
     if (row >= meta.top && urls["rest-extra"]) data.extra = part("rest-extra");
     const id = data.id[row < meta.top ? row : data.extra.rows[row - meta.top]];
     const names = await ctx.newPage();

@@ -1,11 +1,13 @@
 // Let the text and the ordinary thumbnails paint first. Larger images are only
 // useful for the visible display cases and the selected game, never the index.
-const {urls} = JSON.parse(document.getElementById("config").textContent);
+const configElement = document.getElementById("config");
+const cfg = configElement.data ?? JSON.parse(configElement.textContent);
+const {urls} = cfg;
 const packs = new Map(), visible = new Set(), upgraded = new WeakSet();
 let waiting, busy = 0;
 function allowed() {
   const net = navigator.connection;
-  return urls["large-0"] && !net?.saveData && !/2g|3g/.test(net?.effectiveType) && !(net?.downlink < 5) &&
+  return (cfg.largeCovers ?? !!urls["large-0"]) && !net?.saveData && !/2g|3g/.test(net?.effectiveType) && !(net?.downlink < 5) &&
     document.documentElement.dataset.index === "full" && !document.hidden &&
     matchMedia("(min-width:901px)").matches;
 }
@@ -26,8 +28,11 @@ async function enhance(button) {
   const image = button.querySelector("img");
   if (!image || upgraded.has(image)) return;
   upgraded.add(image);
-  const path = urls["large-" + button.dataset.pack];
-  if (!path) return;
+  if (configElement.ensureUrlMap) {
+    try { await configElement.ensureUrlMap(); } catch {}
+  }
+  const path = (configElement.data?.urls ?? urls)["large-" + button.dataset.pack];
+  if (!path) { upgraded.delete(image); return; }
   if (!packs.has(path)) packs.set(path,fetch(path,{priority:"low"}).then(r => r.json()));
   const source = (await packs.get(path))[id];
   if (!source?.startsWith("https://cf.geekdo-images.com/")) return;

@@ -75,6 +75,29 @@ export function prepare(data, languages) {
   return Object.assign(data, {lower, search});
 }
 
+// Combine two consecutive row slices of one top table. Shared dictionaries
+// come from the first slice; sparse row maps shift by the first slice's length.
+export function mergeTop(head, tail) {
+  const out = {}, offset = head.id.length;
+  for (const key of new Set([...Object.keys(head), ...Object.keys(tail)])) {
+    if (key === "missing") continue;
+    const a = head[key], b = tail[key];
+    if (key === "editionGroups" || key === "editionLabels" || key === "editionOrder") {
+      if (key === "editionGroups" && a && b && a !== b &&
+          JSON.stringify(a) !== JSON.stringify(b)) throw new Error("版本语言字典不一致");
+      out[key] = a ?? b;
+    } else if (Array.isArray(a) || Array.isArray(b)) {
+      out[key] = (a ?? []).concat(b ?? []);
+    } else if ((a && typeof a === "object") || (b && typeof b === "object")) {
+      const merged = {};
+      if (a) for (const k of Object.keys(a)) merged[k] = a[k];
+      if (b) for (const k of Object.keys(b)) merged[+k + offset] = b[k];
+      out[key] = merged;
+    } else out[key] = a !== undefined ? a : b;
+  }
+  return out;
+}
+
 export function project(data, i, query = {}) {
   const row = {};
   for (const key of ["id", "name", "display", "year", "rank", "average", "geek", "votes", "stone", "expansion"]) {
@@ -119,10 +142,31 @@ export class Search {
     this.dictionary = dictionary(terms, meta.editionLanguages);
     this.top = prepare({...top, missing:this.missing},this.dictionary.editions);
     this.meta = meta;
+    this.topComplete = top.id.length >= meta.top || !meta.topHead || meta.topHead >= meta.top;
+    if (!this.topComplete) this.topRaw = top;
     this.restDetailTypes = meta.restDetailTypes ?? [0, meta.restDetails ?? 0, 0];
     this.waitingForBoxes = !!meta.separateBoxes;
+    this.loadedBoxes = false;
     if (this.waitingForBoxes && meta.boxes > meta.restBoxes) this.top.box = null;
     this.orders = new Map();
+  }
+
+  // Merge the remaining rows of a split top prefix (top-tail) into one top
+  // object. Must build a new object so WeakMap position caches cannot go stale.
+  extendTop(tail) {
+    if (this.topComplete) return;
+    const headRaw = this.topRaw;
+    if (!tail || !headRaw || tail.id.length !== this.meta.top - headRaw.id.length)
+      throw new Error("前段后段索引与目录不符");
+    const next = prepare({...mergeTop(headRaw, tail), missing:this.missing}, this.dictionary.editions);
+    if (this.loadedBoxes) next.box = this.top.box;
+    else if (this.top.box === null) next.box = null;
+    this.top = next;
+    this.topRaw = null;
+    this.topComplete = true;
+    this.dictionary.credits?.attach(this.top, this.rest?.extra);
+    this.orders.clear();
+    this.cache = null;
   }
 
   complete(rest) {
@@ -182,6 +226,7 @@ export class Search {
     this.restBoxes = tail;
     if (this.rest) this.rest.box = tail;
     this.waitingForBoxes = false;
+    this.loadedBoxes = true;
     this.cache = null;
   }
 
@@ -225,7 +270,7 @@ export class Search {
     const topUnknown = scan(this.top, 0, query.test, hits);
     const topCount = hits.length;
     let randomCount = topCount;
-    for (const i of this.missing) if (query.test(this.top, i)) randomCount--;
+    for (const i of this.missing) if (i < this.top.id.length && query.test(this.top, i)) randomCount--;
     let unknown = topUnknown, extra = 0, partial = false;
     let scanRest = query.needsCatalog || (this.meta.restBoxes && query.matchBox);
     let tailUnknown = 0, eligible = 0;
@@ -257,13 +302,22 @@ export class Search {
       partial = this.meta.total > this.meta.top;
       extra = 0;
     } else unknown += tailUnknown;
+    // A head-only top slice has not scanned rows between the head and meta.top.
+    // Report only matches actually found so far and keep the query pending.
+    // restPartial keeps the formula for a complete top so the UI only asks for
+    // rest when this query genuinely needs rows beyond top.
+    const restPartial = sort !== "rank" && extra ? true : partial;
+    if (!this.topComplete) {
+      partial = true;
+      extra = 0;
+    }
     randomCount += eligible;
     if (sort !== "rank") {
       if (extra) partial = true;
       this.order(hits, sort);
     }
     this.cache = {text, sort, hits, count: hits.length + extra, unknown, topCount, topUnknown,
-      randomCount, eligible, query, partial, partialCredits};
+      randomCount, eligible, query, partial, partialCredits, restPartial};
     return this.cache;
   }
 
@@ -292,15 +346,32 @@ export class Search {
     // Reuse a permutation for popular sorts, including when the filter changes.
     let order = this.orders.get(sort);
     if (!order) {
+      // Read each key once so the comparator only indexes a flat Float64Array
+      // instead of chasing packed detail slots on every comparison.
+      // Values come from allow_nan=False JSON, so NaN unambiguously means null.
+      const total = this.meta.total, keys = new Float64Array(total);
+      for (let i = 0; i < cut; i++) { const v = top[i]; keys[i] = v == null ? NaN : v; }
+      if (packed) {
+        const slots = this.rest.slot;
+        for (let i = cut; i < total; i++) { const s = slots[i - cut]; const v = s ? packed[s - 1] : null; keys[i] = v == null ? NaN : v; }
+      } else {
+        for (let i = cut; i < total; i++) { const v = rest?.[i - cut]; keys[i] = v == null ? NaN : v; }
+      }
+      const compareKeys = (a, b) => {
+        const left = keys[a], right = keys[b];
+        if (left !== left) return right !== right ? a - b : 1;
+        if (right !== right) return -1;
+        return (descending ? right - left : left - right) || a - b;
+      };
       // Keep unknown values in catalog order at the end. A duration or
       // complexity sort then compares only the small set of measured games.
-      order = new Uint32Array(this.meta.total);
+      order = new Uint32Array(total);
       let known = 0, end = order.length;
       for (let i = order.length - 1; i >= 0; i--) {
-        if (read(i) == null) order[--end] = i;
+        if (keys[i] !== keys[i]) order[--end] = i;
         else order[known++] = i;
       }
-      order.subarray(0, known).sort(compare);
+      order.subarray(0, known).sort(compareKeys);
       if (this.orders.size >= 3) this.orders.delete(this.orders.keys().next().value);
       this.orders.set(sort, order);
     }
@@ -322,8 +393,9 @@ export class Search {
     const start = (current - 1) * pageSize;
     const end = Math.min(count, start + pageSize);
     const rows = [];
-    const pending = random ? !this.rest && (result.eligible > 0 || partial)
-      : partial || (!this.rest && end > hits.length);
+    const needRest = random ? !this.rest && (result.eligible > 0 || result.restPartial)
+      : result.restPartial || (!this.rest && end > hits.length);
+    const pending = !this.topComplete || needRest;
     if (random && !pending && randomCount) {
       // Sample uniformly among matching rows with details. The previous game
       // is omitted only if it remains eligible after a change of conditions.
@@ -369,7 +441,7 @@ export class Search {
       row.pack = this.pack(data, j);
       rows.push(row);
     }
-    return {count, unknown, topCount, topUnknown, randomCount, pages, page: current, rows, pending,
+    return {count, unknown, topCount, topUnknown, randomCount, pages, page: current, rows, pending, needRest,
       partialCredits:result.partialCredits, resolvedCredits:query.resolvedCredits, active:[...query.active], filterGroups:[...query.filterGroups]};
   }
 }

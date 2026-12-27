@@ -152,13 +152,26 @@ export function register(context,{worker,load,failures,urls,library}) {
   function ready(part,signal) {
     signal.throwIfAborted();
     const state = document.documentElement.dataset;
-    if (part === "top" ? state.index : part === "rest" ? state.index === "full" : state[part] === "ready") return;
+    const satisfied = () => {
+      if (part === "top") return !!state.index && state.index !== "top-head";
+      if (part === "rest") return state.index === "full";
+      if (part === "top-tail") return !urls["top-tail"] || state.index === "top" || state.index === "full";
+      return state[part] === "ready";
+    };
+    if (satisfied()) return;
     const failed = () => new Error("目录加载失败，请在页面重试。");
-    if (!urls[part] || failures.has(part) || failures.has("worker")) throw failed();
+    const catalogPart = part === "top" || part === "rest" || part === "top-tail";
+    const broken = () => failures.has("worker") || failures.has(part) ||
+      (catalogPart && (failures.has("top") || failures.has("top-tail")));
+    if (!urls[part] || broken()) throw failed();
     return new Promise((resolve,reject) => {
       const stop = () => { waiting.delete(check); reject(signal.reason); };
       function check(key,ok) {
-        if (key !== part && key !== "worker") return;
+        // app.js reports after dataset and failures settle.
+        const keep = ok
+          ? key === part || (catalogPart && (key === "top" || key === "top-tail" || key === "rest"))
+          : key === "worker" || key === part || (catalogPart && (key === "top" || key === "top-tail"));
+        if (!keep || (ok && !satisfied())) return;
         waiting.delete(check);
         signal.removeEventListener("abort",stop);
         if (ok) resolve();
@@ -167,6 +180,7 @@ export function register(context,{worker,load,failures,urls,library}) {
       waiting.add(check);
       signal.addEventListener("abort",stop,{once:true});
       load(part);
+      if ((part === "top" || part === "rest") && urls["top-tail"]) load("top-tail","high");
     });
   }
   async function run(job,signal) {

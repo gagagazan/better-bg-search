@@ -52,6 +52,24 @@ async function verifyListImport(directory, top, meta, terms) {
 
 // Local builds can supply an alternate offline exporter. The CLI always uses
 // the bundled one and never executes code named by a catalog or site.
+export function sliceTop(data, start, end) {
+  const out = {};
+  for (const [key, value] of Object.entries(data)) {
+    if (key === "editionGroups" || key === "editionLabels" || key === "editionOrder") {
+      if (start === 0) out[key] = value;
+    } else if (Array.isArray(value)) out[key] = value.slice(start, end);
+    else if (value && typeof value === "object") {
+      const slice = {};
+      for (const [k, v] of Object.entries(value)) {
+        const i = +k;
+        if (i >= start && i < end) slice[i - start] = v;
+      }
+      out[key] = slice;
+    } else out[key] = value;
+  }
+  return out;
+}
+
 export async function build(argv, {exportModule = "web.export", previewAssets} = {}) {
   const {values: args} = parseArgs({args:argv, options: {
     polls: {type:"string"}, manifest: {type:"string"}, versions: {type:"string", multiple:true},
@@ -191,6 +209,9 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     ], {stdio: "inherit"});
     await mkdir(join(site, "assets"), {recursive:true});
     const meta = await read("meta"), top = await read("top"), terms = await read("terms");
+    // Split a large top table so ranked pages can paint after a smaller head.
+    const topHead = meta.top >= 4000 ? 2000 : 0;
+    if (topHead) meta.topHead = topHead;
     // Keep the SQLite source spellings intact. Only the browser projection
     // needs simplified headings, including the twelve cards in the initial HTML.
     const used = new Set();
@@ -215,6 +236,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       await writeFile(join(dataDir, name), external ? br : bytes);
       urls[key] = (external || "./data/") + name;
       sizes[key] = {raw:bytes.length, compressed:br.length};
+      return urls[key];
     }
     let tail;
     for (const file of (await readdir(exported)).sort()) {
@@ -251,6 +273,9 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
         const {extra, ...catalog} = tail;
         await emit("rest", Buffer.from(JSON.stringify(catalog)));
         await emit("rest-extra", Buffer.from(JSON.stringify(extra)));
+      } else if (key === "top" && topHead) {
+        await emit("top", Buffer.from(JSON.stringify(sliceTop(top, 0, topHead))));
+        await emit("top-tail", Buffer.from(JSON.stringify(sliceTop(top, topHead, meta.top))));
       } else {
         await emit(key, bytes, input);
       }
@@ -344,7 +369,22 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       const count = credits.entries.find(entry => entry.id === id && entry[role])?.[role];
       if (count) aliasCounts[role + id] = count;
     }
-    const config = JSON.stringify({meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
+    // Cover, vote and relation pack URLs are only needed on demand. Keep them in
+    // a hashed sidecar so the inline HTML config stays small.
+    const thumbCovers = !!urls["thumb-0"], largeCovers = !!urls["large-0"];
+    const urlMap = {};
+    for (const key of Object.keys(urls)) {
+      if (/^(?:thumb|large|print|poll|relation)-/.test(key)) {
+        urlMap[key] = urls[key];
+        delete urls[key];
+      }
+    }
+    let urlMapUrl;
+    if (Object.keys(urlMap).length) {
+      urlMapUrl = await emit("url-map", Buffer.from(JSON.stringify(urlMap)));
+      delete urls["url-map"];
+    }
+    const config = JSON.stringify({meta, urls, urlMap:urlMapUrl, thumbCovers, largeCovers, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
     const blocks = {
       chinese: meta.editionLanguages?.includes("Chinese") ?
         '<label class="exclude" title="有中文版本记录"><input type="checkbox" id="chinese">有中文</label>' : "",
@@ -378,10 +418,12 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     await writeFile(join(site, "_headers"), headers.replace("{{prefix}}",prefix));
     await verifyListImport(join(site,"assets",prefix),top,meta,terms);
     await replace(site, output);
+    const distUrls = Object.assign({}, urlMap, urls);
+    if (urlMapUrl) distUrls["url-map"] = urlMapUrl;
     await writeFile(join(".benchmark", "web-" + (args.sample ? "sample" : args.preview ? "preview" : "dist") + ".json"),
-      JSON.stringify({meta, sizes, urls}, null, 2));
+      JSON.stringify({meta, sizes, urls:distUrls}, null, 2));
     console.log(output, meta.total + " 条 · " + meta.details + " 条详情 · " + meta.boxes + " 款有包装尺寸");
-    for (const key of ["top", "terms", "rest", "rest-extra", "boxes", "credits-front", "credits"])
+    for (const key of ["top", "top-tail", "terms", "rest", "rest-extra", "boxes", "url-map", "credits-front", "credits"])
       if (sizes[key]) console.log(key, sizes[key].compressed, "B Brotli");
     if (external) console.log("R2 文件位于 " + dataDir + "，上传时设 Content-Encoding 为 br");
   } finally {

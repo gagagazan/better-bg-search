@@ -111,9 +111,9 @@ export function attachLibrary(app) {
     if (!memberships && usesPersonal(q)) return storage();
   }
 
-  function dispatch(id, job) {
+  function dispatch(id, job, force = false) {
     const part = root.dataset.index;
-    if (!part || part === job.sent) return;
+    if (!part || (!force && part === job.sent)) return;
     job.sent = part;
     app.worker.postMessage({type:"resolve", request:id, ids:job.ids, details:job.details});
   }
@@ -126,14 +126,15 @@ export function attachLibrary(app) {
     });
   }
   function ready() {
-    for (const [id,job] of jobs) dispatch(id,job);
+    for (const [id,job] of jobs) dispatch(id,job,true);
   }
   function resolved({request, rows, partial}) {
     const job = jobs.get(request);
     if (!job) return;
-    if (partial && rows.length < job.ids.length && !app.failed && app.tail) {
+    // Only stay pending when app.more() keeps a part in flight; a failed part
+    // nobody is retrying must not hold the Promise forever.
+    if (partial && rows.length < job.ids.length && !app.failed && app.more()) {
       if (rows.length) job.onPartial?.(rows);
-      if (root.dataset.index !== "full") app.more();
       return;
     }
     jobs.delete(request);

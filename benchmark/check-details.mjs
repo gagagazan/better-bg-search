@@ -4,10 +4,11 @@ import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {uiBrowser} from "./ui-browser.mjs";
 import {serve} from "../web/serve.mjs";
+import {mergeTop} from "../web/engine.js";
 
 const {urls} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
 const source = k => JSON.parse(readFileSync(join("dist",urls[k])));
-const top = source("top"), terms = source("terms");
+const topRaw = source("top"), top = urls["top-tail"] ? mergeTop(topRaw, source("top-tail")) : topRaw, terms = source("terms");
 const [counts,editions,...axes] = source("boxes");
 let at = 0;
 const sizes = counts.map(n => {

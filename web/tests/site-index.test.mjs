@@ -134,3 +134,106 @@ test("relation packs are optional but must be complete and hashed", async t => {
   await writeFile(join(site,urls["relation-1"]),"{}");
   await assert.rejects(restore(),/校验失败/);
 });
+
+test("rebuild restores a split top and pack sidecar from a newer site and re-splits cleanly", async t => {
+  const {site,urls,meta,restore} = await release(t);
+  // Top of 2 games split 1 + 1, with a url-map sidecar for thumb/poll packs.
+  const fullTop = JSON.parse(await readFile(join(site,urls.top)));
+  const topHead = {...fullTop,id:[fullTop.id[0]],name:[fullTop.name[0]]};
+  const topTail = {id:[11],name:["Second"],alias:{},expansion:[0],rank:[2],box:{}};
+  for (const [key,value] of [["top",topHead],["top-tail",topTail]]) {
+    const data = JSON.stringify(value);
+    urls[key] = "./data/" + key + "." + hash(data) + ".json";
+    await writeFile(join(site,urls[key]),data);
+  }
+  meta.top = 2; meta.topHead = 1; meta.total = 3; meta.details = 2;
+  const rest = JSON.parse(await readFile(join(site,urls.rest)));
+  const restData = JSON.stringify({...rest,id:[22],name:["Third"]});
+  urls.rest = "./data/rest." + hash(restData) + ".json";
+  await writeFile(join(site,urls.rest),restData);
+  const mapData = JSON.stringify({"thumb-0":"./data/thumb-0." + hash("{}") + ".json"});
+  const mapUrl = "./data/url-map." + hash(mapData) + ".json";
+  await writeFile(join(site,mapUrl),mapData);
+  await writeFile(join(site,"./data/thumb-0." + hash("{}") + ".json"),"{}");
+  const restoreWithMap = extra => restore({urlMap:mapUrl, thumbCovers:true, linkedCovers:true, ...extra});
+
+  const out = await restoreWithMap();
+  assert.deepEqual(JSON.parse(await readFile(join(out,"top.json"))),{...fullTop,id:[1,11],name:["Test","Second"],expansion:[0,0],rank:[1,2]});
+  assert.deepEqual(JSON.parse(await readFile(join(out,"meta.json"))),meta && (({topHead,...restMeta}) => restMeta)(meta));
+  assert.equal(JSON.parse(await readFile(join(out,"thumb-0.json"))) !== null,true);
+  const files = (await readdir(out)).sort();
+  assert.ok(!files.includes("top-tail.json"));
+  assert.ok(!files.includes("url-map.json"));
+
+  await assert.rejects(restoreWithMap({meta:{...meta,topHead:2}}),/同源/);
+  const wrongMap = "./data/url-map.0000000000000000.json";
+  await writeFile(join(site,wrongMap),mapData);
+  await assert.rejects(restoreWithMap({urlMap:wrongMap}),/校验失败/);
+});
+
+test("rebuild requires thumb-0 and large-0 to match declared cover flags even inside url-map", async t => {
+  const {site,urls,meta,restore} = await release(t);
+  const writeShard = (key, value) => {
+    const data = JSON.stringify(value);
+    const rel = "./data/" + key + "." + hash(data) + ".json";
+    return writeFile(join(site,rel),data).then(() => [key,rel]);
+  };
+  const [[thumbKey,thumbUrl],[largeKey,largeUrl]] = await Promise.all([
+    writeShard("thumb-0",{}), writeShard("large-0",{}),
+  ]);
+  const writeMap = async obj => {
+    const data = JSON.stringify(obj);
+    const mapUrl = "./data/url-map." + hash(data) + ".json";
+    await writeFile(join(site,mapUrl),data);
+    return mapUrl;
+  };
+
+  // Both pack URLs live only in the sidecar; restore must accept and merge them.
+  const fullMap = await writeMap({[thumbKey]:thumbUrl,[largeKey]:largeUrl});
+  const okOut = await restore({urlMap:fullMap, thumbCovers:true, largeCovers:true, linkedCovers:true});
+  assert.ok(JSON.parse(await readFile(join(okOut,"thumb-0.json"))) !== null);
+  assert.ok(JSON.parse(await readFile(join(okOut,"large-0.json"))) !== null);
+
+  // Declared flags whose pack URL is missing from both inline urls and url-map.
+  const thumbOnlyMap = await writeMap({[thumbKey]:thumbUrl});
+  await assert.rejects(restore({urlMap:thumbOnlyMap, thumbCovers:true, largeCovers:true, linkedCovers:true}),
+    /大图分块映射不完整/);
+  const emptyMap = await writeMap({});
+  await assert.rejects(restore({urlMap:emptyMap, thumbCovers:true, largeCovers:false, linkedCovers:true}),
+    /缩略图分块映射不完整/);
+  // Reverse mismatch: flag says no large covers, but url-map still lists large-0.
+  await assert.rejects(restore({urlMap:fullMap, thumbCovers:true, largeCovers:false, linkedCovers:true}),
+    /大图分块映射不完整/);
+
+  // Missing top with top-tail present fails cleanly instead of a TypeError in mergeTop.
+  const topFull = JSON.parse(await readFile(join(site,urls.top)));
+  const topHeadRow = {...topFull,id:[11],name:["Second"]};
+  const [, tailUrl] = await writeShard("top-tail", topHeadRow);
+  await assert.rejects(
+    restore({meta:{...meta,top:2,topHead:1,total:3}, urls:{...urls, top:undefined, "top-tail":tailUrl}}),
+    /缺少前段或后段索引/,
+  );
+});
+
+test("rebuild rejects core index keys inside url-map sidecar because runtime only merges pack keys", async t => {
+  const {site,urls,restore} = await release(t);
+  const writeMap = async obj => {
+    const data = JSON.stringify(obj);
+    const mapUrl = "./data/url-map." + hash(data) + ".json";
+    await writeFile(join(site,mapUrl),data);
+    return mapUrl;
+  };
+  // Runtime ensureUrlMap only merges thumb/large/poll/relation/print pack keys,
+  // so a site whose core keys live only in url-map is broken online and must not
+  // be restored as a working index.
+  const termsInMap = await writeMap({terms:urls.terms});
+  const noInlineTerms = Object.fromEntries(Object.entries(urls).filter(([key]) => key !== "terms"));
+  await assert.rejects(
+    restore({urlMap:termsInMap, urls:noInlineTerms}),
+    /索引分片映射不合法/,
+  );
+  // Even with inline terms present, any non-pack key in url-map is malformed.
+  await assert.rejects(restore({urlMap:termsInMap}),/索引分片映射不合法/);
+  const coreInMap = await writeMap({rest:urls.rest});
+  await assert.rejects(restore({urlMap:coreInMap}),/索引分片映射不合法/);
+});

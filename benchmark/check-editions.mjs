@@ -2,11 +2,12 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {uiBrowser} from "./ui-browser.mjs";
-import {Search} from "../web/engine.js";
+import {Search, mergeTop} from "../web/engine.js";
 import {serve} from "../web/serve.mjs";
 
 const {meta,urls} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
 const part = name => JSON.parse(readFileSync("dist/"+urls[name]));
+const rawTop = part("top"), top = urls["top-tail"] ? mergeTop(rawTop, part("top-tail")) : rawTop;
 const zh = meta.editionLanguages.indexOf("Chinese");
 assert.ok(zh >= 0);
 const totals = {all:0,single:0,multi:0,unknown:0};
@@ -14,7 +15,7 @@ const rest = part("rest");
 if (urls["rest-extra"]) rest.extra = part("rest-extra");
 const tail = rest.editionRows ? rest : rest.extra;
 totals.unknown = rest.id.length - (tail?.editionRows.length ?? 0);
-for (const {editionRows,editionGroups} of [part("top"),tail].filter(Boolean)) {
+for (const {editionRows,editionGroups} of [top,tail].filter(Boolean)) {
   for (const i of editionRows) {
     const groups = editionGroups[i];
     if (!groups.length) totals.unknown++;
@@ -24,7 +25,7 @@ for (const {editionRows,editionGroups} of [part("top"),tail].filter(Boolean)) {
   }
 }
 console.log(totals);
-const index = new Search(part("top"),meta,part("terms"));
+const index = new Search(top,meta,part("terms"));
 index.complete(rest);
 const server = await serve("dist");
 const base = "http://127.0.0.1:"+server.address().port+"/";

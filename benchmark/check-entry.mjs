@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {serve} from "../web/serve.mjs";
+import {mergeTop} from "../web/engine.js";
 import {makeShareURL} from "../web/share.js";
 import {uiBrowser} from "./ui-browser.mjs";
 
@@ -12,7 +13,7 @@ const root = process.argv[2] || "dist";
 const html = await readFile(join(root,"index.html"),"utf8");
 const {urls,meta,cardFiles,shelfFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
 const read = async name => JSON.parse(await readFile(join(root,urls[name])));
-const top = await read("top"), rest = await read("rest");
+const topRaw = await read("top"), top = urls["top-tail"] ? mergeTop(topRaw, await read("top-tail")) : topRaw, rest = await read("rest");
 if (urls["rest-extra"]) rest.extra = await read("rest-extra");
 const rows = [[top,Math.min(72,top.id.length-1)], [rest,rest.extra?.rows[0] ?? 0], [top,0]];
 const ids = rows.map(([data,i]) => data.id[i]);

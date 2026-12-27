@@ -8,7 +8,7 @@ import {serve} from "../web/serve.mjs";
 const {meta, urls} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
 const source = k => JSON.parse(readFileSync(join("dist", urls[k])));
 const [counts, ids, lengths, widths, heights] = source("boxes");
-const games = source("top").id.concat(source("rest").id);
+const games = source("top").id.concat(urls["top-tail"] ? source("top-tail").id : [], source("rest").id);
 const targets = [], short = [];
 let start = 0;
 for (const [i,n] of counts.entries()) {

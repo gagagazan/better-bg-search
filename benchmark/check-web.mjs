@@ -14,11 +14,12 @@ const data = key => json(join("dist", urls[key]));
 // Load exactly the code a visitor receives, including the reduced Han table.
 const bundle = readdirSync("dist/assets").find(dir => /^[a-f0-9]{16}$/.test(dir));
 const built = name => import(pathToFileURL(join("dist", "assets", bundle, name)));
-const {Search} = await built("engine.js");
+const {Search, mergeTop} = await built("engine.js");
 const {suggestions, toggleTag} = await built("filters.js");
 const {fold} = await built("query.js");
 const terms = data("terms");
-const index = new Search(data("top"),meta,terms);
+const rawTop = data("top"), top = urls["top-tail"] ? mergeTop(rawTop, data("top-tail")) : rawTop;
+const index = new Search(top,meta,terms);
 if (urls.rest) {
   const rest = data("rest");
   if (urls["rest-extra"]) rest.extra = data("rest-extra");

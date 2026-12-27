@@ -37,7 +37,7 @@ function checkDetailPacks() {
   assert.equal(last+1,creditFiles.count);
   console.log(ids.length,"款游戏的署名与",creditFiles.count,"个详情分片逐项一致");
 }
-const top = part("top").id;
+const top = part("top").id.concat(urls["top-tail"] ? part("top-tail").id : []);
 const wingspan = rows[top.indexOf(266192)];
 checkDetailPacks();
 const server = await serve("dist");

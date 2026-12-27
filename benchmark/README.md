@@ -121,3 +121,40 @@ npm run benchmark:web -- .benchmark/archive --smoke
 做性能复测时，需要固定同一套浏览器版本、测试设备、网络条件和数据快照。建议用 `rp2 60m !x` 这类常用复合条件记录并比较首次可见时间、缓存命中耗时，以及输入到界面绘制的中位数和 P95，同时记下索引条目数和压缩后字节数。
 
 虚构演示包只有 34 款游戏，用来验证构建和语法逻辑即可，不能用它的耗时来代表全库性能。
+
+### 压缩口径与线上字节
+
+本地 `benchmark/serve` 使用的 `web/serve.mjs` 默认从 `.benchmark/web-cache/` 读取构建时预压缩的 Brotli 缓存（JSON 索引为 q11，部分资源分片为 q5）。Cloudflare Pages 等静态托管会在边缘动态压缩，实际级别通常低于 q11、传输字节更大。设置环境变量 `BBGS_BROTLI_Q`（0–11 的整数）后，本地服务会对文本和 JSON 响应现算对应级别的 Brotli 再发送，用于模拟线上传输口径，例如：
+
+~~~sh
+BBGS_BROTLI_Q=4 node benchmark/web.mjs
+~~~
+
+未设置或设为空字符串时行为与以前完全相同；封面图片（webp）不重复压缩。改的是服务端压缩耗时与线上级别的近似，不等于正式站实测，正式站实际上传字节用下面的只读脚本核对。
+
+`benchmark/web.mjs` 除位置参数 `<archive目录>` 和 `--smoke` 外，还支持：
+
+- `--no-build`：跳过重新构建，直接测现有产物。
+- `--dist <目录>`：指定 `live`（本地全量索引）数据集使用的 `dist/` 目录；脚本会从它的上一级目录读取 `.benchmark/web-dist.json` 记录压缩体积。
+- `--sample-dir <目录>`：指定 `sample` 数据集使用的预构建目录（默认 `.benchmark/web-sample`）。
+- `--datasets <逗号分隔列表>`：只跑指定数据集，例如 `--datasets sample,live`（可选 `catalog`、`sample`、`live`）。
+- `--out <文件>`：把 JSON 结果写到指定路径（默认 `.benchmark/web.json`）。
+
+组合示例（先自行用 `web/build.mjs` 构建好样本和正式 `dist/`）：
+
+~~~sh
+node web/build.mjs --sample .benchmark/archive/sample.sqlite
+BBGS_BROTLI_Q=4 node benchmark/web.mjs --no-build --dist dist --datasets sample,live --out .benchmark/web-q4.json
+~~~
+
+`live` 数据集的计数与首批 ID 对照值直接由被测 `dist/` 的 `top`（如有 `top-tail` 则先合并）与 `rest` 独立算出；`sample` 和 `catalog` 对照 `.benchmark/archive/` 下的 SQLite。
+
+`node benchmark/live-sizes.mjs` 只读请求正式站（默认 `https://bbgs.a-zan.xyz/`，可用 `--site-url` 换成预览地址）的首页和首屏、全库索引文件，记录实际 `Content-Encoding`、线上传输字节，并与当前目录 `.benchmark/web-dist.json` 里对应的 q11 压缩字节并列（不存在该文件时只列线上和现场 q11/q4/q3 重算值）；加 `--out <文件>` 可保存 JSON。它不修改线上任何内容。
+
+### 索引分片与测试脚本
+
+当前构建产物中，核心索引文件为 `top`（有拆分时是前 2,000 行）、`top-tail`（`top` 的剩余部分，小目录没有）、`terms`、`rest`、`rest-extra`（满足体积条件时）、`boxes` 和署名文件。包装、投票、关联、印刷信息等分片 URL 放在 `url-map` 旁车文件里。自行编写核对脚本时：
+
+- 从 `web-dist.json` 读取 `urls` 可以直接拿到所有键（含 `top`、`top-tail`、`url-map` 和各资源分片）的完整路径，值形如 `./data/<键>.<哈希>.json`；`sizes` 与 `urls` 键集合一致，都是 q11 压缩字节和原始字节。
+- 把 `top` 当作完整的前 10,000 行使用时，先检查 `urls["top-tail"]`，存在则合并后再用（`web/engine.js` 导出的 `mergeTop(top, topTail)` 就是页面 Worker 使用的合并逻辑）。
+- 页面内联的 `<script id="config">` 里只有核心 `urls` 和资源旁车地址 `urlMap`，没有直接的 `thumb-0` 等键。

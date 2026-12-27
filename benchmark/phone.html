@@ -34,7 +34,7 @@ textarea{width:100%;height:150px;font-size:16px}#error{color:#a33823}
 const config = /* config */;
 const $ = sel => document.querySelector(sel);
 $("#about").textContent = config.total.toLocaleString("en-US") + " 款 · 不含远程封面 · 版本 " + config.build.slice(0,8);
-const resource = /\/data\/(top|rest(?:-extra)?|terms|boxes)\./;
+const resource = /\/data\/(top(?:-tail)?|rest(?:-extra)?|terms|boxes)\./;
 const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
 async function perform(rounds) {
   const controls = [$("#quick"),$("#full")];
@@ -120,7 +120,7 @@ async function perform(rounds) {
     }
     const q = config.queries[0];
     $("#check").textContent = "双人条件匹配 " + q.count + " 款，资料不足 " + q.unknown + " 款。已核对 " + changes + " 次输入。";
-    $("#cache").textContent = report.verifiedCache ? "每次重开的四份索引均命中缓存。" : "资源计时未能证实所有缓存命中。重开数据仅代表第二次访问。";
+    $("#cache").textContent = report.verifiedCache ? "每次重开的首屏与全库索引文件均命中缓存。" : "资源计时未能证实所有缓存命中。重开数据仅代表第二次访问。";
     $("textarea").value = JSON.stringify(report);
     $("#result").hidden = false;
   } catch(e) {

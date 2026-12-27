@@ -9,15 +9,16 @@ import {parseArgs} from "node:util";
 import {chromium} from "playwright";
 import {serve} from "../web/serve.mjs";
 import {reference} from "./ui-probe.mjs";
+import {mergeTop} from "../web/engine.js";
 
 const {values:args} = parseArgs({options:{
   smoke:{type:"boolean"},json:{type:"boolean"},"delay-vault":{type:"boolean"},distinct:{type:"boolean"},pick:{type:"boolean"},
 }});
 const changes = args.smoke ? 6 : 100;
 const {meta,urls,sizes} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
-for (const path of Object.values(urls)) assert.match(path,/^\.\/data\/(top|rest(?:-extra)?|terms|boxes|credits(?:-front)?|(?:poll|relation)-\d+)\.[a-f0-9]+\.json$/);
+for (const path of Object.values(urls)) assert.match(path,/^\.\/data\/[a-z0-9-]+\.[a-f0-9]+\.json$/);
 const data = key => JSON.parse(readFileSync(join("dist",urls[key])));
-const top = data("top"), rest = data("rest");
+const rawTop = data("top"), top = urls["top-tail"] ? mergeTop(rawTop, data("top-tail")) : rawTop, rest = data("rest");
 if (urls["rest-extra"]) rest.extra = data("rest-extra");
 assert.equal(top.id.length,meta.top);
 assert.equal(top.id.length+rest.id.length,meta.total);

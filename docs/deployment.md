@@ -75,6 +75,8 @@ npm run preview
 
 后段索引超过 16 MiB 且包含玩法详情时，构建会将基础目录和玩法详情分别写入 `rest` 和 `rest-extra`，各自按内容生成文件名。浏览器并行下载两份文件，合并校验后才切换到全库。发布时保留同一次构建的 HTML 和全部索引文件。用 `--from-site` 重建时，旧版单文件和新版分片都可读取。
 
+前段索引 `top` 达到 4,000 行及以上时会拆成 `top`（前 2,000 行）和 `top-tail`（其余行），`meta.top` 仍为前段总行数，另记 `meta.topHead` 为头部行数；更小的目录（如演示或样本包）不拆。浏览器先按 `top` 显示部分结果并提示「已找到 N 款」，收到 `top-tail` 后并回完整的 `top`。`thumb-*`、`large-*`、`print-*`、`poll-*`、`relation-*` 等资源分片的 URL 集中在带哈希的 `url-map` 旁车 JSON 中，地址写在页面配置的 `config.urlMap`；内联的 `config.urls` 只保留核心索引文件，浏览器在需要封面分片、投票明细或关联分片时才读取 `url-map`（正常浏览时也会在 `top` 就绪后低优先级预取）。`.benchmark/web-dist.json` 里的 `urls` 仍是包含 `top-tail`、`url-map` 和全部分片键的完整扁平表；按下面 R2 流程上传 `urls` 引用的全部文件即可，无需额外处理。
+
 初次部署建议先把网页和索引放在同一个 Pages 项目里，省去额外的跨域配置。根据 [Pages 限制](https://developers.cloudflare.com/pages/platform/limits/)，单个静态文件不能超过 25 MiB。按上表选一种方式生成 `dist/`，再检查体积并启动只读预览。
 
 ~~~sh

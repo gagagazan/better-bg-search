@@ -32,9 +32,11 @@ try {
     // download the initial index or dictionary twice in a single visit.
     const index = "/" + key + "/index.html";
     const first = requests.slice(requests.indexOf(index),requests.lastIndexOf(index));
-    for (const part of ["top","terms"])
+    for (const part of ["top","top-tail","terms"])
       assert.equal(first.filter(url => url.startsWith("/"+key+"/data/"+part+".")).length,1,part);
-    const count = requests.filter(url=>url.startsWith("/"+key+"/data/")).length;
+    // url-map is an optional low-priority sidecar outside phone.html's measured index files.
+    const count = requests.filter(url => url.startsWith("/"+key+"/data/") &&
+      !url.startsWith("/"+key+"/data/url-map.")).length;
     if (report.verifiedCache) assert.equal(count,report.pages[0].files);
     assert.equal(pages.filter(p=>p===key).length,2);
   }

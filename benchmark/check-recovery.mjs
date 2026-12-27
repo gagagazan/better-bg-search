@@ -417,7 +417,7 @@ try {
     await page.waitForSelector(ready+" .record");
     assert.equal(await page.isVisible("#detail"),false);
   });
-  for (const name of ["top","terms","rest","rest-extra"]) await check(name+" 挂起与恢复",async page => {
+  for (const name of ["top","top-tail","terms","rest","rest-extra"]) await check(name+" 挂起与恢复",async page => {
     await page.clock.install();
     // Isolate a stalled data request. Advancing the clock during the
     // worker import would simulate a second, unrelated startup failure.
@@ -444,6 +444,11 @@ try {
     const tail = name.startsWith("rest");
     if (name === "rest") {
       await page.waitForSelector("html[data-credits=ready] .record");
+    } else if (name === "top-tail") {
+      // Head of top arrives while top-tail is stalled: partial count and
+      // top-head state stay up until the 20s tail guard fires.
+      await page.waitForSelector("html[data-index=top-head] .record");
+      await page.waitForFunction(() => document.querySelector("#count").textContent.includes("已找到"));
     } else if (tail) {
       await page.waitForSelector(".record");
       await page.waitForSelector("html[data-index=top] #results[data-sequence]",{state:"attached"});
@@ -454,7 +459,8 @@ try {
     await page.waitForSelector(retry);
     assert.equal(await page.getAttribute("#results","aria-busy"),"false");
     assert.doesNotMatch(await page.innerText("#count"),/检索中/);
-    if (tail) assert.ok(await page.locator(".record").count());
+    if (tail || name === "top-tail") assert.ok(await page.locator(".record").count());
+    if (name === "top-tail") assert.match(await page.innerText("#notice"),/其余目录加载失败/);
     intercept = null;
     response.destroy();
     if (name === "top") {
@@ -464,6 +470,243 @@ try {
     await page.waitForSelector(ready,{state:"attached"});
     if (name === "rest") assert.equal(await page.innerText("#count b"),"2,007");
     if (name === "rest-extra") assert.equal(await page.innerText("#count b"),"0");
+    if (name === "top-tail") {
+      await page.waitForFunction(() => document.querySelector("#count").textContent.trim().startsWith("共 "));
+    }
+  });
+  await check("top-tail 先于 top 到达时不误报超时，top 到后无需重下直接合并",async page => {
+    page.setDefaultTimeout(15000);
+    await page.clock.install();
+    await page.addInitScript(() => {
+      window.__posted = [];
+      window.__tools = {};
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(data,...rest) {
+        window.__posted.push(data?.type);
+        return post.call(this,data,...rest);
+      };
+      const context = {registerTool(tool) { window.__tools[tool.name] = tool; }};
+      Object.defineProperty(navigator,"modelContext",{value:context,configurable:true});
+      Object.defineProperty(document,"modelContext",{value:context,configurable:true});
+    });
+    let topRes, topStartedResolve, topBytes, sent = 0;
+    const slices = 40;
+    const topStarted = new Promise(r => { topStartedResolve = r; });
+    let topRequests = 0, tailRequests = 0;
+    intercept = (url,res) => {
+      if (url.includes("/top-tail.")) { tailRequests++; return false; }
+      if (!url.includes("/top.")) return false;
+      topRequests++;
+      if (!topBytes) topBytes = brotliCompressSync(readFileSync("dist"+url),{params:{[constants.BROTLI_PARAM_QUALITY]:4}});
+      res.writeHead(200,{"Content-Type":"application/json","Content-Encoding":"br"});
+      topRes = res;
+      topStartedResolve();
+      return true;
+    };
+    try {
+      await page.goto(base,{waitUntil:"domcontentloaded"});
+      await topStarted;
+      await page.waitForFunction(() => !!window.__tools.bbgs_search);
+      // WebMCP ready() loads top (already in flight) and top-tail in parallel,
+      // so top-tail reaches the worker and waits in pendingTopTail.
+      await page.evaluate(() => {
+        window.__searchState = "running";
+        window.__tools.bbgs_search.execute({query:"Catan"}).then(
+          result => {
+            // Tool errors resolve as {error}, not as a rejection.
+            window.__searchState = result && !result.error && Number.isInteger(result.count)
+              ? "ok" : "err:" + (result?.error ?? "missing count");
+          },
+          error => { window.__searchState = "err:" + error.message; },
+        );
+      });
+      await page.waitForFunction(() => window.__posted.includes("top-tail") && !window.__posted.includes("top"));
+      // Advance past top-tail's 20s window while top is still streaming (so
+      // its own 20s inactivity clock resets and top never times out).
+      for (let i = 0; i < 22; i++) {
+        topRes.write(topBytes.subarray(Math.floor(sent*topBytes.length/slices),Math.floor((sent+1)*topBytes.length/slices)));
+        sent++;
+        await new Promise(r => setTimeout(r,60));
+        await page.clock.fastForward(1000);
+      }
+      assert.equal(await page.locator(retry).count(),0);
+      assert.equal(await page.getAttribute("html","data-index"),null);
+      assert.equal(await page.evaluate(() => window.__searchState),"running");
+      intercept = null;
+      topRes.write(topBytes.subarray(Math.floor(sent*topBytes.length/slices)));
+      topRes.end();
+      topRes = null;
+      await page.waitForSelector(ready+" .record",{state:"attached"});
+      assert.equal(topRequests,1);
+      assert.equal(tailRequests,1);
+      for (let i = 0; i < 100 && await page.evaluate(() => window.__searchState) === "running"; i++)
+        await new Promise(r => setTimeout(r,50));
+      assert.equal(await page.evaluate(() => window.__searchState),"ok");
+      assert.match((await page.innerText("#count")).trim(),/^共\s/);
+    } finally {
+      intercept = null;
+      if (topRes && !topRes.writableEnded) topRes.destroy();
+    }
+  });
+  await check("top-tail 失败且 rest 就绪后新 ID 解析不挂起，重试尾段可恢复",async page => {
+    await page.addInitScript(() => {
+      window.__resolveOut = [];
+      window.__resolveIn = [];
+      window.__readyParts = [];
+      const NativeWorker = window.Worker;
+      window.Worker = class extends NativeWorker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", e => {
+            if (e.data?.type === "resolved") window.__resolveIn.push(e.data.request);
+            if (e.data?.type === "ready") window.__readyParts.push(e.data.part);
+          });
+        }
+        postMessage(data,...rest) {
+          if (data?.type === "resolve") window.__resolveOut.push({request:data.request, ids:data.ids});
+          return super.postMessage(data,...rest);
+        }
+      };
+    });
+    const cfg = JSON.parse(readFileSync("dist/index.html","utf8")
+      .match(/<script id="config" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+    const idsOf = url => JSON.parse(readFileSync("dist" + url.slice(1),"utf8")).id;
+    const headIds = new Set(idsOf(cfg.urls.top)), restIds = new Set(idsOf(cfg.urls.rest));
+    const tailId = idsOf(cfg.urls["top-tail"]).find(id => !headIds.has(id) && !restIds.has(id));
+    assert.ok(tailId);
+
+    let tailRequests = 0;
+    intercept = (url,res) => {
+      if (!url.includes("/top-tail.")) return false;
+      tailRequests++;
+      if (tailRequests === 1) {
+        res.writeHead(503,{"Content-Type":"text/plain"});
+        res.end("simulated tail failure");
+        return true;
+      }
+      return false;
+    };
+    await page.goto(base,{waitUntil:"domcontentloaded"});
+    await page.waitForSelector(retry);
+    await page.waitForFunction(() => window.__readyParts.includes("rest") &&
+      document.documentElement.dataset.index === "top-head" && !!document.querySelector("#notice button"));
+
+    const reqId = await page.evaluate(id => {
+      document.getElementById("results").inert = false;
+      const wrap = document.createElement("div");
+      wrap.dataset.id = String(id);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.open = "";
+      wrap.append(button);
+      document.body.append(wrap);
+      const before = window.__resolveOut.length;
+      button.click();
+      wrap.remove();
+      const calls = window.__resolveOut.slice(before).filter(m => m.ids?.includes(id));
+      return calls[calls.length - 1]?.request;
+    },tailId);
+    assert.ok(reqId != null,"应发出一次 ID 解析请求");
+    await page.waitForFunction(request => window.__resolveIn.includes(request),reqId);
+
+    await page.click(retry);
+    await page.waitForSelector(ready,{state:"attached"});
+    await page.waitForFunction(() => document.querySelector("#count").textContent.trim().startsWith("共 "));
+    // dataset.index="full" is set in the same synchronous onmessage turn as
+    // library.ready(), so a still-queued job would already have re-dispatched here.
+    assert.equal(await page.evaluate(request =>
+      window.__resolveOut.filter(m => m.request === request).length,reqId),1,
+      "已结束的解析任务不应在 ready('top-tail') 时被重发（失败窗口内不得滞留 jobs）");
+    assert.equal(tailRequests,2);
+    await query(page,"id:" + tailId);
+    await page.waitForSelector(ready + " .record");
+    await page.locator(".record h2 [data-open]").first().click();
+    await page.waitForSelector("#detail[open]");
+  });
+  await check("saveData 下头段解析 top-tail 的 ID 只拉尾段、不抢下 rest",async page => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator,"connection",{value:{saveData:true},configurable:true});
+      window.__resolveOut = [];
+      window.__resolveIn = [];
+      window.__resolvedCounts = [];
+      window.__readyParts = [];
+      const NativeWorker = window.Worker;
+      window.Worker = class extends NativeWorker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", e => {
+            if (e.data?.type === "resolved") {
+              window.__resolveIn.push(e.data.request);
+              window.__resolvedCounts.push({request:e.data.request, count:e.data.rows.length});
+            }
+            if (e.data?.type === "ready") window.__readyParts.push(e.data.part);
+          });
+        }
+        postMessage(data,...rest) {
+          if (data?.type === "resolve") window.__resolveOut.push({request:data.request, ids:data.ids});
+          return super.postMessage(data,...rest);
+        }
+      };
+    });
+    const cfg = JSON.parse(readFileSync("dist/index.html","utf8")
+      .match(/<script id="config" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+    const idsOf = url => JSON.parse(readFileSync("dist" + url.slice(1),"utf8")).id;
+    const headIds = new Set(idsOf(cfg.urls.top)), restIds = new Set(idsOf(cfg.urls.rest));
+    const tailId = idsOf(cfg.urls["top-tail"]).find(id => !headIds.has(id) && !restIds.has(id));
+    assert.ok(tailId);
+
+    let restRequests = 0, tailRequests = 0;
+    page.on("request",req => {
+      if (req.url().includes("/data/rest.")) restRequests++;
+      if (req.url().includes("/data/top-tail.")) tailRequests++;
+    });
+    let holdTail = true, heldTail = null, tailStartedResolve;
+    const tailStarted = new Promise(r => { tailStartedResolve = r; });
+    intercept = (url,res) => {
+      if (!url.includes("/top-tail.") || !holdTail) return false;
+      heldTail = {req:res.req, res};
+      tailStartedResolve();
+      return true;
+    };
+    await page.goto(base,{waitUntil:"domcontentloaded"});
+    await tailStarted;
+    await page.waitForFunction(() => window.__readyParts.includes("top") &&
+      document.documentElement.dataset.index === "top-head");
+    assert.equal(restRequests,0,"saveData 下 top 就绪后不应预取 rest");
+
+    const reqId = await page.evaluate(id => {
+      document.getElementById("results").inert = false;
+      const wrap = document.createElement("div");
+      wrap.dataset.id = String(id);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.open = "";
+      wrap.append(button);
+      document.body.append(wrap);
+      const before = window.__resolveOut.length;
+      button.click();
+      wrap.remove();
+      const calls = window.__resolveOut.slice(before).filter(m => m.ids?.includes(id));
+      return calls[calls.length - 1]?.request;
+    },tailId);
+    assert.ok(reqId != null,"应发出一次 ID 解析请求");
+    await page.waitForFunction(request => window.__resolveIn.includes(request),reqId);
+    // Allow any (unwanted) rest XHR started by more() to reach page.on("request").
+    await page.evaluate(() => new Promise(r => setTimeout(r,300)));
+    assert.equal(restRequests,0,"头段解析 tail ID 不应提前下载 rest");
+
+    holdTail = false;
+    const held = heldTail;
+    heldTail = null;
+    if (held && !held.res.writableEnded && !held.res.destroyed) serve(held.req,held.res);
+    await page.waitForSelector('html[data-index=top] #results[aria-busy=false]',{state:"attached"});
+    await page.waitForFunction(request => {
+      const found = [...window.__resolvedCounts].reverse().find(r => r.request === request);
+      return found && found.count === 1;
+    },reqId);
+    assert.equal(restRequests,0,"tail 到齐后 ID 已解析完成，整个过程都不需要 rest");
+    assert.equal(tailRequests,1,"top-tail 不应被重复下载");
+    assert.match((await page.innerText("#count")).trim(),/^共\s/);
   });
   await check("持续传输超过 20 秒仍获得全库结果",async page => {
     page.setDefaultTimeout(40000);

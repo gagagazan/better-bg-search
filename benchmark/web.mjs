@@ -2,19 +2,27 @@
 // Inject paint probes only in Playwright, never in the shipped page.
 import {chromium} from "playwright";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {existsSync, mkdirSync, readFileSync} from "node:fs";
 import {install, reference, stats} from "./ui-probe.mjs";
 import {readFile, writeFile} from "node:fs/promises";
 import {cpus} from "node:os";
 import {DatabaseSync} from "node:sqlite";
 import {execFileSync} from "node:child_process";
-import {join} from "node:path";
+import {dirname, join} from "node:path";
 import {parseArgs} from "node:util";
 import {serve} from "../web/serve.mjs";
 
-const {values:{smoke, manifest}, positionals:[archive = ".benchmark/archive"]} = parseArgs({
-  allowPositionals:true, options:{smoke:{type:"boolean"}, manifest:{type:"string"}},
+const {values: opts, positionals:[archive = ".benchmark/archive"]} = parseArgs({
+  allowPositionals:true, options:{smoke:{type:"boolean"}, manifest:{type:"string"},
+    "no-build":{type:"boolean"}, dist:{type:"string"}, "sample-dir":{type:"string"},
+    datasets:{type:"string"}, out:{type:"string"}},
 });
+const {smoke, manifest} = opts;
+const noBuild = !!opts["no-build"];
+const distDir = opts.dist || "dist";
+const sampleDir = opts["sample-dir"] || ".benchmark/web-sample";
+const datasetNames = opts.datasets ? opts.datasets.split(",") : ["catalog", "sample", "live"];
+const outFile = opts.out || (".benchmark/web" + (smoke ? "-smoke" : "") + ".json");
 const runs = smoke ? 2 : 20, changes = smoke ? 6 : 100;
 const profiles = {desktop:{width:1366,height:768}, mobile:{width:390,height:844}};
 const pair = "推荐人数:2 时长<=60 !扩展";
@@ -25,14 +33,38 @@ const queries = {
 };
 queries.live = queries.sample;
 
+function readConfig(dir) {
+  const html = readFileSync(join(dir, "index.html"), "utf8");
+  return JSON.parse(html.match(/<script id="config" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+}
+
+// Concatenate physical top + top-tail columns for the oracle (independent of engine.js).
+function mergeParts(a, b) {
+  const out = {...a}, offset = a.id.length;
+  const shared = new Set(["editionGroups", "editionLabels", "editionOrder"]);
+  for (const key of Object.keys(b)) {
+    if (shared.has(key)) continue;
+    const x = a[key], y = b[key];
+    if (Array.isArray(x) || Array.isArray(y)) out[key] = (x || []).concat(y || []);
+    else if ((x && typeof x === "object") || (y && typeof y === "object")) {
+      const merged = Object.assign({}, x || {});
+      for (const [k, v] of Object.entries(y || {})) merged[Number(k) + offset] = v;
+      out[key] = merged;
+    }
+  }
+  return out;
+}
+
 function expected(dataset) {
   const rows = [];
   if (dataset === "live") {
-    const {urls} = JSON.parse(readFileSync(".benchmark/web-dist.json"));
-    const data = name => JSON.parse(readFileSync(join("dist", urls[name])));
+    const {meta, urls} = readConfig(distDir);
+    const data = name => JSON.parse(readFileSync(join(distDir, urls[name].replace(/^\.\//, ""))));
+    const top = urls["top-tail"] ? mergeParts(data("top"), data("top-tail")) : data("top");
     const rest = data("rest");
     if (urls["rest-extra"]) rest.extra = data("rest-extra");
-    const live = reference(data("top"), rest);
+    assert.equal(top.id.length, meta.top);
+    const live = reference(top, rest);
     live.push(live[0]);
     assert.deepEqual(live.map(row => row.q), queries.live);
     return live;
@@ -63,7 +95,7 @@ async function measure(browser, url, dataset, profile) {
   const oracle = expected(dataset);
   const mobile = profile === "mobile", viewport = profiles[profile];
   const cold = [], warm = [], ready = [], cachedReady = [], full = [], cachedFull = [], input = [];
-  const boxes = [], cachedBoxes = [];
+  const boxes = [], cachedBoxes = [], coldBytes = [], warmBytes = [];
   const settings = queries[dataset];
   const target = url + (settings[0] ? "#q=" + encodeURIComponent(settings[0]) : "");
   for (let run = 0; run < runs; run++) {
@@ -97,15 +129,16 @@ async function measure(browser, url, dataset, profile) {
           (!JSON.parse(document.getElementById("config").textContent).urls.boxes || document.documentElement.dataset.boxes === "ready"));
         const data = await page.evaluate(() => ({
           ...window.probe,
-          sizes:performance.getEntriesByType("resource").filter(e=>/\/(top|rest(?:-extra)?|terms|boxes)\./.test(e.name)).map(e=>e.transferSize),
+          sizes:performance.getEntriesByType("resource").filter(e=>/\/(top(?:-tail)?|rest(?:-extra)?|terms|boxes)\./.test(e.name)).map(e=>e.transferSize),
           files:Object.keys(JSON.parse(document.getElementById("config").textContent).urls)
-            .filter(key=>["top","terms","rest","rest-extra","boxes"].includes(key)).length
+            .filter(key=>["top","top-tail","terms","rest","rest-extra","boxes"].includes(key)).length
         }));
         assert.equal(data.sizes.length, data.files);
         assert.ok(data.sizes.every(n => cached ? n === 0 : n > 0), JSON.stringify(data.sizes));
         (cached ? warm : cold).push(data.first);
         (cached ? cachedReady : ready).push(firstResult);
         (cached ? cachedFull : full).push(data.full);
+        (cached ? warmBytes : coldBytes).push(data.sizes.reduce((a, b) => a + b, 0));
         if (data.boxes) (cached ? cachedBoxes : boxes).push(data.boxes);
       }
       if (run === runs-1) {
@@ -121,17 +154,19 @@ async function measure(browser, url, dataset, profile) {
     } finally { await ctx.close(); }
   }
   return {dataset, profile, cold:stats(cold), warm:stats(warm), ready:stats(ready), cachedReady:stats(cachedReady),
-    full:stats(full), cachedFull:stats(cachedFull), input:stats(input),
+    full:stats(full), cachedFull:stats(cachedFull), input:stats(input), coldBytes:stats(coldBytes), warmBytes:stats(warmBytes),
     ...(boxes.length ? {boxes:stats(boxes), cachedBoxes:stats(cachedBoxes)} : {})};
 }
 
-execFileSync(process.execPath, ["web/build.mjs", ...(manifest ? ["--manifest", manifest] : [])], {stdio:"inherit"});
-execFileSync(process.execPath, ["web/build.mjs", "--sample", join(archive,"sample.sqlite")], {stdio:"inherit"});
+if (!noBuild) {
+  execFileSync(process.execPath, ["web/build.mjs", ...(manifest ? ["--manifest", manifest] : [])], {stdio:"inherit"});
+  execFileSync(process.execPath, ["web/build.mjs", "--sample", join(archive,"sample.sqlite")], {stdio:"inherit"});
+}
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE || undefined});
 const results = {browser:browser.version(), host:cpus()[0].model, runs:[]};
 try {
-  for (const dataset of ["catalog", "sample", "live"]) {
-    const server = await serve(dataset === "sample" ? ".benchmark/web-sample" : "dist");
+  for (const dataset of ["catalog", "sample", "live"].filter(name => datasetNames.includes(name))) {
+    const server = await serve(dataset === "sample" ? sampleDir : distDir);
     const url = "http://127.0.0.1:" + server.address().port + "/";
     try {
       for (const profile of Object.keys(profiles)) {
@@ -141,6 +176,8 @@ try {
       }
     } finally { server.close(); }
   }
-  results.sizes = JSON.parse(await readFile(".benchmark/web-dist.json")).sizes;
-  await writeFile(".benchmark/web" + (smoke ? "-smoke" : "") + ".json", JSON.stringify(results, null, 2) + "\n");
+  const webDistPath = join(dirname(distDir), ".benchmark/web-dist.json");
+  if (existsSync(webDistPath)) results.sizes = JSON.parse(await readFile(webDistPath, "utf8")).sizes;
+  mkdirSync(dirname(outFile), {recursive:true});
+  await writeFile(outFile, JSON.stringify(results, null, 2) + "\n");
 } finally { await browser.close(); }
