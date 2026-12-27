@@ -120,6 +120,7 @@ const loading = new Set(), failures = new Set();
 let creditAttempt = 0;
 // A stalled download must not leave a query waiting indefinitely.
 const deadlines = new Map();
+let workerStarted = false;
 let topSent = false;
 function finishLoad(part) {
   const guard = deadlines.get(part);
@@ -174,7 +175,8 @@ function status(message = "", action = "") {
     notice.textContent = message;
     return;
   }
-  const label = action !== "retry" ? "清空条件" : failures.has("worker") ? "刷新页面" : "重新加载";
+  const label = action === "reload" ? "刷新页面" :
+    action !== "retry" ? "清空条件" : failures.has("worker") ? "刷新页面" : "重新加载";
   // A partial result can repeat a failure between pointerdown and pointerup.
   // Replacing the pressed node would silently cancel the click in WebKit.
   let button = notice.lastElementChild;
@@ -182,7 +184,7 @@ function status(message = "", action = "") {
     if (notice.firstChild.data !== message) notice.firstChild.data = message;
   } else {
     button = document.createElement("button");
-    button.onclick = action === "retry" ? retry : () => update("");
+    button.onclick = action === "retry" ? retry : action === "reload" ? () => location.reload() : () => update("");
     notice.replaceChildren(message,button);
   }
   if (button.textContent !== label) button.textContent = label;
@@ -364,13 +366,18 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
     ]);
     if (deadlines.get(part) !== guard) return;
     const armTimer = () => {
-      if (deadlines.get(part) === guard && !guard.timer)
-        guard.timer = setTimeout(() => failure(part),20000);
+      if (deadlines.get(part) !== guard || guard.timer) return;
+      // A module worker cannot consume any queued part before its imports have
+      // run. Do not spend a part's processing budget during worker startup;
+      // top-tail also stays deferred until top has been posted ahead of it.
+      if (!workerStarted || (part === "top-tail" && !topSent)) {
+        guard.armTimer = armTimer;
+        return;
+      }
+      guard.armTimer = null;
+      guard.timer = setTimeout(() => failure(part),20000);
     };
-    // A prefetched top-tail can finish downloading before top is even sent to
-    // the worker. Do not run its 20s worker budget while top is still downloading.
-    if (part === "top-tail" && !topSent) guard.armTimer = armTimer;
-    else armTimer();
+    armTimer();
     if (labels) {
       // A shared link may contain an English tag before its dictionary loads.
       if (state.q) controls();
@@ -1099,10 +1106,27 @@ function paint(data) {
   }
 }
 
-const startupTimer = setTimeout(() => failure("worker"),20000);
+const slowWorkerMessage = "检索程序加载较慢，可继续等待。";
+let slowWorker = false;
+const startupTimer = setTimeout(() => {
+  // Module imports may simply be waiting on a slow network. Keep every download
+  // and the queued messages alive; only a real worker error is a fatal failure.
+  if (failures.size) return;
+  slowWorker = true;
+  status(slowWorkerMessage,"reload");
+},20000);
 worker.onmessage = ({data}) => {
   if (failures.has("worker")) return;
-  if (data.type === "started") return clearTimeout(startupTimer);
+  if (data.type === "started") {
+    clearTimeout(startupTimer);
+    workerStarted = true;
+    for (const guard of deadlines.values()) guard.armTimer?.();
+    if (slowWorker) {
+      slowWorker = false;
+      if ($("#notice").firstChild?.data === slowWorkerMessage) status();
+    }
+    return;
+  }
   if (data.type === "resolved") return library.resolved(data);
   if (data.type === "creditEdit") {
     const edit = credits.take("edit",data.request,state.q);

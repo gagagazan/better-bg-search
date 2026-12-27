@@ -256,21 +256,137 @@ try {
     assert.ok(await page.isVisible(".pager"));
     assert.ok(await page.isEnabled("#random"));
   });
-  await check("Worker 启动挂起后刷新恢复当前条件",async page => {
+  for (const module of ["worker","masks"]) await check(module+" 模块慢于 20 秒时保留下载并在到齐后自动恢复",async page => {
     await page.clock.install();
-    let calls = 0;
-    intercept = url => url.endsWith("/worker.js") && ++calls === 1;
+    await page.addInitScript(() => {
+      window.__startupParts = [];
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(data,...args) {
+        window.__startupParts.push(data?.type);
+        return post.call(this,data,...args);
+      };
+    });
+    let heldModule, moduleCalls = 0;
+    const cancelled = [];
+    intercept = (url,res) => {
+      if (/\/(?:top|top-tail|rest|rest-extra)\.[^/]+\.json$/.test(url))
+        res.on("close",() => { if (!res.writableEnded) cancelled.push(url); });
+      if (!url.endsWith("/"+module+".js")) return false;
+      moduleCalls++;
+      heldModule = res;
+      return true;
+    };
+    const script = page.waitForRequest(new RegExp("/"+module+"\\.js$"));
+    await page.goto(base+"#q=pub:FFG",{waitUntil:"domcontentloaded"});
+    await script;
+    await page.waitForFunction(() => !!document.querySelector("#next").onclick);
+    await page.waitForFunction(() => ["top","top-tail","rest","boxes","credits"]
+      .every(part => window.__startupParts.includes(part)));
+    await page.clock.fastForward(21000);
+    assert.doesNotMatch(await page.innerText("#notice"),/检索程序启动失败/);
+    assert.match(await page.innerText("#notice"),/加载较慢/);
+    assert.equal(await page.innerText(retry),"刷新页面");
+    assert.deepEqual(cancelled,[],"慢启动不应取消正在下载的索引");
+    intercept = null;
+    serve(heldModule.req,heldModule);
+    heldModule = null;
+    await page.waitForSelector(ready+" .record");
+    assert.equal(await page.innerText("#count b"),"2,007");
+    assert.equal(await page.locator(retry).count(),0,"启动成功后应撤掉慢提示");
+    assert.equal(moduleCalls,1,"慢启动恢复不应重复创建 Worker 或重下模块");
+  });
+  await check("Worker 慢启动提示可手动刷新并保留当前条件",async page => {
+    await page.clock.install();
+    await page.addInitScript(() => {
+      window.__startupParts = [];
+      const post = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function(data,...args) {
+        window.__startupParts.push(data?.type);
+        return post.call(this,data,...args);
+      };
+    });
+    let documentCalls = 0;
+    page.on("request",request => {
+      if (request.resourceType() === "document") documentCalls++;
+    });
+    intercept = (url,res) => {
+      if (!url.endsWith("/worker.js") || documentCalls > 1) return false;
+      return true;
+    };
     const script = page.waitForRequest(/\/worker\.js$/);
     await page.goto(base+"#q=pub:FFG",{waitUntil:"domcontentloaded"});
     await script;
     await page.waitForFunction(() => !!document.querySelector("#next").onclick);
+    await page.waitForFunction(() => ["top","top-tail","rest","boxes","credits"]
+      .every(part => window.__startupParts.includes(part)));
     await page.clock.fastForward(21000);
-    await page.waitForSelector(retry);
-    assert.match(await page.innerText(retry),/刷新/);
+    assert.match(await page.innerText("#notice"),/加载较慢/);
+    assert.equal(await page.innerText(retry),"刷新页面");
     await page.click(retry);
     await page.waitForSelector('html[data-credits=ready][data-index=full] #results[aria-busy=false] .record');
     assert.equal(await page.innerText("#count b"),"2,007");
-    assert.equal(calls,2);
+    assert.equal(documentCalls,2);
+  });
+  await check("Worker 真实加载失败可刷新并保留当前条件",async page => {
+    let documentCalls = 0, workerCalls = 0;
+    page.on("request",request => {
+      if (request.resourceType() === "document") documentCalls++;
+    });
+    intercept = (url,res) => {
+      if (!url.endsWith("/worker.js") || documentCalls > 1) return false;
+      workerCalls++;
+      res.writeHead(503,{"Content-Type":"text/plain"});
+      res.end("模拟 Worker 加载失败");
+      return true;
+    };
+    await page.goto(base+"#q=pub:FFG",{waitUntil:"domcontentloaded"});
+    await page.waitForSelector(retry);
+    assert.match(await page.innerText("#notice"),/检索程序启动失败/);
+    assert.equal(await page.innerText(retry),"刷新页面");
+    await page.click(retry);
+    await page.waitForSelector('html[data-credits=ready][data-index=full] #results[aria-busy=false] .record');
+    assert.equal(await page.innerText("#count b"),"2,007");
+    assert.equal(workerCalls,1);
+    assert.equal(documentCalls,2);
+  });
+  await check("慢启动不覆盖已有索引错误，Worker 到齐后仍可重试",async page => {
+    await page.clock.install();
+    await page.addInitScript(() => {
+      window.workerStarted = false;
+      const NativeWorker = window.Worker;
+      window.Worker = class extends NativeWorker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message",({data}) => {
+            if (data.type === "started") window.workerStarted = true;
+          });
+        }
+      };
+    });
+    let heldWorker;
+    intercept = (url,res) => {
+      if (url.includes("/top.")) {
+        res.writeHead(503,{"Content-Type":"text/plain"});
+        res.end("模拟首段失败");
+        return true;
+      }
+      if (!url.endsWith("/worker.js")) return false;
+      heldWorker = res;
+      return true;
+    };
+    await page.goto(base+"#q=pub:FFG",{waitUntil:"domcontentloaded"});
+    await page.waitForSelector(retry);
+    assert.match(await page.innerText("#notice"),/索引加载失败/);
+    await page.clock.fastForward(21000);
+    assert.match(await page.innerText("#notice"),/索引加载失败/);
+    assert.doesNotMatch(await page.innerText("#notice"),/加载较慢|检索程序启动失败/);
+    intercept = null;
+    serve(heldWorker.req,heldWorker);
+    await page.waitForFunction(() => window.workerStarted);
+    assert.match(await page.innerText("#notice"),/索引加载失败/);
+    await page.click(retry);
+    await page.waitForSelector('html[data-credits=ready][data-index=full] #results[aria-busy=false] .record');
+    assert.equal(await page.innerText("#count b"),"2,007");
   });
   await check("署名后段先失败时前段仍可用",async page => {
     let front;
