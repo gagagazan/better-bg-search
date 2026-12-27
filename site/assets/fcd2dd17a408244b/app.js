@@ -258,9 +258,9 @@ export function attachLibrary(app) {
     if (!memberships && usesPersonal(q)) return storage();
   }
 
-  function dispatch(id, job) {
+  function dispatch(id, job, force = false) {
     const part = root.dataset.index;
-    if (!part || part === job.sent) return;
+    if (!part || (!force && part === job.sent)) return;
     job.sent = part;
     app.worker.postMessage({type:"resolve", request:id, ids:job.ids, details:job.details});
   }
@@ -273,14 +273,15 @@ export function attachLibrary(app) {
     });
   }
   function ready() {
-    for (const [id,job] of jobs) dispatch(id,job);
+    for (const [id,job] of jobs) dispatch(id,job,true);
   }
   function resolved({request, rows, partial}) {
     const job = jobs.get(request);
     if (!job) return;
-    if (partial && rows.length < job.ids.length && !app.failed && app.tail) {
+    // Only stay pending when app.more() keeps a part in flight; a failed part
+    // nobody is retrying must not hold the Promise forever.
+    if (partial && rows.length < job.ids.length && !app.failed && app.more()) {
       if (rows.length) job.onPartial?.(rows);
-      if (root.dataset.index !== "full") app.more();
       return;
     }
     jobs.delete(request);
@@ -384,7 +385,55 @@ export function attachLibrary(app) {
 const $ = selector => document.querySelector(selector);
 const html = document.documentElement;
 const config = $("#config");
-const {meta, urls, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost} = config.data ?? JSON.parse(config.textContent);
+const configData = config.data ?? JSON.parse(config.textContent);
+config.data = configData;
+const {meta, urls, urlMap:urlMapUrl, thumbCovers, largeCovers, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost} = configData;
+const hasThumbCovers = thumbCovers ?? !!urls["thumb-0"];
+const hasLargeCovers = largeCovers ?? !!urls["large-0"];
+// Pack URLs live in one small hashed sidecar so the inline HTML stays small.
+// Merge into the shared urls object on demand; failures can be retried.
+let urlMapPromise, urlMapDone = !urlMapUrl;
+function ensureUrlMap() {
+  if (urlMapDone) return Promise.resolve();
+  return urlMapPromise ??= download(urlMapUrl,"json","low").then(map => {
+    for (const key of Object.keys(map)) {
+      if (/^(?:thumb|large|poll|relation)-\d+$|^print-(?:\d+|rest)$/.test(key) && !urls[key] &&
+          typeof map[key] === "string") urls[key] = map[key];
+    }
+    urlMapDone = true;
+    config.textContent = JSON.stringify(configData).replaceAll("<","\\u003c");
+  }).catch(error => {
+    urlMapPromise = undefined;
+    throw error;
+  });
+}
+config.ensureUrlMap = ensureUrlMap;
+// A split top arrives in two messages: head (top-head) and full top, then rest.
+let headReady = false, topReady = false, restReady = !urls.rest;
+function updateIndexState() {
+  if (topReady && restReady) html.dataset.index = "full";
+  else if (topReady) html.dataset.index = "top";
+  else if (headReady) html.dataset.index = "top-head";
+  else delete html.dataset.index;
+}
+// Returns whether a part stays in flight for ID resolution, so a later ready
+// or failed event is guaranteed to settle jobs kept by library-bridge.
+function moreIndex() {
+  // Finish the top prefix first: missing IDs often sit in top-tail, so do not
+  // pull multi-megabyte rest until top-tail arrives and IDs are still missing.
+  if (!topReady && headReady) {
+    if (!urls["top-tail"] || failures.has("top-tail")) return false;
+    deferredPrefetch.delete("top-tail");
+    load("top-tail", "high");
+    return true;
+  }
+  if (urls.rest && !restReady && !failures.has("rest")) {
+    deferredPrefetch.delete("rest");
+    load("rest", "low");
+    return true;
+  }
+  return false;
+}
 // Only the opened game needs detailed vote counts. Each response is shared by many IDs.
 const pollRequests = new Map();
 async function togglePlayerVotes(button) {
@@ -397,16 +446,20 @@ async function togglePlayerVotes(button) {
   panel.hidden = !panel.hidden;
   button.setAttribute("aria-expanded", String(!panel.hidden));
   if (panel.hidden) return;
-  const id = Number(button.dataset.pollId), url = urls["poll-"+id%meta.pollPacks];
+  const id = Number(button.dataset.pollId);
   const body = panel.querySelector("dd");
   if (body.querySelector("table")) return;
   body.textContent = "读取中…";
+  let url;
   try {
+    await ensureUrlMap();
+    url = urls["poll-"+id%meta.pollPacks];
+    if (!url) throw new Error("投票分块缺失");
     if (!pollRequests.has(url)) pollRequests.set(url,fetchData(url).then(response => response.json()));
     const votes = (await pollRequests.get(url))[id];
     if (panel.isConnected) body.innerHTML = pollBreakdown(votes);
   } catch {
-    pollRequests.delete(url);
+    if (url) pollRequests.delete(url);
     body.textContent = "投票详情暂时无法读取，收起后可重试";
   }
 }
@@ -444,9 +497,11 @@ const loading = new Set(), failures = new Set();
 let creditAttempt = 0;
 // A stalled download must not leave a query waiting indefinitely.
 const deadlines = new Map();
+let topSent = false;
 function finishLoad(part) {
   const guard = deadlines.get(part);
   if (!guard) return;
+  guard.armTimer = null;
   clearTimeout(guard.timer);
   guard.controller.abort();
   deadlines.delete(part);
@@ -457,7 +512,7 @@ const packs = new Map();
 // End linked covers
 const localPreviewHost = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname)
   || /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(location.hostname);
-const preview = !!urls["thumb-0"] && localPreviewHost;
+const preview = hasThumbCovers && localPreviewHost;
 const hasCovers = preview || linkedCovers || !!coverBase;
 const library = attachLibrary({
   worker, update, toggleFilter, showDetail, showModal, coverURL, showCover, cardFiles, shelfRows, resumeSearch,
@@ -465,8 +520,7 @@ const library = attachLibrary({
   shareHost:preview && previewHost,
   get query() { return state.q; },
   get failed() { return failures.has("top") || failures.has("worker"); },
-  get tail() { return !!urls.rest && !failures.has("rest"); },
-  more:() => load("rest"), refresh:q => q && q !== state.q && !composing ? update(q) : submit(),
+  more:moreIndex, refresh:q => q && q !== state.q && !composing ? update(q) : submit(),
   labelsReady:() => { if (document.activeElement === input) completeText(!suggest.hidden); },
   error:message => status(message),
 });
@@ -474,7 +528,7 @@ const layout = appearance({
   get sort() { return state.sort; },
   get result() { return current ?? (results.inert || !results.firstElementChild ? null : previousResults); },
   get terms() { return terms; },
-  showCover, decorate, related, enterDetail, large:hasCovers && !!urls["large-0"],
+  showCover, decorate, related, enterDetail, large:hasCovers && hasLargeCovers,
 });
 
 function searchChanged(other) {
@@ -510,7 +564,6 @@ function status(message = "", action = "") {
 function failure(part) {
   if (failures.has("worker")) return;
   finishLoad(part);
-  reportIndex?.(part,false);
   loading.delete(part);
   failures.add(part);
   if (part === "worker") {
@@ -523,6 +576,8 @@ function failure(part) {
     document.querySelectorAll("[data-box-for]").forEach(hydrateBox);
   } else if (part !== "credits") library.failed();
   showFailure(part);
+  // Notify after failures and dataset state settle so listeners see final state.
+  reportIndex?.(part,false);
 }
 
 function showFailure(part) {
@@ -550,7 +605,7 @@ function showFailure(part) {
     $("#count").textContent = previousResults ? "上次结果" : "检索未完成";
   }
   status(part === "worker" ? "检索程序启动失败，请刷新页面。" :
-    part === "rest" ? "其余目录加载失败，当前只能检索已载入的条目。" :
+    part === "rest" || part === "top-tail" ? "其余目录加载失败，当前只能检索已载入的条目。" :
     "索引加载失败，请检查网络或静态文件配置。", "retry");
 }
 
@@ -626,7 +681,7 @@ function loadTerms(controller) {
 
 // A mobile visitor may just read or forward a shared board. Only start the
 // search downloads when the catalog is visible or needed for a lookup.
-let deferredPrefetch;
+let deferredPrefetch = new Set();
 function readingShare() {
   return location.hash.startsWith("#s=") && $("#site").inert;
 }
@@ -639,9 +694,11 @@ function resumeSearch() {
     observeCovers();
   }
   if (!html.dataset.index && !failures.has("top")) load("top","low");
-  if (deferredPrefetch && !readingShare()) {
-    if (!failures.has(deferredPrefetch)) load(deferredPrefetch,"low");
-    deferredPrefetch = undefined;
+  if (deferredPrefetch.size && !readingShare()) {
+    const parts = [...deferredPrefetch];
+    deferredPrefetch.clear();
+    for (const part of parts)
+      if (!failures.has(part)) load(part, part === "top-tail" ? "high" : "low");
   }
 }
 
@@ -673,14 +730,21 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
     // first batch still answers ranked queries while the remaining names load.
     const [bytes, labels, front, extra] = first ? await downloadCredits(first,controller,attempt) : await Promise.all([
       part === "rest" ? catalogBlob(urls.rest,controller) :
-        download(urls[part],part === "top" ? "arrayBuffer" : "blob",priority,controller),
+        download(urls[part],part === "top" || part === "top-tail" ? "arrayBuffer" : "blob",priority,controller),
       part === "top" ? loadTerms(controller) : null,
       null,
       part === "rest" && urls["rest-extra"]
         ? catalogBlob(urls["rest-extra"],controller) : null,
     ]);
     if (deadlines.get(part) !== guard) return;
-    guard.timer = setTimeout(() => failure(part),20000);
+    const armTimer = () => {
+      if (deadlines.get(part) === guard && !guard.timer)
+        guard.timer = setTimeout(() => failure(part),20000);
+    };
+    // A prefetched top-tail can finish downloading before top is even sent to
+    // the worker. Do not run its 20s worker budget while top is still downloading.
+    if (part === "top-tail" && !topSent) guard.armTimer = armTimer;
+    else armTimer();
     if (labels) {
       // A shared link may contain an English tag before its dictionary loads.
       if (state.q) controls();
@@ -688,14 +752,31 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
       if (document.activeElement === input && (input.value || !suggest.hidden)) completeText(true);
     }
     // Let the worker materialize the much larger tail buffer off the UI thread.
-    worker.postMessage({type:part, bytes, front, extra, meta, attempt, terms:labels}, part === "top" ? [bytes] : []);
+    worker.postMessage({type:part, bytes, front, extra, meta, attempt, terms:labels},
+      part === "top" || part === "top-tail" ? [bytes] : []);
+    if (part === "top") {
+      topSent = true;
+      // top is now ahead of every queued top-tail in the worker's FIFO queue.
+      const tailGuard = deadlines.get("top-tail");
+      if (tailGuard?.armTimer) {
+        const arm = tailGuard.armTimer;
+        tailGuard.armTimer = null;
+        arm();
+      }
+    }
+    // The tail of the top table belongs to the top prefix itself; load it even
+    // under saveData (which only defers rest and dimensions).
+    if (part === "top" && urls["top-tail"] && !failures.has("top-tail")) {
+      if (readingShare()) deferredPrefetch.add("top-tail");
+      else load("top-tail", "high");
+    }
     if ((part === "top" || part === "rest") && !navigator.connection?.saveData) {
       // A failed preview may only need the front of the catalog. Explicit
       // lookups still request the tail or dimensions when needed.
       const next = part === "top" && urls.rest ? "rest" : "boxes";
       // An explicit size search may already be showing a retry button.
       if (failures.has(next)) return;
-      if (readingShare()) deferredPrefetch = next;
+      if (readingShare()) deferredPrefetch.add(next);
       else load(next,"low");
     }
   } catch {
@@ -777,6 +858,15 @@ async function hydrateCredits(slot) {
     slot.querySelector("button").onclick = () => hydrateCredits(slot);
   }
 }
+function retryPendingCredits() {
+  const ids = new Set();
+  for (const slot of document.querySelectorAll("[data-credit-pending]")) {
+    if (!slot.isConnected) continue;
+    ids.add(+slot.dataset.creditPending);
+    delete slot.dataset.creditPending;
+  }
+  for (const id of ids) worker.postMessage({type:"creditDetail", id});
+}
 function decorate(scope) {
   library.decorate(scope);
   const language = scope.querySelector(".tag-language");
@@ -795,11 +885,29 @@ const observer = new IntersectionObserver(entries => {
   }
 }, {rootMargin: "100px 0px"});
 
+const coverRetries = new WeakSet();
+function retryCover(button, attempt) {
+  if (coverRetries.has(button) || attempt > 3) return;
+  coverRetries.add(button);
+  setTimeout(async () => {
+    coverRetries.delete(button);
+    if (!button.isConnected || button.querySelector("img[src]")) return;
+    if (!urlMapDone) {
+      if (!navigator.onLine) return;
+      try { await ensureUrlMap(); } catch {}
+    }
+    if (!button.isConnected || button.querySelector("img[src]")) return;
+    if (urlMapDone) observer.observe(button);
+    else retryCover(button, attempt + 1);
+  }, 2000);
+}
+
 async function coverURL(id, pack, url, kind = "thumb") {
   if (coverBase) return coverBase + id + ".webp";
   // Begin linked covers
   if (!hasCovers) return;
   if (!url) {
+    await ensureUrlMap().catch(() => {});
     const key = kind + "-" + (pack ?? "rest");
     if (!urls[key]) return;
     if (!packs.has(key)) packs.set(key, fetchData(urls[key], "low").then(res => res.json()).catch(() => {
@@ -818,7 +926,12 @@ async function showCover(button) {
   let image = button.querySelector("img");
   if (image?.hasAttribute("src")) return;
   const url = await coverURL(id, button.dataset.pack, image?.dataset.src || button.dataset.thumb);
-  if (!button.isConnected || !url) return;
+  if (!button.isConnected) return;
+  if (!url) {
+    // A transient url-map failure must not leave visible covers blank forever.
+    if (!urlMapDone) retryCover(button, 1);
+    return;
+  }
   if (!image) {
     image = new Image();
     image.alt = "";
@@ -1098,8 +1211,12 @@ function canDrawEarly() {
   return shelfFiles && !state.q.trim() && html.dataset.index !== "full";
 }
 function syncRandom() {
+  // Homepage shelf draws read static shelf shards, not the worker pool. Head-only
+  // top reports pending for its unfinished count, but must not re-disable a button
+  // that the static page and canDrawEarly() already enabled.
+  const early = canDrawEarly() && (!current || current.pending);
   randomButton.disabled = !!drawIntent || failures.has("worker") ||
-    (current ? current.pending || !current.randomCount : !canDrawEarly());
+    (current ? (!early && (current.pending || !current.randomCount)) : !early);
 }
 function endDraw() {
   if (!drawIntent) return;
@@ -1258,13 +1375,19 @@ function paint(data) {
   waitingForCredits = data.waitingForCredits || data.partialCredits;
   const incomplete = data.partialCredits && failures.has("credits");
   const part = data.waitingForCredits ? "credits" : waitingForBoxes ? "boxes" : null;
-  if (!part && pending && !failures.has("rest")) load("rest");
+  if (!part && pending) {
+    // Only fetch rest when this query needs it. Waiting for top-tail alone must
+    // not bypass saveData or read-only share deferral through load("top").
+    if (data.needRest && !failures.has("rest")) load("rest");
+    if (!topReady && headReady && !failures.has("top-tail")) load("top-tail", "high");
+  }
   if (part || (pending && !data.random && !rows.length)) {
     const keep = keepResults();
     html.toggleAttribute("data-wait", !keep);
     $("#count").textContent = keep ? "检索中…" : "";
     if (!keep) $("#progress").textContent = "正在检索…";
-    if (failures.has(part ?? "rest")) return showFailure(part ?? "rest");
+    if (part ? failures.has(part) : failures.has("rest") || failures.has("top-tail"))
+      return showFailure(part ?? (failures.has("rest") ? "rest" : "top-tail"));
     status();
     if (part) load(part);
     return;
@@ -1307,6 +1430,7 @@ function paint(data) {
   $(".pager").hidden = pages <= 1 || pending;
   if (incomplete) showFailure("credits");
   else if (failures.has("rest")) showFailure("rest");
+  else if (failures.has("top-tail")) showFailure("top-tail");
   else if (pending) status();
   else if (!count) {
     const ranges = rangeSuggestions(state.q);
@@ -1334,7 +1458,7 @@ function paint(data) {
     undo.onclick = () => update(original);
     notice.append(undo);
   }
-  results.setAttribute("aria-busy", String(pending && !incomplete && !failures.has("rest")));
+  results.setAttribute("aria-busy", String(pending && !incomplete && !failures.has("rest") && !failures.has("top-tail")));
   results.dataset.unknown = unknown;
   results.dataset.sequence = data.sequence;
   if (drawIntent?.waitForTop && !pending) {
@@ -1356,8 +1480,14 @@ worker.onmessage = ({data}) => {
   }
   if (data.type === "creditOptions") return showCreditOptions(data);
   if (data.type === "creditDetail") {
-    for (const slot of document.querySelectorAll('[data-credits-for="' + data.id + '"]'))
+    for (const slot of document.querySelectorAll('[data-credits-for="' + data.id + '"]')) {
+      // Head-only top cannot answer credits for rows in top-tail or rest yet.
+      if (!data.credits && html.dataset.index !== "full") {
+        if (slot.isConnected) slot.dataset.creditPending = data.id;
+        continue;
+      }
       slot.outerHTML = creditInfo(data.credits);
+    }
     return;
   }
   if (data.type === "creditsParsed") {
@@ -1368,9 +1498,9 @@ worker.onmessage = ({data}) => {
   if (data.type === "ready") {
     finishLoad(data.part);
     failures.delete(data.part);
-    reportIndex?.(data.part,true);
     if (data.part === "credits") {
       html.dataset.credits = "ready";
+      reportIndex?.(data.part,true);
       if (credits.edit) return resumeCreditEdit();
       if (unfinishedCredit(state.q,terms)) showCreditDraft();
       if (credits.options) requestCredits();
@@ -1378,16 +1508,27 @@ worker.onmessage = ({data}) => {
     }
     if (data.part === "boxes") {
       html.dataset.boxes = "ready";
+      reportIndex?.(data.part,true);
       picker?.refreshBoxes();
       document.querySelectorAll("[data-box-for]").forEach(hydrateBox);
       return;
     }
-    html.dataset.index = data.part === "rest" || !urls.rest ? "full" : "top";
+    if (data.part === "top") {
+      headReady = true;
+      if (!urls["top-tail"]) topReady = true;
+    }
+    if (data.part === "top-tail") topReady = true;
+    if (data.part === "rest") restReady = true;
+    updateIndexState();
+    reportIndex?.(data.part,true);
     if (data.part === "top" && credits.options) requestCredits();
+    if (data.part === "top" && urlMapUrl && !readingShare() && !navigator.connection?.saveData)
+      ensureUrlMap().catch(() => {});
     // A warm worker can beat a cold shelf request. Reuse the full local pool.
     if (html.dataset.index === "full") drawIntent?.controller?.abort();
+    if (data.part === "top-tail" || data.part === "rest") retryPendingCredits();
     library.ready();
-    if (data.part === "top" && waitingForId != null) openRequestedCard(waitingForId);
+    if ((data.part === "top" || data.part === "top-tail") && waitingForId != null) openRequestedCard(waitingForId);
     layout.covers();
     return;
   }
@@ -1479,8 +1620,10 @@ function related(container,row,auto = true) {
   async function load() {
     slot.textContent = "正在加载关联游戏…";
     try {
-      const {mount} = await import("./relations.js");
-      await mount(slot,row,urls["relation-" + row.id % meta.relationPacks],
+      const [{mount}] = await Promise.all([import("./relations.js"), ensureUrlMap()]);
+      const url = urls["relation-" + row.id % meta.relationPacks];
+      if (!url) throw new Error("关联分块缺失");
+      await mount(slot,row,url,
         {fetchData,shelfRows,resolve:library.resolve,showDetail,writeHistory:navigation.write});
     } catch {
       offer("关联游戏加载失败，点击重试");

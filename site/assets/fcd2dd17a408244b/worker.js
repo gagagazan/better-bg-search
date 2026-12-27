@@ -1,7 +1,7 @@
 import {Search} from "./engine.js";
 import {addPairs, creditCompletionEnd} from "./query.js";
 
-let engine, queued, personal, pendingCredits;
+let engine, queued, personal, pendingCredits, pendingTopTail;
 let creditAttempt = 0, creditModule, loadedCredits;
 function unpack(bytes, count) {
   const data = JSON.parse(new TextDecoder().decode(bytes));
@@ -62,13 +62,44 @@ export async function receive({data,target}) {
     }
     if (data.type === "resolve") {
       const rows = engine?.resolve(data.ids, data.details) ?? [];
-      target.postMessage({type:"resolved", request:data.request, rows, partial:!engine?.rest});
+      target.postMessage({type:"resolved", request:data.request, rows,
+        partial:!engine?.rest || !engine?.topComplete});
       return;
     }
     if (data.type === "top") {
-      engine = new Search(unpack(data.bytes, data.meta.top), data.meta, data.terms);
-      if (personal) engine.setPersonalIndex(personal);
+      // A retried or duplicate top must not replace an engine that already
+      // holds top-tail, rest, boxes, credits or personal data.
+      const headCount = data.meta.topHead && data.meta.topHead < data.meta.top ? data.meta.topHead : data.meta.top;
+      if (!engine) {
+        engine = new Search(unpack(data.bytes, headCount), data.meta, data.terms);
+        if (personal) engine.setPersonalIndex(personal);
+      }
       target.postMessage({type: "ready", part: "top"});
+      if (engine.topComplete) target.postMessage({type: "ready", part: "top-tail"});
+      else if (pendingTopTail) {
+        const tail = pendingTopTail;
+        try {
+          engine.extendTop(unpack(tail.bytes, engine.meta.top - engine.topRaw.id.length));
+          pendingTopTail = null;
+          target.postMessage({type:"ready", part:"top-tail"});
+        } catch (error) {
+          // Drop the bad tail so a retry downloads fresh bytes, and blame
+          // top-tail rather than the top message that triggered the merge.
+          pendingTopTail = null;
+          target.postMessage({type:"failed", part:"top-tail", error:error.message});
+        }
+      }
+    } else if (data.type === "top-tail") {
+      if (!engine) pendingTopTail = data;
+      else if (engine.topComplete) target.postMessage({type:"ready", part:"top-tail"});
+      else {
+        try {
+          engine.extendTop(unpack(data.bytes, engine.meta.top - engine.topRaw.id.length));
+          target.postMessage({type:"ready", part:"top-tail"});
+        } catch (error) {
+          target.postMessage({type:"failed", part:"top-tail", attempt:data.attempt, error:error.message});
+        }
+      }
     } else if (data.type === "rest") {
       const [catalog, extra] = await Promise.all([data.bytes.arrayBuffer(), data.extra?.text()]);
       const rest = unpack(catalog, engine.meta.total - engine.meta.top);
