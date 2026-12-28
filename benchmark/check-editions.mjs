@@ -111,8 +111,8 @@ try {
     const edition = page.locator(root+" .edition-row");
     const summary = edition.locator("summary");
     await page.locator(root+" [data-credit]").first().waitFor();
-    // Compare settled colors in both modes, without sampling a button mid-transition.
-    await page.addStyleTag({content:".credit-row button {transition:none!important}"});
+    // Compare settled colors in both modes, without sampling a link mid-transition.
+    await page.addStyleTag({content:".credit-row a {transition:none!important}"});
     const checkColors = async () => {
       await page.mouse.move(0,0);
       const matches = await edition.evaluate(el=>{

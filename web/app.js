@@ -1087,6 +1087,8 @@ function paint(data) {
       if (entry.count && selected.size > 1 && selected.has("@"+entry.words[0])) offer("只看这份清单 · "+entry.title,word);
     }
   }
+  else if (data.resolvedCredits?.fields.some(field => field.role === "first"))
+    status("首发根据首年版本和出版社顺序推测，资料不足的游戏不计入。");
   else status();
   if (!pending && rewritten?.q === state.q) {
     const notice = $("#notice");
@@ -1374,6 +1376,7 @@ function showCoverage(event) {
 
 const moreCodes = $("#codes details");
 if (!meta.credits?.publisher) document.querySelector("[data-publisher]")?.remove();
+if (!meta.credits?.first) document.querySelector("[data-first-publisher]")?.remove();
 if (!urls.credits) for (const row of document.querySelectorAll("[data-byline]")) row.remove();
 moreCodes.ontoggle = () => {
   if (moreCodes.open) moreCodes.scrollIntoView({block:"start"});
@@ -1597,6 +1600,7 @@ function completeText(browse = false) {
   const choices = suggestions(input.value, terms, input.selectionStart, browse, library.labels, !!urls.credits)
     .filter(({value}) => chinese || value !== "有中文")
     .filter(({value,browse}) => meta.credits?.publisher || !browse || !/^(pub|publisher|出版社):$/i.test(value))
+    .filter(({value,browse}) => meta.credits?.first || !browse || !/^(first|首发):$/i.test(value))
     .filter(({shortcut}) => meta.pollPacks || !shortcut)
     .filter(({alias}) => !alias || aliasCounts?.[alias.role+alias.id]);
   credits.blur();
@@ -1654,7 +1658,7 @@ function chooseTag(button, negative) {
   const q = sharePanelOpen() ? "" : state.q;
   if (credit) {
     const resolved = current?.sequence === listSequence ? current.resolvedCredits : null;
-    return applyCredit(q,{word:credit,negative,id:+button.dataset.creditId,name:button.textContent},resolved);
+    return applyCredit(q,{word:credit,negative,id:+button.dataset.creditId,name:button.dataset.creditName || button.textContent},resolved);
   }
   update(terms[id] ? toggleTag(q, id, terms, negative)
     : toggleToken(q, (negative ? "!" : "") + button.textContent.trim()));
@@ -1829,6 +1833,14 @@ document.addEventListener("contextmenu", event => {
   if (tag) { event.preventDefault(); chooseTag(tag, true); }
 });
 document.addEventListener("click", event => {
+  const credit = event.target.closest("a[data-credit]");
+  if (credit) {
+    // Modified clicks and middle clicks follow the independent search link.
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    waitingForId = null;
+    return chooseTag(credit, false);
+  }
   const button = event.target.closest("button");
   const item = event.target.closest("[data-id]");
   if (item || (button && !button.closest("#notice"))) waitingForId = null;
@@ -1869,7 +1881,7 @@ document.addEventListener("click", event => {
     return hideMenu();
   }
   if (data.filter) return showMenu(button);
-  if (data.tag || data.credit) return chooseTag(button, false);
+  if (data.tag) return chooseTag(button, false);
   if (data.removeCondition) return update(removeCondition(state.q,data.removeCondition,terms));
   if (data.word) return toggleFilter(data.word, data.group);
   if (data.sort) { state.sort = data.sort; return update(state.q); }

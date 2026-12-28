@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {CreditRequests} from "../search-session.js";
 import {Search} from "../engine.js";
 import {Credits} from "../credits.js";
-import {creditCompletionEnd, creditWord, needsCredits, normalizeSyntax} from "../query.js";
+import {creditCompletionEnd, creditWord, needsCredits, normalizeSyntax, parseCreditQuery} from "../query.js";
 import {cards, creditInfo, details, reader} from "../render.js";
 import {insertSuggestion, suggestions, editCredit, toggleToken, unfinishedCredit} from "../filters.js";
 
@@ -176,6 +176,8 @@ test("links exist only in detail views and names cannot inject markup or break q
   assert.doesNotMatch(html,/<img/);
   assert.match(html,/&lt;img/);
   assert.match(html,/data-credit="a:#33"/);
+  assert.ok(html.includes('href="#q=a%3A%2333"'));
+  assert.ok(creditInfo([null,null,["A & B"]]).includes('href="#q=pub%3A%22A+%26+B%22"'));
   assert.match(html,/<dt>艺术家<\/dt>/);
   assert.match(html,/另 1 位/);
 });
@@ -222,6 +224,151 @@ test("publisher queries cover all editions and keep person IDs, player counts an
   assert.match(creditInfo(credits.detail(0)),/data-credit="pub:#6"/);
   assert.throws(()=>ready().page({q:"pub:Test"}),/暂未收录出版社/);
   assert.throws(()=>new Credits(parts,m),/署名索引/);
+});
+
+test("publisher shortcuts match exact tokens across case, suffixes and both publication roles", () => {
+  const companies = {SM:23202, AR:29412, DW:33706, CTG:22593, MCG:29156, LDG:33626,
+    DoW:1027, RGG:3, PHG:10754, GtG:17543, GW:26, HiG:133, GF9:11420, SJG:19,
+    WGG:4932, MFG:10, MMP:196};
+  function check(alias,id) {
+    assert.ok(needsCredits(alias),alias);
+    for (const [prefix,role] of [["","publisher"],["pub:","publisher"],["首发:","first"]]) {
+      const {fields} = parseCreditQuery(prefix+alias,{}).resolvedCredits;
+      assert.deepEqual(fields.map(f=>[f.role,f.id]),[[role,id]],prefix+alias);
+    }
+    assert.equal(suggestions(alias,{},alias.length,false,[],true)[0].value,"pub:#"+id,alias);
+    assert.equal(needsCredits('n:'+alias+' "'+alias+'"'),false);
+  }
+  for (const [short,id] of Object.entries(companies)) {
+    for (const spelling of [short.toLowerCase(),short.toUpperCase(),short[0]+short.slice(1).toLowerCase()]) {
+      check(spelling,id);
+      check(spelling+"社",id);
+    }
+  }
+  check("筹码社",22593);
+  check("遊戲工坊",26);
+  assert.equal(needsCredits("DWD dwd DWDesigns"),false);
+  assert.equal(parseCreditQuery("pub:dwd",{}).resolvedCredits.fields[0].id,undefined);
+});
+
+test("Chinese publisher names, scoped nicknames and traditional spellings resolve by company ID", () => {
+  for (const [id,brand,short] of [
+    [12540,"遊人碼頭","码头"], [35928,"香蕉桌游","香蕉"], [36763,"米寶海豚","海豚"],
+    [30552,"一刻館","一刻"], [59085,"九張牌玩具公司","九张牌"],
+    [8147,"游卡桌游","奇思"], [23245,"摩埃創意工作室","摩埃"],
+  ]) {
+    assert.ok(needsCredits(brand));
+    assert.equal(needsCredits(short),false);
+    assert.equal(needsCredits('n:'+brand+' "'+brand+'"'),false);
+    for (const alias of [brand,short]) {
+      assert.equal(suggestions(alias,{},alias.length,false,[],true)[0].value,"pub:#"+id);
+      for (const prefix of ["出版方：","首發:","!pub:"]) {
+        const [field] = parseCreditQuery(prefix+alias,{}).resolvedCredits.fields;
+        assert.equal(field.id,id,prefix+alias);
+      }
+    }
+  }
+  const m = {...meta,credits:{...meta.credits,publisher:3,first:2}};
+  const data = {...parts,names:[...parts.names,[35928,"Banana Games"],[45462,"Hot Banana Games"]],
+    publisher:[[7,8],[8],null,null,[7],null],first:[1,1,0,0,0,0]};
+  const index = new Search({...structuredClone(top),name:["Box","香蕉","Three","Unknown"]},m,{});
+  const credits = new Credits(data,m);
+  index.setCredits(credits);
+  index.complete(structuredClone(rest));
+  assert.deepEqual(find(index,"香蕉"),[[2],0]);
+  assert.deepEqual(find(index,"香蕉桌遊"),[[1,5],4]);
+  assert.deepEqual(find(index,"出版方:香蕉"),[[1,5],4]);
+  assert.deepEqual(find(index,"首发:香蕉"),[[1],5]);
+  assert.deepEqual(find(index,"!首发:香蕉"),[[2],5]);
+  assert.equal(credits.suggest("publisher","香蕉")[0].identity,35928);
+  assert.equal(toggleCredit("pub:香蕉 rp2",'pub:"Banana Games"',true,{},35928),
+    'rp2 !pub:"Banana Games"');
+});
+
+test("publisher groups count games once and keep raw names, roles, quoted names and IDs distinct", () => {
+  const m = {...meta,credits:{...meta.credits,publisher:5,first:4}};
+  const columns = {...parts,names:[...parts.names,[60468,"游隙时光"],[60462,"Gap Times"],
+    [57274,"YaoPlay"],[54519,"Yaofish Games"],[57363,"Wonder Backers"]],
+    publisher:[[7,8,9],[8],[9,10],null,[11],[10]],first:[2,1,2,0,1,0]};
+  const credits = new Credits(columns,m);
+  const index = new Search(structuredClone(top),m,{});
+  index.complete(structuredClone(rest));
+  index.setCredits(credits);
+  for (const q of ["游隙时光","遊隙時光","yaoplay","Gap Times","pub:Gap  Times","出版社:YaoPlay"]) {
+    assert.ok(needsCredits(q),q);
+    assert.deepEqual(find(index,q),[[1,2,3],2],q);
+  }
+  assert.deepEqual(find(index,"!pub:游隙时光"),[[5,7],2]);
+  assert.deepEqual(find(index,"首發：YaoPlay"),[[1,2],3]);
+  assert.deepEqual(find(index,"pub:游隙时光 !首发:Gap Times"),[[3],2]);
+  assert.deepEqual(find(index,"pub:#60468"),[[1],2]);
+  assert.deepEqual(find(index,'pub:"Gap Times"'),[[1,2],2]);
+  assert.deepEqual(find(index,"pub:#57274"),[[1,3],2]);
+  assert.deepEqual(find(index,"鰩鰩魚"),[[3,7],2]);
+  assert.deepEqual(find(index,"桌木鳥"),[[5],2]);
+  assert.equal(needsCredits('n:Gap Times "游隙时光"'),false);
+  assert.equal(credits.suggest("publisher","游隙")[0].count,3);
+  assert.equal(credits.suggest("first","游隙")[0].count,2);
+  assert.equal(credits.suggest("publisher","Gap")[0].token,"游隙时光");
+  assert.equal(credits.suggest("publisher","#60462")[0].token,"#60462");
+  assert.equal(credits.suggest("publisher",'"Gap Times"')[0].count,2);
+  const choice = suggestions("!Gap Tim",{},8,false,[],true)[0];
+  assert.equal(insertSuggestion("!Gap Tim",choice).text.trim(),"!pub:游隙时光");
+  const html = creditInfo(credits.detail(0));
+  assert.match(html,/>Gap Times<\/a>/);
+  assert.match(html,/>YaoPlay<\/a>/);
+  assert.match(html,/data-credit="first:游隙时光"/);
+  assert.equal(toggleCredit("pub:YaoPlay rp2","pub:游隙时光",true,{},60462),"rp2 !pub:游隙时光");
+  assert.equal(toggleCredit("pub:#60462","pub:游隙时光",false,{},60462),"pub:#60462 pub:游隙时光");
+  const front = new Credits({...columns,publisher:[[8],[8],null,null],first:[1,1,0,0],
+    designer:parts.designer.slice(0,4),artist:parts.artist.slice(0,4)},m,{partial:true});
+  assert.equal(front.suggest("publisher","游隙")[0].count,2);
+  assert.equal(front.suggest("publisher","游隙")[0].token,"游隙时光");
+});
+
+test("estimated first publisher uses a position in the same row, never treats unknown as negative", () => {
+  const m = {...meta,credits:{...meta.credits,publisher:4,first:3}};
+  const columns = {...parts,names:[...parts.names,[8147,"YOKA Games"],[31949,"Yoka Boardgames"],
+    [23202,"Stonemaier Games"],[29412,"Awaken Realms"],[33706,"Dire Wolf"]],
+    publisher:[[7,9],[8],null,null,[10],[11,7]], first:[2,0,0,0,1,1]};
+  const index = new Search(structuredClone(top),m,{});
+  const credits = new Credits(columns,m);
+  index.setCredits(credits);
+  index.complete(structuredClone(rest));
+  for (const [alias,id] of [["游卡",8147],["奇思工作室",8147],["SM社",23202],["ar社",29412],["DireWolf",33706]]) {
+    assert.deepEqual(find(index,"出版社："+alias),find(index,"pub:#"+id));
+    assert.equal(credits.suggest("publisher",alias)[0].identity,id);
+    assert.equal(suggestions(alias,{},alias.length,false,[],true).find(x=>x.alias)?.alias.id,id);
+  }
+  assert.equal(needsCredits("游卡"),false);
+  for (const [short,id] of [["SM",23202],["AR",29412]]) {
+    for (const alias of [short,short.toLowerCase(),short[0]+short[1].toLowerCase(),short+"社"]) {
+      assert.ok(needsCredits(alias));
+      assert.deepEqual(find(index,alias),find(index,"pub:#"+id));
+      assert.deepEqual(find(index,"pub:"+alias),find(index,"pub:#"+id));
+      assert.deepEqual(find(index,"首发:"+alias),find(index,"first:#"+id));
+      assert.equal(credits.suggest("first",alias)[0].identity,id);
+      assert.equal(suggestions(alias,{},alias.length,false,[],true)[0].value,"pub:#"+id);
+    }
+  }
+  assert.equal(needsCredits('Ark Nova Small "ar" n:sm @AR EGG'),false);
+  assert.deepEqual(find(index,"sm|ar"),find(index,"pub:#23202|pub:#29412"));
+  assert.deepEqual(find(index,"!ar"),find(index,"!pub:#29412"));
+  assert.equal(toggleCredit("sm rp2",'pub:"Stonemaier Games"',true,{},23202),
+    'rp2 !pub:"Stonemaier Games"');
+  assert.ok(needsCredits("首發：SM社"));
+  assert.deepEqual(find(index,"首发:SM社"),[[1],4]);
+  assert.deepEqual(find(index,"!首发:SM社"),[[5,7],4]);
+  assert.deepEqual(find(index,"first:Dire Wolf"),[[7],4]);
+  assert.deepEqual(find(index,"pub:游卡 !首发:游卡"),[[1,7],3]);
+  assert.equal(credits.suggest("first","SM社")[0].identity,23202);
+  assert.equal(credits.suggest("first","SM社")[0].count,1);
+  assert.equal(toggleCredit("pub:SM社 首发:SM社",'first:"Stonemaier Games"',true,{},23202),
+    'pub:SM社 !first:"Stonemaier Games"');
+  assert.match(creditInfo(credits.detail(0)),/data-credit="first:&quot;Stonemaier Games&quot;"/);
+  assert.doesNotMatch(creditInfo(credits.detail(1)),/data-credit="first:/);
+  assert.throws(()=>new Credits({...columns,first:[3,0,0,0,1,1]},m),/署名索引/);
+  assert.throws(()=>ready().page({q:"首发:SM社"}),/暂未收录首发/);
 });
 
 test("publisher bylines show two names, retaining all the other clickable entries", () => {

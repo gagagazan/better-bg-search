@@ -1,4 +1,4 @@
-import {languageLevels, creditRoles, creditWord} from "./query.js";
+import {languageLevels, creditRoles, creditWord, publisherGroupById} from "./query.js";
 
 const entities = {"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"};
 export const escape = value => String(value).replace(/[&<>"']/g, symbol => entities[symbol]);
@@ -213,25 +213,38 @@ function moreInfo(row) {
 
 export function creditInfo(credits) {
   if (!credits) return "";
-  return credits.map((names,i) => {
+  const first = credits[2]?.[credits[3]-1];
+  return credits.slice(0,3).map((names,i) => {
     if (!names?.length) return "";
     const [key,short,role] = creditRoles[i];
     const publisher = key === "publisher";
     const limit = publisher ? 2 : 4;
-    const button = entry => {
+    // Keep every name available for a broad pub: search. Only the adjacent
+    // estimate label narrows the search to the inferred first publisher.
+    if (publisher && first) names = [first, ...names.filter(entry => entry !== first)];
+    const creditLink = entry => {
       const [name,id,identity = id] = Array.isArray(entry) ? entry : [entry];
-      const word = short + ":" + creditWord(name,id);
-      return '<button type="button" data-credit="' + escape(word) + '"' +
-        (identity ? ' data-credit-id="' + escape(String(identity)) + '"' : "") + ' title="' + role +
-        (id ? " #" + id : "") + ' · 点击筛选，右键排除">' + escape(name) + '</button>';
+      const group = publisher && publisherGroupById.get(identity);
+      const token = group ? group.id : creditWord(name,id);
+      function action(prefix,label,description,attrs = "") {
+        const word = prefix + ":" + token;
+        return '<a href="#' + new URLSearchParams({q:word}) + '" target="_blank" rel="noopener" data-credit="' +
+          escape(word) + '"' + (identity ? ' data-credit-id="' + escape(identity) + '"' : "") + attrs +
+          ' title="' + escape(description) + ' · 点击筛选，右键排除，中键在新标签页单独搜索">' + escape(label) + '</a>';
+      }
+      const link = action(short,name,role + (id ? " #" + id : "") + (group ? " · 合并检索"+group.id+"的各个署名" : ""));
+      if (!publisher || first !== entry) return link;
+      return link + action("first","推测首发","根据首年版本和出版社顺序推测，可能有遗漏",
+        ' class="first-publisher" data-credit-name="' + escape(name) +
+        '" aria-label="搜索推测由' + escape(name) + '首发的游戏"');
     };
     const namesHTML = items => items.map((entry,j) => j + 1 === items.length ?
-      button(entry) : '<span class="credit-name">' + button(entry) + '、</span>').join("");
+      creditLink(entry) : '<span class="credit-name">' + creditLink(entry) + '、</span>').join("");
     const extra = publisher ? '<span class="publisher-list">' +
-      names.slice(limit).map(button).join("") + '</span>' : namesHTML(names.slice(limit));
+      names.slice(limit).map(creditLink).join("") + '</span>' : namesHTML(names.slice(limit));
     const more = names.length > limit ? '<details><summary><span>另 ' + (names.length - limit) +
       (publisher ? ' 家' : ' 位') + '</span><span>收起</span></summary>' + extra + '</details>' : "";
-    const note = publisher ? ' title="BGG 收录的各版本出版社，顺序不代表首版或中文版"' : "";
+    const note = publisher ? ' title="点击名称查参与出版的游戏，点击推测首发查首发作品"' : "";
     return '<div class="credit-row"><dt' + note + '>' + role + '</dt><dd>' + namesHTML(names.slice(0,limit)) + more + '</dd></div>';
   }).join("");
 }

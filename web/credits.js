@@ -1,13 +1,15 @@
-import {creditAliasIndex, creditKey, creditRoles, creditWord, parseCreditQuery} from "./query.js";
+import {creditAliasIndex, creditKey, creditRoles, creditWord, parseCreditQuery, publisherGroupById, publisherGroups} from "./query.js";
 
 const roles = creditRoles.map(([key]) => key);
 const invalid = () => { throw new Error("署名索引与目录不符"); };
 
 export class Credits {
   constructor(columns, meta, {front, partial = false} = {}) {
-    // Older releases have only the two personal credit columns.
-    this.roles = meta.credits?.publisher == null ? roles.slice(0,2) : roles;
-    if (this.roles.length < 3 && (columns?.publisher || front?.publisher)) invalid();
+    // Old catalogs omit first-publisher estimates, and sometimes all publishers.
+    const count = meta.credits?.publisher == null ? 2 : meta.credits.first == null ? 3 : 4;
+    this.roles = roles.slice(0,count);
+    for (const role of roles.slice(count))
+      if (columns?.[role] || front?.[role] || meta.credits?.[role] != null) invalid();
     this.partial = partial;
     // Both batches reference the concatenated dictionary.
     if (front) {
@@ -26,8 +28,21 @@ export class Credits {
       if (!Array.isArray(pair) || pair.length !== 2 || !Number.isSafeInteger(pair[0]) || pair[0] < 1
           || typeof pair[1] !== "string" || !pair[1].trim()) invalid();
       const [id, name] = pair;
-      return {id, name, key:creditKey(name), designer:0, artist:0, publisher:0};
+      return {id, name, key:creditKey(name), designer:0, artist:0, publisher:0, first:0};
     });
+    // Store just the one-based position on disk and in detail packs. Reuse
+    // single-publisher rows for the ordinary credit matching path.
+    if (this.roles.includes("first")) {
+      this.first = columns.first;
+      if (!Array.isArray(this.first) || !Array.isArray(columns.publisher)) invalid();
+      const first = this.first.map((n,i) => {
+        if (n === 0) return null;
+        const row = columns.publisher[i];
+        if (!Number.isInteger(n) || n < 1 || !Array.isArray(row) || n > row.length) invalid();
+        return row.length === 1 ? row : [row[n-1]];
+      });
+      columns = {...columns,first};
+    }
     this.ranked = {};
     this.duplicate = {};
     this.multipleNames = {};
@@ -93,21 +108,50 @@ export class Credits {
   }
 
   detail(index) {
-    return this.roles.map(role => this.columns[role][index]?.map(n => {
+    const rows = this.roles.slice(0,3).map(role => this.columns[role][index]?.map(n => {
       const {id,name} = this.entries[n];
       if (this.needsId(role,this.entries[n])) return [name,id];
       return [name,null,id];
     }) ?? null);
+    if (this.first?.[index]) rows.push(this.first[index]);
+    return rows;
   }
 
-  order(role) {
-    return this.ranked[role] ??= this.entries.filter(e => e[role]).sort((a,b) => b[role] - a[role]);
+  // Build the grouped suggestion list lazily. Count once per game, even if
+  // several of the group's publisher IDs occur on the same row.
+  order(role, literal = false) {
+    const grouped = !literal && (role === "publisher" || role === "first");
+    const key = grouped ? role+"Groups" : role;
+    if (this.ranked[key]) return this.ranked[key];
+    let entries = this.entries.filter(e => e[role]);
+    if (grouped) {
+      const groups = new Map();
+      entries = entries.filter(entry => {
+        const group = publisherGroupById.get(entry.id);
+        if (!group) return true;
+        if (!groups.has(group.id)) groups.set(group.id,
+          {id:group.id,name:group.name,key:creditKey(group.id),[role]:0});
+        return false;
+      });
+      if (groups.size) {
+        const byIndex = this.entries.map(e => groups.get(publisherGroupById.get(e.id)?.id));
+        for (const [i,row] of this.columns[role].entries()) if (row) {
+          for (const n of row) {
+            const group = byIndex[n];
+            if (group && group.last !== i) { group[role]++; group.last = i; }
+          }
+        }
+        entries.push(...groups.values());
+      }
+    }
+    return this.ranked[key] = entries.sort((a,b) => b[role] - a[role]);
   }
 
   suggest(role, raw) {
     if (!this.roles.includes(role)) return [];
     const needle = creditKey(raw.replace(/^"|"$/g,"").replaceAll('""','"'));
     const number = /^#\d+$/.test(needle) ? +needle.slice(1) : null;
+    const literal = number != null || raw.startsWith('"');
     const aliases = creditAliasIndex[role];
     const matches = new Map();
     if (needle) for (const [key,{id,alias}] of aliases) {
@@ -116,7 +160,7 @@ export class Credits {
     const exact = [], starts = [], rest = [];
     // Bound messages and rendered rows even for a bare d: with 10k+ names.
     const limit = 48;
-    for (const entry of this.order(role)) {
+    for (const entry of this.order(role,literal)) {
       const {key,id} = entry;
       if (key === needle || id === number || matches.has(id)) exact.push(entry);
       else if (starts.length < limit && (key.startsWith(needle) || key.includes(" " + needle))) starts.push(entry);
@@ -132,14 +176,16 @@ export class Credits {
     }
     return [...choices.values()].slice(0,limit).map(entry => {
       const {id,name,[role]:count} = entry;
-      const disambiguate = this.needsId(role,entry);
+      if (publisherGroups.has(id)) return {name, count, identity:id, alias:id, token:id};
+      const disambiguate = this.needsId(role,entry) ||
+        (number === id && (role === "publisher" || role === "first") && publisherGroupById.has(id));
       return {name, count, identity:id, ...(matches.has(id) ? {alias:matches.get(id)} : {}), id:disambiguate ? id : null, token:creditWord(name, disambiguate ? id : null)};
     });
   }
 
   phrasesFor(role) {
     this.phrases ??= {};
-    return this.phrases[role] ??= new Set(this.order(role).map(e => e.key));
+    return this.phrases[role] ??= new Set(this.order(role,true).map(e => e.key));
   }
 
   // An unfinished field may prevent compilation. Resolve just the competing
@@ -160,13 +206,16 @@ export class Credits {
   // Return an identity only for an unambiguous full name. A search also
   // requests the match mask, a detail edit only needs the identity.
   matchEntries({role,id,exact,needle},matches) {
-    if (!this.roles.includes(role)) throw new Error("这份索引暂未收录出版社。");
+    if (!this.roles.includes(role))
+      throw new Error(role === "first" ? "这份索引暂未收录首发推测。" : "这份索引暂未收录出版社。");
     if (!needle) throw new Error("请输入姓名");
     const checkName = !this.partial && id == null;
+    const group = publisherGroups.get(id);
     let unique;
     for (let j = 0; j < this.entries.length; j++) {
       const entry = this.entries[j];
-      const hit = id != null ? entry.id === id : exact ? entry.key === needle : entry.key.includes(needle);
+      const hit = group ? group.ids.has(entry.id) : id != null ? entry.id === id
+        : exact ? entry.key === needle : entry.key.includes(needle);
       if (matches) matches[j] = hit;
       if (checkName && hit && entry[role])
         unique = unique === undefined && entry.key === needle ? entry.id : null;

@@ -258,9 +258,9 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
 .bylines:has(.credit-row:not([hidden])) {display:grid;gap:4px;margin-top:14px}
 .credit-row {grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:12px}
 .credit-row dd {font:400 14px/1.65 var(--ui);color:var(--sub)}
-.credit-row button {display:inline;color:var(--text);overflow-wrap:anywhere;white-space:normal;text-align:left}
+.credit-row :is(button,a) {display:inline;color:var(--text);overflow-wrap:anywhere;white-space:normal;text-align:left}
 .credit-name {display:inline-block;max-width:100%}
-.credit-row button:is(:focus-visible,:hover) {color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.credit-row :is(button,a):is(:focus-visible,:hover) {color:var(--accent);text-decoration:underline;text-underline-offset:3px}
 .credit-row details {margin:0;border:0}
 .credit-row details:not([open]),.credit-row summary {display:inline-block}
 .credit-row details:not([open]) {margin-inline-start:8px}
@@ -280,8 +280,13 @@ dialog.sheet {--pad:26px;padding:0;overflow:hidden;width:532px;max-width:calc(10
     linear-gradient(var(--edge),transparent) top/100% 12px no-repeat scroll,
     linear-gradient(to top,var(--edge),transparent) bottom/100% 12px no-repeat scroll
 }
-.publisher-list button {min-height:32px}
-.publisher-list button:hover {color:var(--accent)}
+.credit-row .first-publisher {
+  display:inline-block;margin-inline-start:5px;vertical-align:1px;padding:1px 5px;
+  border-radius:4px;font-size:12px;line-height:1.5;color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 9%,transparent)
+}
+.publisher-list a {display:flex;justify-content:flex-start;min-height:32px}
+.publisher-list a:hover {color:var(--accent)}
 .credit-row details[open] summary span:first-child,.credit-row details:not([open]) summary span:last-child {display:none}
 #detail .links,.plate .links {flex-wrap:wrap;row-gap:6px}
 .score-help {gap:4px;min-height:24px;margin-block:-4px;vertical-align:middle}

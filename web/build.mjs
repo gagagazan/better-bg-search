@@ -366,7 +366,8 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       throw new Error("仅本地预览可指定局域网分享地址");
     const aliasCounts = {};
     if (credits) for (const [role,id] of [...creditAliases,...creditHints]) {
-      const count = credits.entries.find(entry => entry.id === id && entry[role])?.[role];
+      const entries = typeof id === "string" ? credits.order(role) : credits.entries;
+      const count = entries.find(entry => entry.id === id && entry[role])?.[role];
       if (count) aliasCounts[role + id] = count;
     }
     // Cover, vote and relation pack URLs are only needed on demand. Keep them in

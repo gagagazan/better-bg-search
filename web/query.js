@@ -46,7 +46,7 @@ const fields = {
   best: "最佳人数|最佳|最优人数|bp|zj", expansion: "扩展|扩展包|exp|x", name: "名称|名字|游戏名|标题|n",
   original: "原名|英文名|o", category: "类别|分类|题材|主题|c", mechanic: "机制|玩法|m", tag: "标签",
   designer: "设计师|设计|作者|游戏设计师|author|d", artist: "艺术家|美术师|美术|插画师|画师|插画|illustrator|a",
-  publisher: "出版社|出版商|出版方|pub",
+  publisher: "出版社|出版商|出版方|pub", first: "首发|首发社|首发出版|推测首发",
   personal: "清单|清单名|list|个人标签|我的标签|我的|my",
   length: "长|长度|盒长", width: "宽|宽度|盒宽", height: "高|高度|厚度|厚|深|盒高|depth",
   abstracts: "抽象排名", cgs: "集换排名", childrensgames: "儿童排名", familygames: "家庭排名",
@@ -61,11 +61,12 @@ export function tagField(field) {
   return key === "mechanic" || key === "category" || key === "tag" ? key : null;
 }
 export const creditRoles = [
-  ["designer","d","设计师"], ["artist","a","艺术家"], ["publisher","pub","出版社"],
+  ["designer","d","设计师"], ["artist","a","艺术家"], ["publisher","pub","出版社"], ["first","first","首发"],
 ];
+const creditKeys = new Set(creditRoles.map(([key]) => key));
 export function creditField(field) {
   const key = keys.get(fold(field));
-  return key === "designer" || key === "artist" || key === "publisher" ? key : null;
+  return creditKeys.has(key) ? key : null;
 }
 export const creditWord = (name, id) => id ? "#" + id : '"' + name.replace(/["“”「」『』＂]/g,'""') + '"';
 const detailKeys = new Set(["age","rage","ld","weight", "weightVotes", "minPlayers", "maxPlayers", "time", "minTime"]);
@@ -103,12 +104,32 @@ export function normalizeSyntax(text) {
     return c === "《" ? "<" : c === "》" ? ">" : plain(c, i, text);
   });
 }
-// Curated community names. Only unique Chinese aliases opt into bare searches.
-// IDs, not transliterations, identify the person in the BGG credits index.
+// Curated community names refer to BGG credits by ID.
 export const creditHints = [
   ["artist",11507,"Klemens Franz",["乌老师的御用画师"]],
   ["artist",64844,"Ian O'Toole",["复杂哥御用画师"]],
 ];
+// Only unambiguous shortcuts opt into bare search. Scoped aliases such
+// as 香蕉 still offer completion without taking over title searches.
+const barePublishers = new Set();
+function publisherNames(id,name,shortcuts,scoped = []) {
+  for (const alias of shortcuts) barePublishers.add(alias);
+  return ["publisher",id,name,[...shortcuts,...scoped]];
+}
+function publisherShortcut(id,name,short,nicknames = [],scoped = []) {
+  return publisherNames(id,name,[short,short+"社",...nicknames],scoped);
+}
+// Numeric identities always refer to a single BGG record. A verified group
+// uses its canonical search term, so a shared #ID link never changes meaning.
+export const publisherGroups = new Map();
+export const publisherGroupById = new Map();
+export const aliasToken = id => typeof id === "string" ? id : "#"+id;
+function publisherGroup(token,ids,aliases) {
+  const group = {id:token,name:aliases.join(" / "),ids:new Set(ids)};
+  publisherGroups.set(token,group);
+  for (const id of ids) publisherGroupById.set(id,group);
+  return publisherNames(token,group.name,[token,...aliases]);
+}
 export const creditAliases = [
   ["designer",10,"Uwe Rosenberg",["乌老师","乌玫瑰山"]],
   ["designer",12396,"Vital Lacerda",["复杂哥"]],
@@ -125,16 +146,71 @@ export const creditAliases = [
   ["artist",48762,"KayaK",["K神"]],
   ["publisher",157,"asmodee",["艾赐魔袋"]],
   ["publisher",17,"Fantasy Flight Games",["FFG"]],
-  ["publisher",28415,"GoKids 玩樂小子",["玩乐小子"]],
-  ["publisher",38209,"Gameland 游戏大陆",["游戏大陆"]],
+  publisherShortcut(23202,"Stonemaier Games","SM"),
+  publisherShortcut(29412,"Awaken Realms","AR"),
+  publisherShortcut(33706,"Dire Wolf","DW",[],["DireWolf","Dire Wolf Digital"]),
+  publisherShortcut(22593,"Chip Theory Games","CTG",["筹码社"]),
+  publisherShortcut(29156,"Mindclash Games","MCG"),
+  publisherShortcut(33626,"Lucky Duck Games","LDG"),
+  publisherShortcut(1027,"Days of Wonder","DoW"),
+  publisherShortcut(3,"Rio Grande Games","RGG"),
+  publisherShortcut(10754,"Plaid Hat Games","PHG"),
+  publisherShortcut(17543,"Greater Than Games, LLC","GtG"),
+  publisherShortcut(26,"Games Workshop Ltd.","GW",["游戏工坊"]),
+  publisherShortcut(133,"Hans im Glück","HiG"),
+  publisherShortcut(11420,"Gale Force Nine, LLC","GF9"),
+  publisherShortcut(19,"Steve Jackson Games","SJG"),
+  publisherShortcut(4932,"White Goblin Games","WGG"),
+  publisherShortcut(10,"Mayfair Games","MFG"),
+  publisherShortcut(196,"Multi-Man Publishing","MMP"),
+  ["publisher",597,"Eagle-Gryphon Games",["EGG"]],
+  ["publisher",396,"Alderac Entertainment Group",["AEG"]],
+  ["publisher",13,"Wizards of the Coast",["威世智","WotC"]],
+  ["publisher",7345,"Czech Games Edition (CGE)",["CGE"]],
+  // Keep brand IDs distinct even when the same company distributes them.
+  publisherNames(8147,"YOKA Games",["游卡桌游"],["游卡","奇思工作室","奇思","Yoka Studio"]),
+  publisherNames(12540,"Game Harbor",["游人码头"],["码头","游人"]),
+  publisherNames(35928,"Banana Games",["香蕉桌游"],["香蕉"]),
+  publisherNames(36763,"Surfin' Meeple China",["米宝海豚","米宝海豚桌游工作室"],["海豚"]),
+  publisherNames(30552,"One Moment Games",["一刻馆"],["一刻"]),
+  publisherNames(45510,"Rawstone",["原石桌游","原石"]),
+  publisherNames(39755,"17wanzy (Yihu BG)",["弈乎桌游","弈乎"]),
+  ["publisher",38209,"Gameland 游戏大陆",["游戏大陆","大陆"]],
+  publisherNames(54519,"Yaofish Games",["鳐鳐鱼"]),
+  publisherNames(57363,"Wonder Backers",["桌木鸟"]),
+  publisherGroup("游隙时光",[60468,57274,60462],["YaoPlay","Gap Times"]),
+  publisherNames(59085,"九张牌玩具公司(9 Cards Toy Company)",["九张牌玩具公司"],["九张牌"]),
+  publisherNames(54777,"盒拍工作室 Hepa Studio",["盒拍工作室"],["盒拍"]),
+  publisherNames(57419,"角杯游戏 (Jiaobei Games)",["角杯游戏"],["角杯"]),
+  publisherNames(57422,"星空桌游 Starry Sky Games",["星空桌游"]),
+  ["publisher",48627,"Kayou (卡游)",["卡游"]],
+  publisherNames(48648,"YingDi (旅法师营地)",["旅法师营地"],["营地"]),
+  publisherNames(60698,"BoardGamePlanet",["桌游星球"]),
+  publisherNames(53235,"BoardGameMan",["桌游怪"]),
+  publisherNames(36392,"Aurora Game Studio (China)",["极光游戏工作室"]),
+  publisherNames(62818,"Night Ferry Studio",["夜航船工作室"],["夜航船"]),
+  publisherNames(9234,"Swan Panasia Co., Ltd.",["新天鹅堡","新天鹅堡桌游"],["新天鹅"]),
+  publisherNames(9068,"Broadway Toys LTD",["栢龙","柏龙","栢龙玩具","柏龙玩具"]),
+  publisherNames(28415,"GoKids 玩樂小子",["玩乐小子"]),
+  publisherNames(15983,"Jolly Thinkers",["空中棋园"]),
+  publisherNames(23676,"Capstone HK Ltd.",["房角石桌上游戏公司"],["房角石"]),
+  publisherNames(23245,"Moaideas Game Design",["摩埃创意工作室","摩埃创意"],["摩埃"]),
+  publisherNames(26267,"Soso Studio",["艸艸设计","艸艸工作室"],["艸艸"]),
+  publisherNames(35831,"The Wood Games",["此木创游"],["此木"]),
+  publisherNames(27964,"Taiwan Boardgame Design",["台湾桌游设计工作室"],["台湾桌游设计","TBD"]),
+  publisherNames(35787,"Mizo Games",["迷走工作坊"],["迷走"]),
   ["artist",70533,"Mihajlo Dimitrievski",["The Mico"]],
 ];
 const bareAliases = new Map();
 for (const [role,id,,aliases] of creditAliases) for (const alias of aliases) {
-  if (role !== "publisher" && /^[\p{Script=Han}·]+$/u.test(alias))
-    bareAliases.set(alias,bareAliases.has(alias) ? null : role + ":#" + id);
+  if (role === "publisher" ? barePublishers.has(alias) : /^[\p{Script=Han}·]+$/u.test(alias)) {
+    const key = alias.toLowerCase();
+    bareAliases.set(key,bareAliases.has(key) ? null : role + ":" + aliasToken(id));
+  }
 }
-const bareCredit = word => bareAliases.get(/[\u3400-\u9fff]/.test(word) ? simplified(word) : word);
+const bareCredit = word => bareAliases.get(fold(word));
+export const bareCreditPhrases = [...bareAliases.keys()].filter(alias => alias.includes(" "));
+const creditPhraseParts = bareCreditPhrases.map(alias => alias.split(" "));
 
 const cnNumbers = {单: 1, 一: 1, 双: 2, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10};
 const invert = value => value == null ? null : !value;
@@ -155,6 +231,8 @@ export function creditKey(name) {
 export const creditAliasIndex = Object.fromEntries(creditRoles.map(([role]) => [role,new Map()]));
 for (const [role,id,,aliases] of creditAliases)
   for (const alias of aliases) creditAliasIndex[role].set(creditKey(alias),{id,alias});
+
+creditAliasIndex.first = creditAliasIndex.publisher;
 
 export function creditReference(role,raw) {
   const exact = raw.startsWith('"') && raw.endsWith('"');
@@ -239,6 +317,12 @@ export function joinTagPhrases(tokens, terms, spans) {
     const field = word.match(/^([^:!=<>]+)(?:!=|==|:|=)(.*)$/);
     const head = field && tagField(field[1]) ? field[2] : word;
     if (!/^[a-z]/i.test(head)) continue;
+    const phrase = !field && creditPhraseParts.find(parts =>
+      parts.every((part,j) => (j ? tokens[i+j] : head)?.toLowerCase() === part));
+    if (phrase) {
+      mergePhrase(tokens,spans,i,i+phrase.length-1);
+      continue;
+    }
     const tails = phraseIndex(terms).get(head.toLowerCase());
     const tail = tails?.find(parts => parts.every((part,j) => tokens[i+1+j]?.toLowerCase() === part));
     if (tail) mergePhrase(tokens,spans,i,i+tail.length);
@@ -459,8 +543,8 @@ export function compile(query, {terms, lookup, personal, credits, editions}) {
       throw new Error("只能检索公开目录，不能通过工具查询本机清单。");
     if (!value && key === "personal")
       throw new Error(personal?.size ? "请输入清单名，或从下拉菜单中选择。" : "还没有清单，可以在「我的桌游」里新建。");
-    if (key === "designer" || key === "artist" || key === "publisher") {
-      const label = key === "publisher" ? "出版社名称" : "姓名";
+    if (creditKeys.has(key)) {
+      const label = key === "publisher" || key === "first" ? "出版社名称" : "姓名";
       if (op !== "=" && op !== "!=") throw new Error(label + "请用 : 或 !=");
       if (!value) throw new Error("请输入" + label + "，或从下拉菜单中选择。");
       usesCredits = true;

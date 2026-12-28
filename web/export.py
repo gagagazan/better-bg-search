@@ -9,7 +9,8 @@ import re
 import sqlite3
 import xml.etree.ElementTree as ET
 
-from web.editions import pack_editions, read_editions
+from web.editions import add_first_publishers, pack_editions, read_editions
+from web.title_numbers import number_alias
 from pipeline.details import credits, PUBLISHER_SCHEMA_VERSION, ROLES
 from pipeline.expansions import snapshot_path
 from pipeline.versions import measurements, version_sources
@@ -300,17 +301,23 @@ def split_credits(people, top):
     for role in roles:
         rows = [[positions[i] for i in row] if row else None for row in people[role]]
         front[role], rest[role] = rows[:top], rows[top:]
+    if "first" in people:
+        front["first"], rest["first"] = people["first"][:top], people["first"][top:]
     return front, rest
 
 
 def deduplicate_names(part):
     # The worker searches display titles as well. Ship each spelling once.
-    for i, names in list(part["alias"].items()):
-        aliases = set(names) - {part["name"][i], part["display"].get(i)}
+    for i, name in enumerate(part["name"]):
+        titles = {name, part["display"].get(i)}
+        aliases = set(part["alias"].get(i, ())) - titles
+        for text in titles | aliases:
+            if text and (alternate := number_alias(text)) and alternate not in titles:
+                aliases.add(alternate)
         if aliases:
             part["alias"][i] = sorted(aliases)
         else:
-            del part["alias"][i]
+            part["alias"].pop(i, None)
 
 
 def export_sample(path):
@@ -478,15 +485,16 @@ def main(*, version_folders=version_sources, print_covers=None):
                 for game, entries in cached_editions.items():
                     editions.setdefault(game, {}).update(entries)
             credit_meta.update(pack_editions(core, tail, editions))
-            del editions
             people = pack_credits(core, tail, [detail_db, extra_db],
                                   [*args.credit_state, root / "state.sqlite", root / "bgg-expansions/state.sqlite"], publishers)
+            add_first_publishers(people, core, tail, editions)
+            del editions
             if people["names"]:
                 front, rest = split_credits(people, len(core["id"]))
                 if front:
                     dump(out / "credits-front.json", front)
                 dump(out / "credits.json", rest)
-                credit_meta["credits"] = {role: sum(map(bool, people[role])) for role in ROLES.values() if role in people}
+                credit_meta["credits"] = {role: sum(map(bool, people[role])) for role in (*ROLES.values(), "first") if role in people}
         deduplicate_names(core)
         deduplicate_names(tail)
         if len(core["id"]) + len(tail["id"]) != artifacts["catalog"]["rows"] or details != artifacts["details"]["rows"]:

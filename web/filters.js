@@ -1,5 +1,5 @@
 import {escape, icon, number, tagButton} from "./render.js";
-import {languageLevels, compactSpacing, unfinishedField, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, creditPart, creditToken, parseCreditQuery, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
+import {languageLevels, compactSpacing, unfinishedField, aliasToken, bareCreditPhrases, creditAliases, creditHints, creditKey, creditReference, creditRoles, creditField, filterTerm, fold, creditPart, creditToken, parseCreditQuery, joinTagPhrases, listName, normalizeSyntax, personalField, personalWord, tagField} from "./query.js";
 
 export const orders = new Map([
   ["rank", "BGG 排名"], ["-rank", "排名倒序"], ["-average", "评分从高到低"],
@@ -42,7 +42,7 @@ function equivalent(raw) {
   const role = named && creditField(named[1]);
   if (role) {
     const {id,exact,needle} = creditReference(role,named[3]);
-    const value = id != null ? "#"+id : exact ? JSON.stringify(needle) : needle;
+    const value = id != null ? aliasToken(id) : exact ? JSON.stringify(needle) : needle;
     return (negative !== (named[2] === "!=") ? "!" : "") + role + ":" + value;
   }
   // The same exclusion can be typed as m!=Name or !m:Name. Keep the scope
@@ -157,7 +157,7 @@ export function editCredit(q,{word,id,negative,caret,name},terms,resolved) {
   const ref = creditReference(role,raw);
   const needle = name ? creditKey(name) : ref.needle;
   // Older detail packs omit IDs for unique names.
-  const identity = id || ref.id || creditAliases.find(([r,,name]) =>
+  const identity = ref.id || id || creditAliases.find(([r,,name]) =>
     r === role && ref.exact && ref.needle === creditKey(name))?.[1];
   const target = {role,id:identity,needle,exact:ref.exact};
   const remove = [];
@@ -220,7 +220,7 @@ function tagIndex(terms) {
     return {id, title, english, kind, count, words, literal, word, shared:shared.has(title)};
   }).sort((a,b) => b.count - a.count);
   const index = {all, mechanic:all.filter(t => t.kind === "mechanic"), category:all.filter(t => t.kind === "category"),
-    byId:new Map(all.map(t => [t.id, t])), longest:Math.max(0, ...all.map(t => t.english.length))};
+    byId:new Map(all.map(t => [t.id, t])), longest:Math.max(0, ...all.map(t => t.english.length), ...bareCreditPhrases.map(x=>x.length))};
   dictionaries.set(terms, index);
   return index;
 }
@@ -418,7 +418,7 @@ function fragment(text, caret, terms) {
       word = before[1] + ":" + word;
     }
     // Accept English prefixes including punctuation, e.g. "c:Children's G".
-    // Walk back only as far as the longest English tag in this snapshot.
+    // Walk back only as far as the longest English tag or bare credit phrase.
     if (/^[a-z/&]/i.test(word)) {
       const {all, longest} = tagIndex(terms);
       let start = from;
@@ -429,7 +429,8 @@ function fragment(text, caret, terms) {
         const candidate = text.slice(start, caret).replace(/\s+/g, " ");
         const field = candidate.match(fieldPattern);
         const english = (field && tagField(field[1]) ? field[3] : candidate).toLowerCase();
-        if (all.some(tag => tag.words[1].startsWith(english))) {
+        if ((!field && bareCreditPhrases.some(alias => alias.startsWith(english))) ||
+            all.some(tag => tag.words[1].startsWith(english))) {
           word = candidate;
           from = start;
         }
@@ -522,7 +523,10 @@ export function suggestions(text, terms, caret = text.length, browse = false, pe
       const alias = aliases.find(a => fold(a) === needle) || aliases.find(a => fold(a).startsWith(needle));
       if (!alias) continue;
       const [,short,hint] = creditRoles.find(([key]) => key === role);
-      choices.push({from,to,value:short+":#"+id,alias:{name,alias,role,id},hint});
+      const choice = {from,to,value:short+":"+aliasToken(id),alias:{name,alias,role,id},hint};
+      // A complete publisher shortcut such as AR outranks a prefix of "artist".
+      if (role === "publisher" && fold(alias) === needle) choices.unshift(choice);
+      else choices.push(choice);
     }
     if (withCredits) for (const [,id,name,[phrase]] of creditHints) {
       if (needle === fold(phrase)) choices.push({from,to,value:"a:#"+id,hint:"艺术家",

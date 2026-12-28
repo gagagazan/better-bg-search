@@ -1,7 +1,7 @@
 import unittest
 from xml.etree import ElementTree as ET
 
-from web.editions import pack_editions, read_editions
+from web.editions import Edition, pack_editions, read_editions
 
 
 class EditionTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class EditionTests(unittest.TestCase):
 
     def test_no_language_column_for_legacy_data(self):
         top = {"id": [12]}
-        self.assertEqual(pack_editions(top, {"id": []}, {12: {3: ()}}), {})
+        self.assertEqual(pack_editions(top, {"id": []}, {12: {3: Edition((), None, frozenset())}}), {})
         self.assertNotIn("editionRows", top)
 
     def test_language_without_gameplay(self):
@@ -35,7 +35,7 @@ class EditionTests(unittest.TestCase):
                 tail = {"id": [17, 18]}
                 if rows is not None:
                     tail["extra"] = {"rows": rows}
-                pack_editions({"id": []}, tail, {17: {5: ("Chinese",)}})
+                pack_editions({"id": []}, tail, {17: {5: Edition(("Chinese",), None, frozenset())}})
                 target = tail["extra"] if rows == [0, 1] else tail
                 self.assertEqual(target["editionRows"], [1, 0])
                 self.assertEqual(target["editionGroups"], [(), ((0,),)])
