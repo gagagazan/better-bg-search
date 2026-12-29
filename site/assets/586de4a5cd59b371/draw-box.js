@@ -235,7 +235,7 @@ function landscape(ctx,w,h,it) {
   }
 }
 function fallback(it,w,h) {
-  const c=sheet(w*1.5,h*1.5),[bg,mid,ink]=it.ink;
+  const c=sheet(w*1.5,h*1.5),[bg,,ink]=it.ink;
   c.scale(1.5,1.5);landscape(c,w,h,it);
   c.strokeStyle=ink+"aa";c.lineWidth=.85;
   c.strokeRect(10,10,w-20,h-20);c.strokeRect(13,13,w-26,h-26);

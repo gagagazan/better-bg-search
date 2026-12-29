@@ -63,7 +63,7 @@ export async function receive({data,target}) {
     if (data.type === "resolve") {
       const rows = engine?.resolve(data.ids, data.details) ?? [];
       target.postMessage({type:"resolved", request:data.request, rows,
-        partial:!engine?.rest || !engine?.topComplete});
+        partial:!engine?.topComplete || (!engine.rest && engine.meta.total > engine.meta.top)});
       return;
     }
     if (data.type === "top") {

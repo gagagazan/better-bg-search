@@ -206,18 +206,22 @@ export function mountLibrary(app) {
   function cacheRows(rows) {
     for (const row of rows) cache.set(row.id,{...row,title:row.display || row.name});
   }
+  const placeholder = id => ({id,title:"BGG #" + id,missing:true});
+  let retryTiles;
   async function resolve(requested, onPartial) {
     const missing = requested.filter(id => !cache.has(id));
     if (!missing.length) return;
-    cacheRows(await app.resolve(missing,false,onPartial));
-    for (const id of missing) if (!cache.has(id)) cache.set(id,{id, title:"BGG #" + id, missing:true});
+    const {rows,partial} = await app.lookup(missing,false,onPartial);
+    cacheRows(rows);
+    // A partial reply can confirm a title but cannot prove a game is absent.
+    if (!partial) for (const id of missing) if (!cache.has(id)) cache.set(id,placeholder(id));
   }
   async function games(board) {
     const all = board.groups.flat();
     await resolve(all);
     const out = new Map();
     await Promise.all(all.map(async id => {
-      const game = cache.get(id);
+      const game = cache.get(id) ?? placeholder(id);
       const cover = game.missing ? undefined : await app.coverURL(id,game.pack,undefined,"print");
       out.set(id,{...game,cover});
     }));
@@ -267,7 +271,7 @@ export function mountLibrary(app) {
       '<h3>' + escape(board.title) + '</h3><p class="note">助手整理 · ' + ids.length + ' 款桌游' +
       (count ? ' · ' + count + ' 条短评' : '') + '</p><ol class="import-games">' +
       ids.map(id => {
-        const {title,pack} = cache.get(id);
+        const {title,pack} = cache.get(id) ?? placeholder(id);
         const comment = board.reviews?.[id]?.comment;
         return '<li data-id="' + id + '"><span class="book-pic" aria-hidden="true" data-pack="' + (pack ?? "") +
           '"><span>' + escape(initials(title)) + '</span></span><div><strong>' + escape(title) + '</strong>' +
@@ -354,8 +358,9 @@ export function mountLibrary(app) {
     // or jump back to the top of a long collection.
     for (const tile of panel.querySelectorAll("[data-resolving]")) {
       const game = cache.get(+tile.dataset.game);
-      if (!game || game.missing) continue;
+      if (!game) continue;
       delete tile.dataset.resolving;
+      if (game.missing) continue;
       if (!tile.hasAttribute("data-comment")) tile.title = game.title;
       tile.setAttribute("aria-label",game.title + tile.dataset.status);
       delete tile.dataset.status;
@@ -482,7 +487,9 @@ export function mountLibrary(app) {
     const lookup = () => {
       if (epoch !== drawID) return;
       resolve(requested,update).then(() => {
-        if (epoch === drawID) fillTiles();
+        if (epoch !== drawID) return;
+        fillTiles();
+        if (requested.some(id => !cache.has(id))) retryTiles = epoch;
       }).catch(error => flash(error.message));
     };
     if (shared && preview && app.cardFiles && !root.dataset.index) {
@@ -512,7 +519,7 @@ export function mountLibrary(app) {
     flash((present === -1 ? "已加入" : "已移到") + "「" + label + "」",before);
   }
   async function quick(id,title) {
-    if (!title) { await resolve([id]); title = cache.get(id).title; }
+    if (!title) { await resolve([id]); title = (cache.get(id) ?? placeholder(id)).title; }
     edit.quick(id,title);
   }
   function filter(name, negative = false, force, keep = false) {
@@ -802,6 +809,12 @@ export function mountLibrary(app) {
   }
 
   return {
+    catalogReady() {
+      if (retryTiles !== drawID || panel.hidden) return;
+      retryTiles = undefined;
+      fillTiles();
+      hydrate([...panel.querySelectorAll("[data-resolving]")].map(tile => +tile.dataset.game),drawID);
+    },
     toggle() { if (panel.hidden) open(); else close(); },
     connect, quick, filter, backup, previewImport, cardControls:(button,id) => controls?.decorate(button,id),
     async readShare(url) {

@@ -169,7 +169,7 @@ export function readLists(rows, defaultName = "导入的清单") {
       const review = reviewOf({rating:numeric(get("rating")),comment:raw("comment")});
       if (review) b.reviews[id] = review;
       if (marked(get("cloud"))) b.cloudIds.push(id);
-    } catch (error) { throw new Error("第 " + (i+1) + " 行，" + error.message); }
+    } catch (error) { throw new Error("第 " + (i+1) + " 行，" + error.message,{cause:error}); }
   }
   if (!lists.size) throw new Error("表格里还没有游戏。");
   const boards = Array.from(lists.values(),b => createBoard("list",b.title,[...b.ids],b));
