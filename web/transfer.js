@@ -120,7 +120,7 @@ export function backup(services) {
   });
   box.querySelector("#import-paste").onclick = guard(() => {
     const value = box.querySelector("#import-text").value;
-    if (value.trim() && !/^\s*[\[{]/.test(value)) return importTable(value);
+    if (value.trim() && !/^\s*[[{]/.test(value)) return importTable(value);
     preview(value);
   });
 

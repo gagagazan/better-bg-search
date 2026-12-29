@@ -113,6 +113,8 @@ def main():
             list(pool.map(lambda name: check_file(root, name), names))
         subprocess.run(["git", "diff", "--cached", "--check", empty, "--"], check=True)
         print(f"已检查 {len(names)} 个暂存文件，用时 {monotonic()-start:.2f} 秒")
+        # Use the staged rules and staged inputs, even during a partial commit.
+        subprocess.run(["node", root / "tools/lint.mjs", "--snapshot", root, *names], check=True)
         test(root)
     print(f"提交检查共用时 {monotonic()-start:.2f} 秒")
 

@@ -117,16 +117,20 @@ export function attachLibrary(app) {
     job.sent = part;
     app.worker.postMessage({type:"resolve", request:id, ids:job.ids, details:job.details});
   }
-  function resolve(ids, details = false, onPartial) {
-    if (!ids.length || app.failed) return Promise.resolve([]);
+  function lookup(ids, details, onPartial) {
+    if (!ids.length || app.failed) return Promise.resolve({rows:[],partial:true});
     if (!root.dataset.index) app.resumeSearch();
     return new Promise(done => {
       jobs.set(++ticket, {ids, details, done, onPartial});
       dispatch(ticket,jobs.get(ticket));
     });
   }
+  async function resolve(ids, details = false, onPartial) {
+    return (await lookup(ids,details,onPartial)).rows;
+  }
   function ready() {
     for (const [id,job] of jobs) dispatch(id,job,true);
+    if (root.dataset.index === "full") instance?.catalogReady();
   }
   function resolved({request, rows, partial}) {
     const job = jobs.get(request);
@@ -138,10 +142,10 @@ export function attachLibrary(app) {
       return;
     }
     jobs.delete(request);
-    job.done(rows);
+    job.done({rows,partial});
   }
   function failed() {
-    for (const job of jobs.values()) job.done([]);
+    for (const job of jobs.values()) job.done({rows:[],partial:true});
     jobs.clear();
   }
 
@@ -159,7 +163,7 @@ export function attachLibrary(app) {
   }
   function loadEditor() {
     return editor ??= import("./library.js").then(module =>
-      instance = module.mountLibrary({...app, resolve, release, decorate, storage}))
+      instance = module.mountLibrary({...app, lookup, resolve, release, decorate, storage}))
       .catch(error => { editor = null; throw error; });
   }
   async function run(action, readOnly = false) {

@@ -204,7 +204,7 @@ function report(result) {
   const lines = [
     "# BGG 搜索基线", "",
     "数据来源为 **" + source + "**。快照日期为 " + (snapshot_date ?? "未知") + "。",
-    "输入 SHA-256 为 \`" + catalog_sha256 + "\`。", "",
+    "输入 SHA-256 为 `" + catalog_sha256 + "`。", "",
     "## 索引大小", "",
     "| 索引 | 条目 | SQLite | Brotli q11 | 平均压缩字节/条 |",
     "| --- | ---: | ---: | ---: | ---: | ---: |",

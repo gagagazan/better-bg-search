@@ -77,6 +77,16 @@ const partsFor = ({topFull, restRaw, meta, head}) => ({
   rest: {type:"rest", bytes:blob(restRaw), meta},
 });
 
+test("查不到 ID 时，只有排名段的目录也要等排名段齐全才能确认缺失", async () => {
+  const {messages,send} = await harness();
+  const {top,tail} = partsFor(makeCatalog({restCount:0}));
+  for (const part of [top,tail]) {
+    await send(part);
+    await send({type:"resolve",request:1,ids:[99999]});
+    assert.deepEqual(messages.at(-1),{type:"resolved",request:1,rows:[],partial:part === top});
+  }
+});
+
 test("worker buffers a top-tail that arrives before top and merges once on top", async () => {
   const cat = makeCatalog();
   const {messages, send} = await harness();

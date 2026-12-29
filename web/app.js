@@ -486,16 +486,18 @@ async function hydrateBox(slot) {
 // The wide reader shows a game on first paint. Use a single small detail
 // pack here, never the complete search dictionary just to see one byline.
 const creditPacks = new Map();
-window.addEventListener("online", () => {
+function resumeReaderCredits() {
   const deferred = $("#reader [data-offline-credits]");
   if (deferred) hydrateCredits(deferred);
-});
+}
+window.addEventListener("online",resumeReaderCredits);
 async function hydrateCredits(slot) {
   const pack = +slot.dataset.creditPack, id = +slot.dataset.creditsFor;
+  const local = html.dataset.credits && (pack < Math.ceil(meta.top/500) || html.dataset.index === "full");
   delete slot.dataset.offlineCredits;
   // Switching to the wide reader implicitly opens the first result. Avoid a
   // failed background request offline, but keep already loaded names usable.
-  if (!navigator.onLine && !creditPacks.has(pack) && slot.closest("#reader")) {
+  if (!local && !navigator.onLine && !creditPacks.has(pack) && slot.closest("#reader")) {
     slot.dataset.offlineCredits = "";
     return;
   }
@@ -503,7 +505,7 @@ async function hydrateCredits(slot) {
   slot.hidden = false;
   slot.className = "credit-row";
   slot.innerHTML = '<dt>署名</dt><dd role="status">'+(retrying ? "正在重新加载…" : "正在读取署名…")+"</dd>";
-  if (html.dataset.credits && (pack < Math.ceil(meta.top/500) || html.dataset.index === "full")) {
+  if (local) {
     worker.postMessage({type:"creditDetail",id});
     return;
   }
@@ -1190,6 +1192,7 @@ worker.onmessage = ({data}) => {
     failures.delete(data.part);
     if (data.part === "credits") {
       html.dataset.credits = "ready";
+      resumeReaderCredits();
       reportIndex?.(data.part,true);
       if (credits.edit) return resumeCreditEdit();
       if (unfinishedCredit(state.q,terms)) showCreditDraft();
@@ -1210,6 +1213,7 @@ worker.onmessage = ({data}) => {
     if (data.part === "top-tail") topReady = true;
     if (data.part === "rest") restReady = true;
     updateIndexState();
+    if (html.dataset.index === "full" && html.dataset.credits) resumeReaderCredits();
     reportIndex?.(data.part,true);
     if (data.part === "top" && credits.options) requestCredits();
     if (data.part === "top" && urlMapUrl && !readingShare() && !navigator.connection?.saveData)
@@ -1314,7 +1318,7 @@ function related(container,row,auto = true) {
       const url = urls["relation-" + row.id % meta.relationPacks];
       if (!url) throw new Error("关联分块缺失");
       await mount(slot,row,url,
-        {fetchData,shelfRows,resolve:library.resolve,showDetail,writeHistory:navigation.write});
+        {fetchData,shelfRows,resolve:library.resolve,showDetail,openRelated:navigation.openRelated});
     } catch {
       offer("关联游戏加载失败，点击重试");
     }

@@ -7,6 +7,8 @@ import {join} from "node:path";
 import {serve} from "../web/serve.mjs";
 import {locateShelf, unpackShelf} from "../web/shelf.js";
 import {mergeTop, unpackDetails} from "../web/engine.js";
+import {csvRows} from "../web/list-table.js";
+import {unzip} from "../web/table-zip.js";
 import {makeShareURL} from "../web/share.js";
 import {uiBrowser} from "./ui-browser.mjs";
 
@@ -161,6 +163,34 @@ async function shared(type) {
     await full(page);
     if (urls.boxes) await page.waitForSelector("html[data-boxes=ready]");
   },page => page.route(previewPattern,route => route.abort()));
+  // A failed lookup must not permanently mark an existing game as absent.
+  const retryURL = await makeShareURL({type,title:"恢复清单",groups:[[ids[1],4294967295]]},base);
+  await visit(retryURL,/^never$/,async page => {
+    const game = page.locator('#library [data-game="' + ids[1] + '"]');
+    await page.waitForSelector("#notice button",{state:"attached"});
+    await page.click('#library [data-action="copy"]');
+    await page.waitForSelector("html[data-library=local] .switch-board");
+    assert.equal(await game.getAttribute("title"),"BGG #" + ids[1]);
+    await page.click("#notice button");
+    await full(page);
+    await page.waitForFunction(([id,title]) =>
+      document.querySelector('#library [data-game="' + id + '"]')?.title === title,[ids[1],titles[1]]);
+    await page.waitForSelector('#library [data-game="4294967295"]:not([data-resolving])');
+    await page.click('#library [data-action="backup"]');
+    for (const format of ["csv","xlsx"]) {
+      const [file] = await Promise.all([page.waitForEvent("download"),page.click("#export-" + format)]);
+      const bytes = await readFile(await file.path());
+      const names = format === "csv" ? csvRows(bytes.toString())[1].slice(2,4) : await page.evaluate(xml => {
+        const sheet = new DOMParser().parseFromString(xml,"application/xml");
+        return [...sheet.querySelectorAll('c[r="C2"],c[r="D2"]')].map(cell => cell.textContent);
+      },await unzip(bytes)("xl/worksheets/sheet1.xml"));
+      assert.deepEqual(names,[titles[1],rest.name[rows[1][1]]]);
+    }
+  },async page => {
+    await page.setViewportSize({width:1280,height:800});
+    await page.route(previewPattern,route => route.abort());
+    await page.route(/\/rest\./,route => route.abort(),{times:1});
+  });
   // When a visitor opens details immediately the tail of the catalog may
   // still be seconds away. Check a game outside the initial ranking.
   await visit(url,/\/(?:top|rest(?:-extra)?)\./,async (page,release,requests) => {
@@ -410,6 +440,21 @@ try {
       await retry.click();
       await full(page);
     },page => page.route("**/rest-extra.*.json",route => route.abort(),{times:1}));
+  }
+  if (urls.credits && meta.credits.designer) {
+    // Search first so the worker has names but the reader has no cached pack.
+    const credits = await read(urls["credits-front"] ? "credits-front" : "credits");
+    const [id] = credits.names[credits.designer.find(Boolean)[0]];
+    await visit(base+"#q=d:%23"+id,/^never$/,async (page,release,requests) => {
+      await full(page);
+      await page.waitForSelector("html[data-credits=ready] .record");
+      await page.context().setOffline(true);
+      await page.waitForFunction(() => !navigator.onLine);
+      await page.click("#picker");
+      await page.click('[data-pick="D"]');
+      await page.waitForSelector('#reader [data-credit-id="' + id + '"]');
+      assert.ok(!requests.some(file => file.includes("/people-")));
+    },page => page.setViewportSize({width:1280,height:800}));
   }
   const select = process.argv[3];
   if (select !== "draw") {

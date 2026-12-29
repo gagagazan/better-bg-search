@@ -289,7 +289,6 @@ try {
     assert.deepEqual(cancelled,[],"慢启动不应取消正在下载的索引");
     intercept = null;
     serve(heldModule.req,heldModule);
-    heldModule = null;
     await page.waitForSelector(ready+" .record");
     assert.equal(await page.innerText("#count b"),"2,007");
     assert.equal(await page.locator(retry).count(),0,"启动成功后应撤掉慢提示");
@@ -309,10 +308,7 @@ try {
     page.on("request",request => {
       if (request.resourceType() === "document") documentCalls++;
     });
-    intercept = (url,res) => {
-      if (!url.endsWith("/worker.js") || documentCalls > 1) return false;
-      return true;
-    };
+    intercept = url => url.endsWith("/worker.js") && documentCalls <= 1;
     const script = page.waitForRequest(/\/worker\.js$/);
     await page.goto(base+"#q=pub:FFG",{waitUntil:"domcontentloaded"});
     await script;
@@ -853,7 +849,6 @@ try {
 
     holdTail = false;
     const held = heldTail;
-    heldTail = null;
     if (held && !held.res.writableEnded && !held.res.destroyed) serve(held.req,held.res);
     await page.waitForSelector('html[data-index=top] #results[aria-busy=false]',{state:"attached"});
     await page.waitForFunction(request => {

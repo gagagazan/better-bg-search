@@ -28,10 +28,17 @@
     "check:draw": "npm run build && node --test benchmark/draw-*.test.mjs",
     "check:share": "node benchmark/check-share.mjs",
     "check:static": "node benchmark/check-static.mjs",
-    "test": "python3 -B -m unittest discover -s benchmark -p 'test_*.py' && python3 -B -m unittest discover -s pipeline/tests && node --test web/tests/*.test.mjs"
+    "test": "python3 -B -m unittest discover -s benchmark -p 'test_*.py' && python3 -B -m unittest discover -s pipeline/tests && node --test web/tests/*.test.mjs",
+    "lint": "node tools/lint.mjs",
+    "setup:lint": "python3 -m venv .benchmark/lint && .benchmark/lint/bin/python -m pip install --disable-pip-version-check ruff==0.17.8"
   },
   "dependencies": {
     "playwright": "1.62.1",
     "sql.js": "1.17.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1"
   }
 }

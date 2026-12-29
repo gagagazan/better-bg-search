@@ -14,16 +14,21 @@
 已安装 Git、Python 3.11+ 和 Node.js 24 时，可以在仓库根目录启用提交检查。先确认没有在用其他 Git 钩子，已有钩子时把 `npm run check:fast` 接到原来的 pre-commit 即可。
 
 ~~~sh
+npm ci --ignore-scripts
+npm run setup:lint
 git config --local core.hooksPath .githooks
 npm run check:fast
 ~~~
 
-快检查只读 **Git 暂存区**，会在临时副本里查找误加的数据和常见凭据，核对空白、源码语法并运行 `npm test`。修好后记得重新暂存。只想检查工作区代码时直接用 `npm test`。
+首次安装或检查工具版本变化时，运行前两条命令。ESLint 使用项目的开发依赖，Ruff 装在 `.benchmark/lint/` 的独立 Python 环境里。两者都不会进入静态站点。
+
+快检查在 **Git 暂存区** 的临时副本里查找误加的数据和常见凭据，核对空白、源码语法，运行 ESLint、Ruff 和 `npm test`。修好后记得重新暂存。
+
+检查工作区时运行 `npm run lint`，覆盖 Git 已跟踪和未忽略的新文件，包括 JS 模块、HTML 内联脚本和 Python 源码。规则见 [tools/lint.mjs](../tools/lint.mjs)。只跑单测用 `npm test`，无需安装静态检查工具。
 
 PR 和 `main` 共用这套检查，再用 Chromium 测试离线演示。复跑时需要 Brotli 和浏览器依赖。
 
 ~~~sh
-npm ci --ignore-scripts
 npx playwright install --only-shell chromium
 npm run check:browser
 ~~~

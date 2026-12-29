@@ -34,13 +34,12 @@
   [data-variant=C] .mast {gap:34px}
 }
 @media (max-width:900px) {
-  [data-variant=C] #results {grid-template-columns:repeat(3,minmax(0,1fr))}
+  [data-variant=C] #results {grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px}
   [data-variant=C] .titles h2 {font-size:16px}
   [data-variant=C] .mast {gap:7px 14px;padding-top:8px}
   [data-variant=C] .symbol {font-size:32px}
   [data-variant=C] #search {gap:10px}
   [data-variant=C] #query {font-size:16px}
-  [data-variant=C] #results {margin-top:12px}
 }
 @media (max-width:735px) {
   [data-variant=C] #results {grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 18px}

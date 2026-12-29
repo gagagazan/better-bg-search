@@ -111,6 +111,13 @@ export function searchNavigation(getState,orders,defaultOrder) {
     deferred.delete(lastEntry);
     return write("pushState",{...point,bbgsDetail:id});
   }
+  function openRelated(parent,id,bbgsPosition) {
+    // The parent dialog may have opened while history writes were throttled.
+    if (activeDetail() !== parent && !openDetail(parent)) return false;
+    const point = history.state;
+    return write("replaceState",{...point,bbgsPosition}) &&
+      write("pushState",{...point,bbgsPosition:null,bbgsDetail:id,bbgsDepth:(point.bbgsDepth || 0)+1});
+  }
   // A selection converts the detail entry to a search. Until replaceState
   // succeeds the old history marker must not make the close handler go back.
   function activeDetail() {
@@ -138,5 +145,5 @@ export function searchNavigation(getState,orders,defaultOrder) {
     if (entry != null) return deferred.get(entry);
     return sharing() ? shareFallback : undefined;
   }
-  return {read,write,sync,flushPending,openDetail,leaveShare,closeShare,consumeDetail,activeDetail,stop,pending};
+  return {read,sync,flushPending,openDetail,openRelated,leaveShare,closeShare,consumeDetail,activeDetail,stop,pending};
 }

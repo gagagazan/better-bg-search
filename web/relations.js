@@ -19,7 +19,7 @@ function group(title, rows, index, expanded) {
     ${more > 0 ? `<button type="button" data-more="${index}" aria-expanded="${!!open}">${open ? "收起" : "再显示 " + more + " 款"}</button>` : ""}</div>`;
 }
 
-export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail,writeHistory}) {
+export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail,openRelated}) {
   if (!requests.has(url)) requests.set(url,fetchData(url).then(r => r.json()).catch(error => {
     requests.delete(url);
     throw error;
@@ -85,8 +85,10 @@ export async function mount(slot,row,url,{fetchData,shelfRows,resolve,showDetail
         const bbgsPosition = {target:id,expanded,open:slot.querySelector("details")?.open,
           bilingual:!!dialog.querySelector('.tag-language[aria-pressed="true"]'),info:dialog.querySelector(".info-fold").open,
           item:dialog.querySelector("#item").scrollTop,dialog:dialog.scrollTop};
-        if (point?.bbgsDetail && writeHistory("replaceState",{...point,bbgsPosition}))
-          writeHistory("pushState",{...point,bbgsPosition:null,bbgsDetail:id,bbgsDepth:(point.bbgsDepth || 0)+1});
+        if (!openRelated(row.id,id,bbgsPosition)) {
+          status.textContent = "暂时无法记录返回位置，请稍后重试。";
+          return;
+        }
       }
       showDetail(next,false,!!dialog);
     } catch {

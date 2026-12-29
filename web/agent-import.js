@@ -3,7 +3,7 @@ import {createBoard, reviewOf} from "./collection.js";
 export async function prepareImport({title,games},match,previewImport,signal) {
   const comments = games.map(({comment},i) => {
     try { return reviewOf({comment})?.comment; }
-    catch (error) { throw new Error("第 " + (i+1) + " 行，" + error.message); }
+    catch (error) { throw new Error("第 " + (i+1) + " 行，" + error.message,{cause:error}); }
   });
   const {ids,items,unresolved} = await match(games,signal);
   signal.throwIfAborted();

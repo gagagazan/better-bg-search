@@ -25,8 +25,15 @@ try {
       const button = page.locator('#results .record[data-id="'+id+'"] h2 [data-open]');
       await button.waitFor();
       if (id === 266192) assert.equal(requests,0);
+      if (variant === "A" && id === 266192) await failPush();
       await button.click();
     };
+    const failPush = () => page.evaluate(() => {
+      history.pushState = () => {
+        delete history.pushState;
+        throw new DOMException("rate limit","SecurityError");
+      };
+    });
     await open(266192);
     await page.getByText("关联游戏加载失败，点击重试").click();
     const root = page.locator(pane ? ".leaf" : "#detail");
@@ -51,6 +58,13 @@ try {
     assert.equal(requests,2);
     const more = root.locator("[data-more]").first();
     await more.click();
+    if (variant === "A") {
+      assert.ok(!await page.evaluate(() => history.state?.bbgsDetail));
+      await failPush();
+      await related(290448,root).click();
+      await root.getByText(/暂时无法记录返回位置/).waitFor();
+      assert.ok(await more.isVisible());
+    }
     await related(290448,root).click();
     await related(266192).waitFor();
     assert.match(await page.locator("#detail .relations").innerText(),/需搭配.*亚洲篇/);

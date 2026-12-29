@@ -424,7 +424,7 @@ export class Search {
         (random || page !== 1 || sort !== "rank" || !result.topCount)))
       return {pending:true, waitingForCredits:true, rows:[]};
     if (result.waitingForBoxes) return {pending:true, waitingForBoxes:true, rows:[]};
-    const {hits, count, unknown, topCount, topUnknown, randomCount, query, partial} = result;
+    const {hits, count, unknown, topCount, topUnknown, randomCount, query} = result;
     const pages = Math.ceil(count / pageSize);
     const current = Math.max(1, Math.min(pages, page));
     const start = (current - 1) * pageSize;
