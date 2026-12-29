@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {sliceTop} from "../build.mjs";
+import {packDetails, sliceTop} from "../build.mjs";
 
 // Each real browser Worker has its own module scope; give every test a fresh
 // module instance so module-level engine state never leaks between cases.
@@ -167,4 +167,36 @@ test("worker drops a corrupt buffered top-tail, blames top-tail not top, and acc
   const result = messages.find(m => m.type === "result");
   assert.equal(result.count, 1);
   assert.equal(result.pending, false);
+});
+
+test("a corrupt detail dictionary fails rest, then a fresh split tail answers the queued query", async () => {
+  const cat = makeCatalog({restCount:120});
+  const {restRaw,meta} = cat;
+  const extra = {rows:restRaw.id.map((_,i) => i)};
+  for (const key of ["minPlayers","maxPlayers","minTime","time","weight","weightVotes",
+                     "recommended","best","category","mechanic","age","rage","ld","fewVotes"]) {
+    extra[key] = restRaw[key];
+    delete restRaw[key];
+  }
+  meta.restDetails = extra.rows.length;
+  meta.restDetailTypes = meta.restTypes;
+  meta.details = meta.total;
+  const packed = packDetails(extra,restRaw.id.length);
+  const p = partsFor(cat);
+  const {messages,send} = await harness();
+  await send(p.top);
+  await send(p.tail);
+  await send({type:"query",sequence:1,q:"id:" + restRaw.id[0]});
+  assert.ok(messages.at(-1).pending);
+  const broken = structuredClone(packed);
+  broken.recommended.items[0] = -1;
+  await send({...p.rest,extra:blob(broken)});
+  assert.equal(messages.at(-1).type,"failed");
+  assert.equal(messages.at(-1).part,"rest");
+  messages.length = 0;
+  await send({...p.rest,extra:blob(packed)});
+  assert.deepEqual(messages.map(m => m.type),["ready","result"]);
+  assert.equal(messages[1].pending,false);
+  assert.equal(messages[1].rows[0].id,restRaw.id[0]);
+  assert.deepEqual(messages[1].rows[0].recommended,extra.recommended[0]);
 });

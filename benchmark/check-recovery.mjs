@@ -533,6 +533,46 @@ try {
     await page.waitForSelector(ready+" .record");
     assert.equal(await page.isVisible("#detail"),false);
   });
+  for (const mode of ["等待上限","切换条件","前段失败"]) await check("ID 直达释放后段请求 · " + mode,async page => {
+    const config = JSON.parse(readFileSync("dist/index.html","utf8")
+      .match(/<script id="config" type="application\/json">([\s\S]*?)<\/script>/)[1]);
+    const id = JSON.parse(readFileSync("dist/" + config.urls["top-tail"])).id[0];
+    const start = new Date("2026-01-01T00:00:00Z");
+    await page.clock.install({time:start});
+    await page.clock.pauseAt(new Date(+start + 1000));
+    const tail = Promise.withResolvers();
+    const requests = [];
+    page.on("request",req => {
+      const part = new URL(req.url()).pathname.match(/\/(rest|rest-extra)\./);
+      if (part) requests.push(part[1]);
+    });
+    intercept = (url,res) => {
+      if (!url.includes("/top-tail.")) return false;
+      tail.resolve(res);
+      return true;
+    };
+    const started = Promise.all(["rest","rest-extra"].map(name =>
+      page.waitForRequest(req => req.url().includes("/"+name+"."))));
+    await page.goto(base+"#q=id:"+id,{waitUntil:"domcontentloaded"});
+    const res = await tail.promise;
+    await page.clock.fastForward(650);
+    assert.deepEqual(requests,[]);
+    if (mode === "等待上限") await page.clock.fastForward(50);
+    else if (mode === "前段失败") res.writeHead(503).end();
+    else await page.evaluate(() => {
+      const input = document.querySelector("#query");
+      input.value = "60m";
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+    });
+    await started;
+    intercept = null;
+    await page.clock.resume();
+    if (mode === "前段失败") await page.click(retry);
+    else serve(res.req,res);
+    await page.waitForSelector(ready + " .record");
+    if (mode !== "切换条件") assert.equal(await page.getAttribute(".record","data-id"),String(id));
+    assert.deepEqual(requests.sort(),["rest","rest-extra"]);
+  });
   for (const name of ["top","top-tail","terms","rest","rest-extra"]) await check(name+" 挂起与恢复",async page => {
     await page.clock.install();
     // Isolate a stalled data request. Advancing the clock during the

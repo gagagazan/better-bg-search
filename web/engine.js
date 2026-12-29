@@ -7,8 +7,45 @@ const fields = ["minPlayers", "maxPlayers", "minTime", "time", "weight", "weight
 
 export const pollColumns = ["age","rage","ld","fewVotes"];
 
+export const dictionaryColumns = ["minTime","time","recommended","best","category","mechanic"];
+
+// Only split tails use the compact wire format. Older snapshots already
+// contain ordinary columns and may map details to a sparse set of games.
+export function unpackDetails(extra, count) {
+  const invalid = () => { throw new Error("补充详情编码与目录不符"); };
+  const out = {...extra};
+  if (typeof extra.rows === "number") {
+    if (extra.rows !== count) invalid();
+    out.rows = new Array(count);
+    for (let i = 0; i < count; i++) out.rows[i] = i;
+  }
+  if (!Array.isArray(out.rows) || out.rows.length > count) invalid();
+  for (const key of dictionaryColumns) {
+    const column = extra[key];
+    if (Array.isArray(column)) continue;
+    const {dict,items} = column ?? {};
+    if (!Array.isArray(dict) || !Array.isArray(items) || items.length !== out.rows.length ||
+        dict.length > items.length) invalid();
+    const time = key === "time" || key === "minTime";
+    const range = key === "recommended" || key === "best";
+    for (const value of dict) {
+      if (value === null) continue;
+      if (time ? !Number.isFinite(value) : !Array.isArray(value) ||
+          (range && value.length % 2) ||
+          value.some((n,i) => !Number.isInteger(n) && !(range && i % 2 && n === null))) invalid();
+    }
+    // Matching treats lists as read-only, so identical combinations can share one array.
+    out[key] = items.map(i => {
+      if (!Number.isInteger(i) || i < 0 || i >= dict.length) invalid();
+      return dict[i];
+    });
+  }
+  return out;
+}
+
 // Keep the catalog columnar. Only a page or a single shelf travels to the UI.
 export function prepare(data, languages) {
+  if (data.extra) data.extra = unpackDetails(data.extra,data.id.length);
   const detail = data.extra || data;
   const editions = data.editionRows ? data : detail;
   if (languages && (data.time || data.extra || data.editionRows)) {

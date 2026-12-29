@@ -1,5 +1,6 @@
 // Two loopback origins exercise the real cross-origin preload, Brotli decoding
 // and browser worker. Only the temporary test context uses a self-signed cert.
+import {unpackDetails} from "../web/engine.js";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {existsSync} from "node:fs";
@@ -78,8 +79,9 @@ try {
   const {cardFiles,shelfFiles,creditFiles,urlMap:urlMapUrl} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
   assert.equal(urls["url-map"],urlMapUrl);
   assert.equal(!!creditFiles,!!meta.credits);
-  assert.equal((await readdir(bucket)).length, Object.keys(urls).length + cardFiles.count + shelfFiles.count + (creditFiles?.count || 0));
-  const groups = [["cards",cardFiles],["shelf",shelfFiles]];
+  assert.equal((await readdir(bucket)).length, Object.keys(urls).length + (cardFiles?.count || 0) + shelfFiles.count + (creditFiles?.count || 0));
+  const groups = [["shelf",shelfFiles]];
+  if (cardFiles) groups.push(["cards",cardFiles]);
   if (creditFiles) groups.push(["people",creditFiles]);
   for (const [name,{count,prefix}] of groups) {
     const raw = [];
@@ -206,7 +208,7 @@ try {
   const guest = await ctx.newPage();
   await guest.goto(link,{waitUntil:"domcontentloaded"});
   await guest.waitForSelector('#library [data-game]:not([data-resolving]) .book-pic.loaded img');
-  assert.ok(calls.some(url=>url.startsWith(cardFiles.prefix)));
+  assert.ok(calls.some(url=>url.startsWith((cardFiles ?? shelfFiles).prefix)));
   await guest.close();
   if (creditFiles) {
     const part = key => JSON.parse(brotliDecompressSync(files.get(urls[key])));
@@ -214,7 +216,7 @@ try {
     const row = credits.designer.findIndex((people,i) => people || credits.artist[i]);
     let data = part(row < meta.top ? "top" : "rest");
     if (row < meta.top && urls["top-tail"]) data = {...data,id:data.id.concat(part("top-tail").id)};
-    if (row >= meta.top && urls["rest-extra"]) data.extra = part("rest-extra");
+    if (row >= meta.top && urls["rest-extra"]) data.extra = unpackDetails(part("rest-extra"),data.id.length);
     const id = data.id[row < meta.top ? row : data.extra.rows[row - meta.top]];
     const names = await ctx.newPage();
     names.on("pageerror",e=>errors.push(e.message));

@@ -3,7 +3,7 @@
 import {lstat, mkdir, readFile, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {hash} from "./serve.mjs";
-import {Search, mergeTop} from "./engine.js";
+import {Search, mergeTop, unpackDetails} from "./engine.js";
 import {Credits} from "./credits.js";
 
 const part = /^(?:top|top-tail|terms|url-map|rest(?:-extra)?|boxes|credits(?:-front)?|(?:thumb|large|poll|relation)-\d+|print-(?:\d+|rest))$/;
@@ -91,7 +91,7 @@ export async function restoreIndex(site, output) {
   if (allUrls["rest-extra"]) {
     if (!parts.rest || !parts["rest-extra"]) throw new Error("缺少后段索引");
     if (Object.hasOwn(parts.rest,"extra")) throw new Error("后段详情重复");
-    parts.rest.extra = parts["rest-extra"];
+    parts.rest.extra = unpackDetails(parts["rest-extra"],parts.rest.id.length);
     await writeFile(join(output,"rest.json"),JSON.stringify(parts.rest));
   }
   if (required.size || parts.top.id.length !== meta.top ||

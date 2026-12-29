@@ -5,16 +5,19 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {serve} from "../web/serve.mjs";
-import {mergeTop} from "../web/engine.js";
+import {locateShelf, unpackShelf} from "../web/shelf.js";
+import {mergeTop, unpackDetails} from "../web/engine.js";
 import {makeShareURL} from "../web/share.js";
 import {uiBrowser} from "./ui-browser.mjs";
 
 const root = process.argv[2] || "dist";
 const html = await readFile(join(root,"index.html"),"utf8");
 const {urls,meta,cardFiles,shelfFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
+const previewKind = cardFiles ? "cards" : "shelf";
+const previewPattern = new RegExp("/" + previewKind + "-");
 const read = async name => JSON.parse(await readFile(join(root,urls[name])));
 const topRaw = await read("top"), top = urls["top-tail"] ? mergeTop(topRaw, await read("top-tail")) : topRaw, rest = await read("rest");
-if (urls["rest-extra"]) rest.extra = await read("rest-extra");
+if (urls["rest-extra"]) rest.extra = unpackDetails(await read("rest-extra"),rest.id.length);
 const rows = [[top,Math.min(72,top.id.length-1)], [rest,rest.extra?.rows[0] ?? 0], [top,0]];
 const ids = rows.map(([data,i]) => data.id[i]);
 const titles = rows.map(([data,i]) => data.display?.[i] || data.name[i]);
@@ -27,9 +30,9 @@ async function checkFiles() {
   assert.equal(pool.length,meta.details);
   assert.equal(new Set(pool).size,meta.details);
   const records = new Map();
-  const shelves = new Map(pool.map((id,i) => [id,i % shelfFiles.count]));
+  const shelves = new Map(pool.map((id,i) => [id,(cardFiles ? i : id) % shelfFiles.count]));
   for (const data of [top,rest]) data.id.forEach((id,i) => records.set(id,data.display?.[i] || data.name[i]));
-  for (let i = 0; i < cardFiles.count; i++) {
+  for (let i = 0; i < (cardFiles?.count || 0); i++) {
     const cards = JSON.parse(await readFile(join(root,cardFiles.prefix + i + ".json")));
     for (const [key,[name,display,,,shelf]] of Object.entries(cards)) {
       const id = Number(key);
@@ -39,12 +42,23 @@ async function checkFiles() {
       records.delete(id);
     }
   }
-  assert.equal(records.size,0);
+  assert.equal(shelfFiles.sizes.length,shelfFiles.count);
+  let slot = 0;
   for (let i = 0; i < shelfFiles.count; i++) {
-    const games = JSON.parse(await readFile(join(root,shelfFiles.prefix + i + ".json")));
-    assert.equal(games.length,Math.ceil((pool.length-i) / shelfFiles.count));
-    games.forEach((game,j) => assert.equal(game.id,pool[j*shelfFiles.count+i]));
+    const games = unpackShelf(JSON.parse(await readFile(join(root,shelfFiles.prefix + i + ".json"))));
+    assert.equal(games.length,shelfFiles.sizes[i]);
+    games.forEach((game,j) => {
+      assert.equal(shelves.get(game.id),i);
+      shelves.delete(game.id);
+      assert.deepEqual(locateShelf(shelfFiles.sizes,slot++),{group:i,index:j});
+      if (!cardFiles) {
+        assert.equal(game.display || game.name,records.get(game.id));
+        records.delete(game.id);
+      }
+    });
   }
+  assert.equal(records.size,0);
+  assert.equal(shelves.size,0);
   console.log("分享标题与目录逐条一致，" + pool.length + " 款带详情的桌游各占一个抽取位置。");
 }
 await checkFiles();
@@ -113,7 +127,12 @@ async function shared(type) {
   // A slow but healthy small file must not start a competing catalog download.
   const one = await makeShareURL({type,title:"一款",groups:[[ids[2]]]},base);
   for (const kind of ["cards","shelf"]) {
-    const held = new RegExp("/"+kind+"-");
+    // With shared files the first shelf request paints the tile. Routing
+    // disables the HTTP cache, so the detail re-reads that same URL.
+    const pattern = kind === "cards" ? previewPattern : /\/shelf-/;
+    const occurrence = kind === "shelf" && !cardFiles ? 2 : 1;
+    let routed = 0, seen = 0;
+    const held = {test:file => pattern.test(file) && ++routed === occurrence};
     let started;
     await visit(one,held,async (page,release,requests) => {
       if (kind === "shelf") await page.tap('#library [data-game]:not([data-resolving])');
@@ -129,7 +148,7 @@ async function shared(type) {
       assert.ok(!requests.some(path => /\/(top|rest(?:-extra)?|boxes)\./.test(path)),"小文件还在正常传输");
     },async page => {
       await page.clock.install();
-      started = page.waitForRequest(held);
+      started = page.waitForRequest(req => pattern.test(req.url()) && ++seen === occurrence);
     });
   }
   // When the card fails, the front of the catalog suffices for a top game.
@@ -141,7 +160,7 @@ async function shared(type) {
     await page.tap('#library [data-action="close"]');
     await full(page);
     if (urls.boxes) await page.waitForSelector("html[data-boxes=ready]");
-  },page => page.route("**/data/cards-*.json",route => route.abort()));
+  },page => page.route(previewPattern,route => route.abort()));
   // When a visitor opens details immediately the tail of the catalog may
   // still be seconds away. Check a game outside the initial ranking.
   await visit(url,/\/(?:top|rest(?:-extra)?)\./,async (page,release,requests) => {
@@ -159,7 +178,7 @@ async function shared(type) {
     await page.tap('#library [data-action="close"]');
     await full(page);
   });
-  await visit(url,/\/cards-/,async (page,release) => {
+  await visit(url,previewPattern,async (page,release) => {
     await full(page);
     await page.waitForFunction(() => !document.querySelector("#library [data-resolving]"));
     assert.deepEqual(await page.locator("#library [data-game]").evaluateAll(nodes=>nodes.map(n=>n.title)),titles);
@@ -179,7 +198,7 @@ async function shared(type) {
   const big = await makeShareURL({type,title:"多款",groups:[many]},base);
   await visit(big,/^never$/,async (page,release,requests) => {
     await page.waitForFunction(n => document.querySelectorAll("#library [data-game]:not([data-resolving])").length === n,many.length);
-    assert.ok(requests.filter(path=>path.includes("/cards-")).length<=24);
+    assert.ok(requests.filter(path=>previewPattern.test(path)).length<=24);
     assert.ok(!requests.some(path => /\/(rest(?:-extra)?|boxes)\./.test(path)));
     await page.tap('#library [data-action="close"]');
     await full(page);
@@ -303,7 +322,7 @@ async function tapDraw() {
   });
   await visit(base,/(?:\/top\.|\/rest(?:-extra)?\.|\/draw\.js)/,async (page,release,requests) => {
     await page.waitForSelector("#random:enabled");
-    assert.ok(!requests.some(s=>s.endsWith("/draw.js") || s.endsWith("/share.js") || s.includes("cards-")));
+    assert.ok(!requests.some(s=>s.endsWith("/draw.js") || s.endsWith("/share.js") || /\/(cards|shelf)-/.test(s)));
     await page.tap("#random");
     await page.waitForSelector('#random[aria-busy="true"]',{timeout:750});
     await page.waitForSelector("#draw-wait:not([hidden])",{timeout:750});

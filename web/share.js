@@ -360,8 +360,11 @@ export function previewCards(ids, files, show) {
     if (!data) return;
     const cards = [];
     for (const id of requested) {
-      if (!Array.isArray(data[id])) continue;
-      const [name,display,pack,thumb,shelf] = data[id];
+      // Shared shelves are columnar. Read just the requested tiles.
+      const i = Array.isArray(data.id) ? data.id.indexOf(id) : -1;
+      const card = i >= 0 ? [data.name?.[i],data.display?.[i],data.pack?.[i],data.thumb?.[i],group] : data[id];
+      if (!Array.isArray(card)) continue;
+      const [name,display,pack,thumb,shelf] = card;
       if (typeof name !== "string" || display && typeof display !== "string") continue;
       cards.push({id,name,display,pack,thumb,shelf});
     }

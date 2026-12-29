@@ -1,3 +1,4 @@
+import {locateShelf, unpackShelf} from "./shelf.js";
 import {CreditRequests, searchNavigation} from "./search-session.js";
 import {pollBreakdown, boxInfo, cards, coverage, creditInfo, details, escape, number} from "./render.js";
 import {changeLanguageMode, filterLabel, rangeSuggestions, summaries, insertSuggestion, menu, orders, selectedFilters, suggestions, tagList, toggleTag, editCredit, toggleToken, removeCondition, unfinishedCredit} from "./filters.js";
@@ -10,7 +11,7 @@ const html = document.documentElement;
 const config = $("#config");
 const configData = config.data ?? JSON.parse(config.textContent);
 config.data = configData;
-const {meta, urls, urlMap:urlMapUrl, thumbCovers, largeCovers, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost} = configData;
+const {meta, urls, urlMap:urlMapUrl, thumbCovers, largeCovers, aliasCounts, shelfFiles, cardFiles = shelfFiles, creditFiles, coverBase, linkedCovers, previewHost} = configData;
 const hasThumbCovers = thumbCovers ?? !!urls["thumb-0"];
 const hasLargeCovers = largeCovers ?? !!urls["large-0"];
 // Pack URLs live in one small hashed sidecar so the inline HTML stays small.
@@ -248,7 +249,7 @@ async function fetchData(url, priority = "auto", signal) {
 
 // Each response has its own inactivity clock. A busy sibling must not mask
 // a stalled file, and a sustained slow transfer must be allowed to finish.
-async function download(url, format, priority, controller = new AbortController()) {
+async function download(url, format, priority, controller = new AbortController(), onChunk) {
   let timer;
   function progress() {
     clearTimeout(timer);
@@ -265,6 +266,7 @@ async function download(url, format, priority, controller = new AbortController(
       const {value,done} = await reader.read();
       if (done) break;
       if (value.byteLength) progress();
+      onChunk?.(value.byteLength);
       chunks.push(value);
     }
     // Avoid a second stream and its per-chunk scheduling on cached reads.
@@ -344,6 +346,24 @@ async function downloadCredits(first,controller,attempt) {
   return [bytes,null,front];
 }
 
+// For a direct game link the first result can be in the second ranked
+// segment. Let it use the connection before both large catalog XHRs start.
+// The byte target is uncompressed, matching fetch's decoded stream.
+function prioritizeTopTail(guard) {
+  let remaining = configData.topTailBytes * 0.85;
+  guard.beforeRest = new Promise(resolve => {
+    const timer = setTimeout(resolve,700);
+    guard.releaseRest = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    guard.onChunk = size => {
+      remaining -= size;
+      if (remaining <= 0) guard.releaseRest();
+    };
+  });
+}
+
 async function load(part, priority = part === "rest" ? "low" : "high") {
   if (failures.has("worker") || !urls[part] || loading.has(part)) return;
   loading.add(part);
@@ -353,12 +373,21 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
   deadlines.set(part,guard);
   const attempt = part === "credits" ? ++creditAttempt : undefined;
   try {
+    if (part === "top-tail" && configData.topTailBytes && /^(?:id|bggid|编号)(?::|==?)\d+$/i.test(state.q.trim()))
+      prioritizeTopTail(guard);
+    if (part === "rest") {
+      const beforeRest = deadlines.get("top-tail")?.beforeRest;
+      if (beforeRest) {
+        await beforeRest;
+        if (deadlines.get(part) !== guard) return;
+      }
+    }
     const first = part === "credits" && urls["credits-front"];
     // The catalog can be complete before the first byline search. Its smaller
     // first batch still answers ranked queries while the remaining names load.
     const [bytes, labels, front, extra] = first ? await downloadCredits(first,controller,attempt) : await Promise.all([
       part === "rest" ? catalogBlob(urls.rest,controller) :
-        download(urls[part],part === "top" || part === "top-tail" ? "arrayBuffer" : "blob",priority,controller),
+        download(urls[part],part === "top" || part === "top-tail" ? "arrayBuffer" : "blob",priority,controller,guard.onChunk),
       part === "top" ? loadTerms(controller) : null,
       null,
       part === "rest" && urls["rest-extra"]
@@ -414,6 +443,8 @@ async function load(part, priority = part === "rest" ? "low" : "high") {
     }
   } catch {
     if (deadlines.get(part) === guard) failure(part);
+  } finally {
+    guard.releaseRest?.();
   }
 }
 function retry() {
@@ -665,6 +696,7 @@ function send(query) {
   worker.postMessage(query);
 }
 function submit(random = false, previousId, merge = false) {
+  deadlines.get("top-tail")?.releaseRest?.();
   hideDrawHint();
   if (!random) endDraw();
   // Keep just the newest input if the worker has not returned the previous result.
@@ -866,14 +898,14 @@ async function firstShelf(intent, previousId) {
   const omit = previousId && meta.details > 1 ? lastShelf?.get(previousId) : undefined;
   let slot = Math.floor(Math.random() * (meta.details - (omit == null ? 0 : 1)));
   if (omit != null && slot >= omit) slot++;
-  const group = slot % shelfFiles.count, index = Math.floor(slot / shelfFiles.count);
+  const {group,index} = locateShelf(shelfFiles.sizes,slot);
   intent.controller = new AbortController();
   const timeout = setTimeout(() => intent.controller.abort(),2500);
   try {
     const rows = await shelfRows(group,intent.controller.signal);
     if (!Array.isArray(rows) || !rows[index]?.id || rows[index].id === previousId) return;
     if (drawIntent !== intent) return;
-    lastShelf = new Map(rows.map((row,i) => [row.id,group + i*shelfFiles.count]));
+    lastShelf = new Map(rows.map((row,i) => [row.id,slot - index + i]));
     rows.unshift(...rows.splice(index,1));
     return rows.slice(0,56);
   } finally {
@@ -888,7 +920,7 @@ async function shelfRows(group,signal) {
       .then(res => res.ok ? res.json() : null),
     loadTerms(),
   ]);
-  return rows;
+  return unpackShelf(rows);
 }
 async function startDraw(previousId) {
   if (drawIntent) return;

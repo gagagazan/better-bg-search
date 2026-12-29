@@ -1,5 +1,6 @@
 // Run against a complete local export. Counts come from the source columns,
 // independently of the search engine and of the small detail packs.
+import {unpackDetails} from "../web/engine.js";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
@@ -25,7 +26,7 @@ function checkDetailPacks() {
   const html = readFileSync("dist/index.html","utf8");
   const {creditFiles} = JSON.parse(html.match(/<script id="config" type="application\/json">(.*?)<\/script>/)[1]);
   const rest = part("rest");
-  const extra = urls["rest-extra"] ? part("rest-extra") : rest.extra;
+  const extra = urls["rest-extra"] ? unpackDetails(part("rest-extra"),rest.id.length) : rest.extra;
   const ids = top.concat((extra?.rows ?? []).map(i => rest.id[i]));
   const columns = [packs.flatMap(p => p.designer),packs.flatMap(p => p.artist),rows];
   let pack, last;

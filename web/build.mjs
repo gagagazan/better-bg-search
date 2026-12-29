@@ -8,13 +8,60 @@ import {parseArgs} from "node:util";
 import {brotliCompressSync, constants} from "node:zlib";
 import {structured, writeGuides} from "./guides.mjs";
 import {hash} from "./serve.mjs";
-import {Search, pollColumns} from "./engine.js";
+import {Search, dictionaryColumns, pollColumns} from "./engine.js";
 import {creditAliases, creditHints} from "./query.js";
 import {Credits} from "./credits.js";
 import {pairs, simplified, simplifiedTitle} from "./han.js";
 import {cards, number} from "./render.js";
 import {restoreIndex} from "./site-index.mjs";
 import {trialTags} from "./origin-trials.mjs";
+
+// Dense arrays keep explicit nulls. Sparse columns omit absent properties
+// just as JSON.stringify would for the original rows.
+export function packShelf(rows) {
+  const columns = {};
+  for (const key of new Set(rows.flatMap(Object.keys))) {
+    const values = rows.map(row => row[key]);
+    if (!values.includes(undefined)) columns[key] = values;
+    else {
+      const sparse = {};
+      values.forEach((value,i) => { if (value !== undefined) sparse[i] = value; });
+      if (Object.keys(sparse).length) columns[key] = sparse;
+    }
+  }
+  return columns;
+}
+
+// Subdivide each old preview bucket into four so games that travelled
+// together still use at most four requests. Keep separate previews when
+// coverage is partial or a skewed ID distribution would hurt the picker.
+export function sharedShelfCount(meta, top, rest, buckets) {
+  if (meta.details !== meta.total) return 0;
+  const sizes = new Uint32Array(buckets * 4);
+  for (const ids of [top.id,rest?.id || []]) {
+    for (const id of ids) sizes[id % sizes.length]++;
+  }
+  return sizes.every(n => n >= 56 && n <= 140) ? sizes.length : 0;
+}
+
+// Preserve the logical columns for building shelves. Frequent values get
+// short indices, and only an identity row map can be replaced with a count.
+export function packDetails(extra, count) {
+  const packed = {...extra};
+  if (extra.rows.length === count && extra.rows.every((row,i) => row === i))
+    packed.rows = count;
+  for (const key of dictionaryColumns) {
+    const values = extra[key];
+    const keys = values.map(value => JSON.stringify(value));
+    const freq = new Map();
+    for (const k of keys) freq.set(k,(freq.get(k) || 0) + 1);
+    const sorted = [...freq.keys()].sort((a,b) => freq.get(b) - freq.get(a));
+    const indices = new Map(sorted.map((k,i) => [k,i]));
+    const column = {dict:sorted.map(k => JSON.parse(k)),items:keys.map(k => indices.get(k))};
+    if (JSON.stringify(column).length < JSON.stringify(values).length) packed[key] = column;
+  }
+  return packed;
+}
 
 // Keep the tail below the static host’s 25 MiB file limit. Reserve 255 for null.
 export function packPollColumns(extra) {
@@ -111,7 +158,8 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
   async function entryFiles(dir, index, urls, credits, emit) {
     const {meta,top,rest} = index;
     const buckets = Array.from({length:Math.ceil(meta.total / 360)},() => ({}));
-    const shelves = Array.from({length:Math.max(1,Math.floor(meta.details/80))},() => []);
+    const shared = sharedShelfCount(meta,top,rest,buckets.length);
+    const shelves = Array.from({length:shared || Math.max(1,Math.floor(meta.details/80))},() => []);
     const eligible = [];
     const related = new Map();
     const byPack = credits && Array.from({length:Math.ceil(meta.top/500) + Math.ceil((meta.restDetails || 0)/500)}, () => ({}));
@@ -127,7 +175,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
           const names = credits.detail(data === top ? i : meta.top + data.slot[i] - 1);
           if (names.some(Boolean)) byPack[pack][id] = names;
         }
-        card[4] = eligible.length % shelves.length;
+        card[4] = (shared ? id : eligible.length) % shelves.length;
         eligible.push(id);
       }
       if (meta.relationPacks)
@@ -159,15 +207,16 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
         if (card && card[2] === +key.slice(6)) card[3] = url;
       }
     }
-    const cardFiles = await writeParts(dir,"cards",buckets);
+    const cardFiles = shared ? undefined : await writeParts(dir,"cards",buckets);
     if (!eligible.length) return {cardFiles};
-    // Stripe the entire eligible population across shelves. Pick a global
-    // ordinal first, so a short last shelf cannot bias the winning odds.
-    index.resolve(eligible,true).forEach((row,i) => {
-      row.thumb = buckets[row.id % buckets.length][row.id][3];
-      shelves[i % shelves.length].push(row);
-    });
-    return {cardFiles, shelfFiles:await writeParts(dir,"shelf",shelves),
+    for (const row of index.resolve(eligible,true)) {
+      const card = buckets[row.id % buckets.length][row.id];
+      row.thumb = card[3];
+      shelves[card[4]].push(row);
+    }
+    const shelfFiles = await writeParts(dir,"shelf",shelves.map(packShelf));
+    shelfFiles.sizes = shelves.map(rows => rows.length);
+    return {cardFiles, shelfFiles,
       creditFiles:byPack && await writeParts(dir,"people",byPack)};
   }
 
@@ -272,7 +321,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       if (key === "rest" && tail.extra && bytes.length > 16 * 1024 * 1024) {
         const {extra, ...catalog} = tail;
         await emit("rest", Buffer.from(JSON.stringify(catalog)));
-        await emit("rest-extra", Buffer.from(JSON.stringify(extra)));
+        await emit("rest-extra", Buffer.from(JSON.stringify(packDetails(extra,tail.id.length))));
       } else if (key === "top" && topHead) {
         await emit("top", Buffer.from(JSON.stringify(sliceTop(top, 0, topHead))));
         await emit("top-tail", Buffer.from(JSON.stringify(sliceTop(top, topHead, meta.top))));
@@ -322,7 +371,9 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
     const bridge = await source("library-bridge.js");
     // Keep session state testable without adding a startup request.
     const session = await source("search-session.js");
+    const shelf = await source("shelf.js");
     let app = (await source("app.js"))
+      .replace('import {locateShelf, unpackShelf} from "./shelf.js";', () => shelf)
       .replace('import {CreditRequests, searchNavigation} from "./search-session.js";', () => session)
       .replace('import {attachLibrary} from "./library-bridge.js";', () => bridge);
     if (!args.preview) {
@@ -385,7 +436,7 @@ export async function build(argv, {exportModule = "web.export", previewAssets} =
       urlMapUrl = await emit("url-map", Buffer.from(JSON.stringify(urlMap)));
       delete urls["url-map"];
     }
-    const config = JSON.stringify({meta, urls, urlMap:urlMapUrl, thumbCovers, largeCovers, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
+    const config = JSON.stringify({meta, urls, topTailBytes:sizes["top-tail"]?.raw, urlMap:urlMapUrl, thumbCovers, largeCovers, aliasCounts, cardFiles, shelfFiles, creditFiles, coverBase, linkedCovers, previewHost}).replaceAll("<", "\\u003c");
     const blocks = {
       chinese: meta.editionLanguages?.includes("Chinese") ?
         '<label class="exclude" title="有中文版本记录"><input type="checkbox" id="chinese">有中文</label>' : "",

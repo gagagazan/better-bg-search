@@ -1,3 +1,5 @@
+import {unpackDetails} from "../web/engine.js";
+
 // Shared between Playwright and the physical-device page. The only injected
 // code is install(), which must not capture any variables from this module.
 export function stats(values) {
@@ -42,6 +44,7 @@ const steps = [
   ["最佳人数",90,false], ["推荐人数",90,false], ["推荐人数",60,false],
 ];
 export function reference(top, rest, played) {
+  if (rest.extra) rest = {...rest,extra:unpackDetails(rest.extra,rest.id.length)};
   // Independent oracle. A known negative beats a missing duration, player
   // vote or expansion flag. Untagged IDs are known negatives for @已玩.
   return steps.map(([field,time,exclude]) => {

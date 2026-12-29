@@ -84,6 +84,11 @@ test("a rebuild validates both name segments, including shared people", async t 
   assert.deepEqual(await readFile(join(split,"rest.json")),await readFile(join(out,"rest.json")));
   assert.ok(!(await readdir(split)).includes("rest-extra.json"));
   await assert.rejects(restore({urls:{...urls,"rest-extra":urls.rest}}),/校验失败/);
+  await part("rest-extra",{...extra,rows:1,time:{dict:[null],items:[0]}});
+  const compact = await restore();
+  assert.deepEqual(JSON.parse(await readFile(join(compact,"rest.json"))),{...rest,extra});
+  await part("rest-extra",{...extra,rows:1,time:{dict:[null],items:[1]}});
+  await assert.rejects(restore(),/详情编码/);
   await part("rest-extra",{...extra,time:[]});
   await assert.rejects(restore(),/详情列长度/);
   await part("rest-extra",extra);

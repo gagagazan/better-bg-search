@@ -157,4 +157,5 @@ BBGS_BROTLI_Q=4 node benchmark/web.mjs --no-build --dist dist --datasets sample,
 
 - 从 `web-dist.json` 读取 `urls` 可以直接拿到所有键（含 `top`、`top-tail`、`url-map` 和各资源分片）的完整路径，值形如 `./data/<键>.<哈希>.json`；`sizes` 与 `urls` 键集合一致，都是 q11 压缩字节和原始字节。
 - 把 `top` 当作完整的前 10,000 行使用时，先检查 `urls["top-tail"]`，存在则合并后再用（`web/engine.js` 导出的 `mergeTop(top, topTail)` 就是页面 Worker 使用的合并逻辑）。
+- 直接核对后段详情时，用 `web/engine.js` 导出的 `unpackDetails(extra, rest.id.length)` 还原行号和字典列。传入的 `extra` 来自 `rest-extra` 或旧版的 `rest.extra`。`Search.complete(rest)` 和 `reference(top, rest)` 会自行还原。
 - 页面内联的 `<script id="config">` 里只有核心 `urls` 和资源旁车地址 `urlMap`，没有直接的 `thumb-0` 等键。
