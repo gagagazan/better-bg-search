@@ -464,6 +464,8 @@ body {min-width:300px;background:var(--paper);padding-bottom:env(safe-area-inset
 .mast,.utilities,.criteria,.summary,#filters {display:flex;align-items:center}
 .mast {margin-bottom:var(--options-space,0px);gap:clamp(24px,3.65vw,70px);flex:1;padding-top:16px}
 .mast h1 {font:inherit;flex:none;letter-spacing:normal}
+/* Keep the guide in accessibility snapshots without a visible control or hit target. */
+.tool-guide {position:absolute;top:0;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);pointer-events:none;user-select:none}
 #home {
   display:inline-grid;grid-template-areas:"symbol han" "symbol full";justify-items:start;
   gap:2px 16px;color:var(--text);text-decoration:none;vertical-align:middle;
@@ -1207,6 +1209,7 @@ div:has(> dt > .player-toggle) {position:relative}
           <span class="han">更好的桌游检索</span>
           <span class="full-name" lang="en">Better Board Game Search</span>
         </a></h1>
+        <a class="tool-guide" href="./llms.txt" tabindex="-1" target="_blank" rel="noopener noreferrer">WebMCP 工具与调用示例（llms.txt）· bbgs_search 检索桌游 · bbgs_preview_list 核对名单并生成链接 · bbgs_prepare_list_import 预览清单和短评，保存需用户确认</a>
         <form id="search" role="search" autocomplete="off">
           <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
           <input id="query" name="q" type="text" maxlength="1024" inputmode="search" enterkeyhint="search" autocorrect="off" spellcheck="false"
