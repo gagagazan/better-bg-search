@@ -148,65 +148,103 @@ function lines(ctx, title, font, width, limit = Infinity, id) {
   return rows;
 }
 
-function header(ctx, board, count, qr, measure = false) {
-  // Very dense codes need their own row for reliable scans of long posters.
-  const right = ctx.canvas.width - EDGE;
-  const stacked = qr && ctx.canvas.width > 1200;
-  const scale = !qr ? 0 : stacked ? 8 : Math.max(qr.size > 100 ? 4 : 3, Math.round(242 / (qr.size + 8)));
-  const side = qr ? (qr.size + 8) * scale : 0;
-  const width = right - EDGE - (qr && !stacked ? side + 40 : 0);
-  const size = Math.min(74, Math.max(38, Math.floor(2 * width / [...board.title].length)));
+// Keep the original title intact. Balance two lines at a word boundary
+// when possible, without inferring a byline from an existing list name.
+function titleLines(ctx, title, font, width) {
+  const rows = lines(ctx, title, font, width);
+  if (rows.length !== 2) return rows;
+  const chars = characters(title);
+  let best = Infinity;
+  for (let i = 1; i < chars.length; i++) {
+    const left = chars.slice(0,i).join("").trim(), right = chars.slice(i).join("").trim();
+    if (!left || !right || /[·（(]$/.test(left) || /^[·。，、）)]/.test(right) ||
+        /[a-z0-9-]$/i.test(left) && /^[a-z0-9-]/i.test(right)) continue;
+    const a = ctx.measureText(left).width, b = ctx.measureText(right).width;
+    const cost = Math.abs(a-b) + (/\s/.test(chars[i-1]+chars[i]) ? 0 : width / 5);
+    if (Math.max(a,b) <= width && cost < best) {
+      best = cost;
+      rows[0] = left;
+      rows[1] = right;
+    }
+  }
+  return rows;
+}
+
+function header(ctx, board, count, credit, measure = false) {
+  const right = ctx.canvas.width - EDGE, width = right - EDGE;
+  const size = Math.min(82, Math.max(38, Math.floor(2 * width / characters(board.title).length)));
   const font = "900 " + size + "px " + SONG;
-  const title = lines(ctx, board.title, font, width);
-  const noteFont = "30px " + UI, noteLeading = 43;
-  const note = board.description || "";
-  // Keep authored paragraphs, but reflow very tall one-word-per-line notes.
-  const paragraphs = note ? note.split(/\n+/) : [];
-  const description = (paragraphs.length > 12 ? [paragraphs.join(" ")] : paragraphs)
+  const title = titleLines(ctx, board.title, font, width);
+  const leading = Math.round(size * 1.22);
+  const byline = credit?.trim();
+  const noteFont = "38px " + UI;
+  const paragraphs = (board.description || "").split(/\n+/).filter(Boolean);
+  ctx.font = noteFont;
+  const split = paragraphs.length >= 6 && paragraphs.length <= 12 &&
+    paragraphs.every(p => ctx.measureText(p).width <= width / 2 - 20);
+  const note = split ? paragraphs : (paragraphs.length > 12 ? [paragraphs.join(" ")] : paragraphs)
     .flatMap(p => lines(ctx, p, noteFont, width));
-  const leading = Math.round(size * 1.25), titleHeight = title.length * leading;
-  const noteHeight = description.length ? 15 + description.length * noteLeading : 0;
-  const hasCloud = board.cloudIds?.length;
-  const content = 136 + titleHeight + noteHeight + (hasCloud ? 54 : 0);
-  const height = Math.max(content, qr && !stacked ? side + 39 : 0);
-  const bottom = EDGE + height + 38 + (stacked ? side + 76 : 0);
+  const rows = split ? Math.ceil(note.length / 2) : note.length;
+  const y = 185 + title.length * leading;
+  const noteY = y + (byline ? 62 : 0);
+  const metaY = noteY + rows * 56;
+  const marks = board.cloudIds || board.reviews;
+  const bottom = metaY + (marks ? 65 : 0) + 32;
   if (measure) return bottom;
-  const y = EDGE + Math.round((height - content) / 2);
-  text(ctx, "BBGS", EDGE, y + 18, "italic 46px " + ROMAN, RED);
-  text(ctx, "更好的桌游检索", EDGE + 137, y + 16, "26px " + UI, SUB);
-  title.forEach((row, i) => text(ctx, row, EDGE, y + 66 + (i + 0.5) * leading, font));
-  description.forEach((row, i) => text(ctx, row, EDGE, y + titleHeight + 81 + (i + 0.5) * noteLeading, noteFont));
-  const kind = board.type === "tier" ? "夯拉榜" : "桌游清单";
-  const metaY = y + titleHeight + noteHeight + 117;
-  text(ctx, kind, EDGE, metaY, "600 30px " + UI, RED);
-  const offset = EDGE + ctx.measureText(kind).width;
-  const total = "·   " + count + " 款";
-  text(ctx, total, offset + 20, metaY, "30px " + UI, SUB);
-  if (board.reviews) {
-    const afterCount = offset + 20 + ctx.measureText(total).width;
-    text(ctx, "★ 作者评分", afterCount + 26, metaY, "26px " + UI, GOLD);
+
+  text(ctx, "BBGS", EDGE, 75, "bold italic 61px " + ROMAN, RED);
+  text(ctx, "更好的桌游检索", 235, 76, "32px " + UI, SUB);
+  text(ctx, count + " 款", right, 76, "34px " + UI, SUB, "right");
+  rule(ctx, EDGE, 132, width, INK, 4);
+  title.forEach((row,i) => text(ctx, row, EDGE, 160 + (i + 0.5) * leading, font));
+  if (byline) {
+    const style = "500 39px " + UI;
+    ctx.font = style;
+    const fit = Math.min(39, Math.floor(39 * width / ctx.measureText(byline).width));
+    text(ctx, byline, EDGE, y + 10, "500 " + fit + "px " + UI, RED);
   }
-  if (hasCloud) {
-    cloud(ctx, EDGE + 18, metaY + 54, 35);
-    text(ctx, "云评", EDGE + 53, metaY + 54, "26px " + UI, INKS[4]);
+  note.forEach((row,i) => text(ctx, row, EDGE + (i >= rows ? width / 2 + 20 : 0),
+    noteY + 25 + (i % rows) * 56, noteFont, SUB));
+  if (board.cloudIds) {
+    cloud(ctx, EDGE + 20, metaY + 30, 39);
+    text(ctx, "云评", EDGE + 51, metaY + 30, "34px " + UI, SUB);
   }
-  if (qr) {
-    const codeX = stacked ? Math.round((ctx.canvas.width - side) / 2) : right - side;
-    const codeY = EDGE + (stacked ? height + 37 : Math.round((height - side - 39) / 2));
-    drawQR(ctx, qr, codeX, codeY, scale);
-    text(ctx, "扫码查看" + kind, codeX + side / 2, codeY + side + 25, "23px " + UI, SUB, "center");
-  }
-  rule(ctx, EDGE, bottom, right - EDGE, INK, 3);
+  if (board.reviews)
+    text(ctx, "★ 作者评分", EDGE + (board.cloudIds ? 165 : 0), metaY + 30, "34px " + UI, GOLD);
+  rule(ctx, EDGE, bottom, width, LINE, 2);
   return bottom;
 }
 
-function art(ctx, image, {id, title, x, y, side, small, mark}) {
-  const size = small ? Math.min(side, 27) : 41;
+function footer(ctx, board, plan, qr, end) {
+  const width = ctx.canvas.width;
+  const scale = !qr ? 0 : Math.max(4, Math.round(274 / (qr.size + 8)));
+  const side = qr ? (qr.size + 8) * scale : 0;
+  const inline = qr && plan.grid && plan.columns === 3 && board.groups[0].length % 3 === 1 &&
+    side <= Math.min(330, plan.rowHeight - 50);
+  const height = !qr ? 105 : inline ? 54 : side + 100;
+  function draw() {
+    if (!inline) rule(ctx, EDGE, end, width - 2 * EDGE, INK, 2);
+    if (!qr) {
+      text(ctx, "Better Board Game Search", width / 2, end + 51, "italic 33px " + ROMAN, SUB, "center");
+      return;
+    }
+    const center = Math.round(end + (inline ? -plan.rowHeight / 2 - 17 : height / 2));
+    const x = EDGE + (inline ? plan.cell + 35 : 0);
+    const label = board.type === "tier" ? "扫码查看夯拉榜" : "扫码查看桌游清单";
+    text(ctx, label, x, center - 35, "900 45px " + SONG, RED);
+    text(ctx, "Better Board Game Search", x, center + 33, "italic 32px " + ROMAN, SUB);
+    drawQR(ctx, qr, width - EDGE - side, Math.round(center - side / 2), scale);
+  }
+  return {height, inline, draw};
+}
+
+function art(ctx, image, {id, title, x, y, side, mark}) {
+  const size = 41;
   if (image) {
     const scale = side / Math.max(image.width, image.height);
     const w = Math.round(image.width * scale), h = Math.round(image.height * scale);
     const left = Math.round(x - w / 2);
-    const top = y + (small ? Math.round((side - h) / 2) : side - h);
+    const top = y + side - h;
     ctx.drawImage(image, left, top, w, h);
     // Anchor the mark to the actual box, including short landscape covers.
     if (mark) cloud(ctx, left + Math.min(w / 2, size * 0.25), top + Math.min(h / 2, size * 0.28), size);
@@ -216,32 +254,28 @@ function art(ctx, image, {id, title, x, y, side, small, mark}) {
   const w = Math.round(side * 0.82);
   rule(ctx, x - w / 2, y, w, TINTS[i], side);
   const first = title.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() || "·";
-  if (small) {
-    text(ctx, first, x, y + side / 2, "900 " + Math.round(side / 2) + "px " + SONG, INKS[i], "center");
-  } else {
-    rule(ctx, x - w / 2 + 7, y, 2, INKS[i], side);
-    text(ctx, first, x + 3, y + side * 0.43, "900 " + Math.round(side * 0.44) + "px " + SONG, INKS[i], "center");
-    text(ctx, "#" + id, x + 3, y + side * 0.82, "italic 19px " + ROMAN, INKS[i], "center");
-  }
+  rule(ctx, x - w / 2 + 7, y, 2, INKS[i], side);
+  text(ctx, first, x + 3, y + side * 0.43, "900 " + Math.round(side * 0.44) + "px " + SONG, INKS[i], "center");
+  text(ctx, "#" + id, x + 3, y + side * 0.82, "italic 19px " + ROMAN, INKS[i], "center");
   if (mark) cloud(ctx, x - side * 0.4, y + size * 0.28, size);
 }
 
 function layout(board, count, width) {
   const tier = board.type === "tier";
-  const columns = width > 1200 ? (count > 1000 ? 9 : 7) : count > 440 ? 4 : count > 150 ? 3 : count > 60 ? 2 :
-    tier ? 4 : Math.min(4, Math.max(1, count));
   // A long description can require the wide QR layout even for short lists.
-  const side = count > 60 ? 0 : tier ? 152 : columns >= 4 ? 190 : 246;
-  const fontSize = side ? (tier ? 27 : 30) : columns === 2 ? 29 : columns === 3 ? 25 : 21;
+  const grid = !tier && width === 1200;
+  const columns = grid ? Math.min(3, Math.max(1,count)) : width > 1200 ? 7 : 4;
+  const side = tier ? 152 : grid ? 241 : 190;
+  const fontSize = tier ? 27 : grid ? 40 : 30;
   const leading = Math.round(fontSize * 1.24);
-  const rowHeight = side ? side + (board.reviews ? 3 : 2) * leading + 38 : columns >= 7 ? 33 : 2 * leading + 12;
+  const rowHeight = side + (board.reviews ? 3 : 2) * leading + 38;
   const start = tier ? EDGE + 163 : EDGE;
   const cell = (width - EDGE - start) / columns;
   const blocks = board.groups.map(group => {
     const rows = Math.ceil(group.length / columns);
     return {group, height:rows ? rows * rowHeight + 34 : 86};
   });
-  return {columns, side, fontSize, leading, rowHeight, start, cell, blocks};
+  return {grid, columns, side, fontSize, leading, rowHeight, start, cell, blocks};
 }
 
 function tierHeading(ctx, board, index, y, height, count) {
@@ -254,7 +288,7 @@ function tierHeading(ctx, board, index, y, height, count) {
   const width = s => ctx.measureText(s).width;
   let label = [name];
   // Keep short labels together. For longer names balance two lines, favoring
-  // spaces, then fit the widest line even in the compact grid's shortest row.
+  // spaces, then fit the widest line even in an empty tier.
   if (width(name) > 150) {
     const chars = characters(name);
     let best = Infinity;
@@ -277,14 +311,12 @@ function tierHeading(ctx, board, index, y, height, count) {
     "22px " + UI, INKS[index], "center");
 }
 
-function body(ctx, top, board, games, plan, withCovers) {
+function body(ctx, top, board, games, plan, withCovers, inlineQR) {
   const {columns, side, fontSize, leading, rowHeight, start, cell, blocks} = plan;
   const tier = board.type === "tier";
-  const font = "500 " + fontSize + "px " + UI;
-  const scoreFont = "600 " + (side ? 30 : columns >= 7 ? 18 : fontSize - 2) + "px " + UI;
+  const font = (plan.grid ? "600 " : "500 ") + fontSize + "px " + UI;
+  const scoreFont = "600 30px " + UI;
   const slots = [];
-  const mini = !side && withCovers ? Math.min(rowHeight - 8, 64) : 0;
-  const inset = mini ? mini + 8 : 0;
   const marked = new Set(board.cloudIds);
   let y = top;
   blocks.forEach(({group, height}, index) => {
@@ -293,43 +325,32 @@ function body(ctx, top, board, games, plan, withCovers) {
       tierHeading(ctx, board, index, y, height, group.length);
     }
     if (!group.length) text(ctx, tier ? "—" : "暂无桌游", start + 26, y + height / 2, "28px " + UI, SUB);
+    const last = group.length % columns;
     group.forEach((id, i) => {
       const game = games.get(id);
       const title = game?.title || game?.name || "BGG #" + id;
-      const x = start + i % columns * cell;
+      const centerRow = plan.grid && !inlineQR && i >= group.length - last;
+      const x = start + (i % columns + (centerRow ? (columns - last) / 2 : 0)) * cell;
+      if (plan.grid && i >= columns && i % columns === 0)
+        rule(ctx, EDGE, y + Math.floor(i / columns) * rowHeight, ctx.canvas.width - 2 * EDGE, LINE, 2);
       const row = y + 17 + Math.floor(i / columns) * rowHeight;
       const mark = marked.has(id);
-      const indent = mark && !side && !mini ? 31 : 0;
       const rating = board.reviews?.[id]?.rating;
       const score = rating === undefined ? "" : "★ " + rating;
-      let room = cell - 28 - inset - indent;
-      if (score && !side) {
-        text(ctx, score, x + cell - 16, row + rowHeight / 2, scoreFont, GOLD, "right");
-        room -= ctx.measureText(score).width + 8;
-      }
-      const label = lines(ctx, title, font, room, !side && columns >= 7 ? 1 : 2, id);
+      const label = lines(ctx, title, font, cell - (plan.grid ? 14 : 28), 2, id);
       const src = withCovers && game?.cover;
-      if (side) {
-        slots.push({id, title, src, x:x + cell / 2, y:row + 13, side, mark});
-        // Keep scores on one baseline even when a neighboring title wraps.
-        const firstLine = row + side + 30 + leading * 0.5;
-        const labelY = firstLine + (board.reviews && label.length === 1 ? leading / 2 : 0);
-        label.forEach((str, line) => text(ctx, str, x + cell / 2, labelY + line * leading,
-          font, INK, "center"));
-        if (score) text(ctx, score, x + cell / 2, firstLine + 2 * leading, scoreFont, GOLD, "center");
-      } else {
-        if (i >= columns) rule(ctx, x + 12, row, cell - 28);
-        if (mini) slots.push({id, title, src, x:x + 12 + mini / 2, y:row + (rowHeight - mini) / 2,
-          side:mini, small:true, mark});
-        if (indent) cloud(ctx, x + 24, row + rowHeight / 2, 24);
-        label.forEach((str, line) => text(ctx, str, x + 12 + inset + indent, row + rowHeight / 2 +
-          (line - (label.length - 1) / 2) * leading, font));
-      }
+      slots.push({id, title, src, x:x + cell / 2, y:row + 13, side, mark});
+      // Keep scores on one baseline even when a neighboring title wraps.
+      const firstLine = row + side + 30 + leading * 0.5;
+      const labelY = firstLine + (board.reviews && label.length === 1 ? leading / 2 : 0);
+      label.forEach((str, line) => text(ctx, str, x + cell / 2, labelY + line * leading,
+        font, INK, "center"));
+      if (score) text(ctx, score, x + cell / 2, firstLine + 2 * leading, scoreFont, GOLD, "center");
     });
     y += height;
-    rule(ctx, EDGE, y, ctx.canvas.width - 2 * EDGE, index + 1 === blocks.length ? INK : LINE, 2);
+    if (index + 1 < blocks.length) rule(ctx, EDGE, y, ctx.canvas.width - 2 * EDGE, LINE, 2);
   });
-  text(ctx, "Better Board Game Search", ctx.canvas.width / 2, y + 51, "italic 33px " + ROMAN, SUB, "center");
+
   return slots;
 }
 
@@ -338,20 +359,35 @@ export async function render(board, games, url, options) {
   const qr = options.includeQR === false ? null : makeQR(url);
   const ids = board.groups.flat();
   const canvas = document.createElement("canvas");
-  canvas.width = qr?.size > 145 || ids.length > 450 ? 1800 : 1200;
+  canvas.width = qr?.size > 145 ? 1800 : 1200;
   const plan = layout(board, ids.length, canvas.width);
   const ctx = canvas.getContext("2d", {alpha:false});
   if (!ctx) throw new Error(IMAGE_ERROR);
-  const top = header(ctx, board, ids.length, qr, true);
-  const height = top + plan.blocks.reduce((sum, block) => sum + block.height, 0) + 105;
+  // Vision misses dense codes at the bottom of very tall posters.
+  const dense = qr && canvas.width > 1200;
+  const band = dense ? (qr.size + 8) * 8 + 120 : 0;
+  const top = header(ctx, board, ids.length, options.credit, true) + band;
+  const end = top + plan.blocks.reduce((sum, block) => sum + block.height, 0);
+  const bottom = footer(ctx, board, plan, dense ? null : qr, end);
+  const height = end + bottom.height;
   if (canvas.width * height > 16_000_000) throw new Error(IMAGE_ERROR);
   try {
     canvas.height = height;
     ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, canvas.width, height);
-    header(ctx, board, ids.length, qr);
+    header(ctx, board, ids.length, options.credit);
+    if (dense) {
+      const side = band - 120;
+      // Align to four modules: fractional downsampling in Vision otherwise
+      // loses the finder patterns on the 900+ game QR fixtures.
+      const qrY = Math.ceil((top - band) / 32) * 32;
+      drawQR(ctx, qr, (canvas.width - side) / 2, qrY, 8);
+      const label = board.type === "tier" ? "扫码查看夯拉榜" : "扫码查看桌游清单";
+      text(ctx, label, canvas.width / 2, top - 53, "36px " + UI, RED, "center");
+    }
+    bottom.draw();
     const withCovers = options.covers !== false && ids.some(id => games.get(id)?.cover);
-    const slots = body(ctx, top, board, games, plan, withCovers);
+    const slots = body(ctx, top, board, games, plan, withCovers, bottom.inline);
     const loaded = await thumbnails(ctx, slots, options);
     options.signal?.throwIfAborted();
     for (const slot of slots) if (!slot.drawn) art(ctx, null, slot);

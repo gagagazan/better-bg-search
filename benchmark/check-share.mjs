@@ -73,19 +73,19 @@ async function run() {
     });
     assert.equal(maxShare, true);
   }
-  await assert.rejects(page.evaluate(async () => {
-    const board = {type:"list", title:"最近想玩的桌游",groups:[Array.from({length:911},(_,i)=>300000+i)]};
-    const url = await window.sharing.makeShareURL(board);
-    await window.sharing.renderShareImage(board, new Map(), url);
-  }), /二维码/);
+  for (const type of ["list","tier"]) {
+    for (const includeQR of [true,false]) {
+      await assert.rejects(page.evaluate(async ({type,includeQR}) => {
+        const ids = Array.from({length:61},(_,i)=>300000+i);
+        const groups = type === "list" ? [ids] : [ids.slice(0,30),[],[],[],[],ids.slice(30),[]];
+        const board = {type,title:"超过图片上限",groups};
+        const url = await window.sharing.makeShareURL(board);
+        await window.sharing.renderShareImage(board,new Map(),url,{includeQR});
+      },{type,includeQR}), /60 款/);
+    }
+  }
   assert.deepEqual(fetched, ["/share.js"]);
-  assert.equal(await page.evaluate(async () => {
-    const board = {type:"list", title:"最近想玩的桌游",groups:[Array.from({length:911},(_,i)=>300000+i)]};
-    const url = await window.sharing.makeShareURL(board);
-    const png = await window.sharing.renderShareImage(board,new Map(),url,{includeQR:false});
-    return png.size > 0 && png.type;
-  }), "image/png");
-  console.log("list-911: QR rejected, PNG without QR generated");
+  console.log("61 款清单和夯拉榜仅分享链接，不加载出图模块");
   const games = ids.map((id, i) => [id,{title:titles[i],id,cover:i === 1 ? "/art.png" :
     i === 0 ? "https://covers.invalid/blocked.png" : undefined}]);
   games.push([pending,{title:"待排保密游戏",cover:"https://covers.invalid/private.png"}]);
@@ -105,21 +105,21 @@ async function run() {
       const {makeShareURL, readShareURL, renderShareImage} = window.sharing;
       const url = await makeShareURL(board);
       const catalog = new Map(games);
-      const decoded = await readShareURL(url), ids = decoded.groups.flat(), count = ids.length;
-      if (covers && count > 60) {
-        for (const id of ids) {
-          catalog.set(id, {title:"游戏 " + id, cover:"data:image/png;base64," + window.art});
-        }
-      }
+      const decoded = await readShareURL(url);
       // Check drawing operations as well as the link. A correct QR alone
       // cannot tell us if the human-readable text or cloud symbols are missing.
       const canvas = CanvasRenderingContext2D.prototype;
       const {fillText, stroke, fillRect} = canvas, drawn = [], marks = [], overflow = [];
       // Even the smallest QR has hundreds of square modules. Decorations may add a few.
-      let squares = 0;
+      let squares = 0, firstCover;
       canvas.fillRect = function(x,y,w,h) {
         if (w === h && w > 0) squares++;
         return fillRect.call(this,x,y,w,h);
+      };
+      const drawImage = canvas.drawImage;
+      canvas.drawImage = function(image,x,y,w,h) {
+        firstCover ??= [x + w/2,y + h/2];
+        return drawImage.call(this,image,x,y,w,h);
       };
       canvas.fillText = function(value, x, y, ...rest) {
         drawn.push(value);
@@ -137,10 +137,10 @@ async function run() {
       let blob, report, progress;
       try {
         blob = await renderShareImage(board, catalog, url, {
-          covers, includeQR, onCovers:info => report = info, onProgress:(n,total) => progress = [n,total],
+          covers, includeQR, credit:"  桌游人 · 2026  ", onCovers:info => report = info, onProgress:(n,total) => progress = [n,total],
         });
       } finally {
-        Object.assign(canvas,{fillText,stroke,fillRect});
+        Object.assign(canvas,{fillText,stroke,fillRect,drawImage});
       }
       const image = await createImageBitmap(blob);
       const {width, height} = image;
@@ -151,20 +151,7 @@ async function run() {
         return data.some((v,i) => i % 4 === 0 && v === 65 && data[i+1] === 92 && data[i+2] === 115);
       }).length;
       let resized, sample;
-      if (covers && count > 60) {
-        // Check the actual PNG for the final cover, even in the last, partial row.
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d");
-        const wide = width > 1200;
-        const cols = wide ? (count > 1000 ? 9 : 7) : count > 440 ? 4 : count > 150 ? 3 : 2;
-        const cell = (width - 108) / cols;
-        const row = wide ? 33 : count > 440 ? 64 : count > 150 ? 74 : 84;
-        const side = Math.min(row - 8,64);
-        const x = Math.round(54 + (count - 1) % cols * cell + 12 + side / 2);
-        const y = Math.round(height - 105 - 17 - row / 2 + side * 0.32);
-        ctx.drawImage(image,x,y,1,1,0,0,1,1);
-        sample = [...ctx.getImageData(0,0,1,1).data];
-      } else if (downscale) {
+      if (downscale) {
         const canvas = document.createElement("canvas");
         canvas.width = 900;
         canvas.height = Math.round(height * 900 / width);
@@ -177,7 +164,10 @@ async function run() {
           const [x,y,s] = marks[1];
           pixels.drawImage(image,x+s-2,y+s-2,1,1,0,0,1,1);
           sample = [...pixels.getImageData(0,0,1,1).data];
-        } else sample = [...ctx.getImageData(424,400,1,1).data];
+        } else if (covers) {
+          const [x,y] = firstCover;
+          sample = [...ctx.getImageData(Math.round(x * 900 / width),Math.round(y * 900 / width),1,1).data];
+        }
       }
       image.close();
       const data = await new Promise(resolve => {
@@ -186,15 +176,16 @@ async function run() {
         reader.readAsDataURL(blob);
       });
       return {url, squares, board:decoded, type:blob.type, data, width, height, resized, sample, report, progress,
-        ink:drawn.join("").replace(/\s/g,""), scores:drawn.filter(value => /^★ \d/.test(value)), overflow, icons};
+        quantity:drawn.find(value => /^\d+ 款$/.test(value)), ink:drawn.join("").replace(/\s/g,""), scores:drawn.filter(value => /^★ \d/.test(value)), overflow, icons};
     }, {board,games,covers,includeQR,downscale:["tier","list","tier-named","list-note","list-rated"].includes(key)});
     assert.equal(result.ink.includes("扫码查看"), includeQR, key + " 扫码提示");
     assert.equal(result.squares > 100, includeQR, key + " 二维码绘制");
     assert.ok(result.url.startsWith(base + "/#s="));
     assert.deepEqual(result.board, expected);
     assert.deepEqual(result.overflow, []);
+    assert.ok(result.ink.includes("桌游人·2026"));
     assert.ok(!result.ink.includes("待排"));
-    assert.ok(result.ink.includes("·" + shown.length + "款"));
+    assert.equal(result.quantity, shown.length + " 款");
     assert.equal(result.ink.includes("云评"), !!expected.cloudIds);
     assert.equal(result.icons, expected.cloudIds ? expected.cloudIds.length + 1 : 0);
     assert.equal(result.ink.includes("作者评分"), !!ratings.length);
@@ -213,8 +204,8 @@ async function run() {
     if (covers) {
       assert.deepEqual(result.sample,[35,102,91,255]);
       const total = shown.length;
-      assert.deepEqual(result.report, total > 60 ? {loaded:total, total, failed:0} : {loaded:1, total, failed:1});
-      assert.deepEqual(result.progress, total > 60 ? [total,total] : [2,2]);
+      assert.deepEqual(result.report, {loaded:1, total, failed:1});
+      assert.deepEqual(result.progress, [2,2]);
     }
     console.log(key, result.width + "x" + result.height, "URL", result.url.length);
     if (directory) {
@@ -246,6 +237,8 @@ async function run() {
   }
   await check("tier",tier,true);
   await check("list",list);
+  await check("list-ten",{...list,title:"年度最喜爱 Solo 桌游",groups:[ids.slice(0,10)]});
+  await check("list-nine",{...list,title:"周末 Party Game 推荐",groups:[ids.slice(0,9)]});
   await check("list-rated",rated,true);
   await check("tier-named",{...tier,labels,cloudIds:[pending,ids[10],ids[1]]},true);
   await check("list-note",{...list,description:"先挑两盒热身，再慢慢研究长局。\n想玩的带过来，咱们轮流教。",cloudIds:[ids[0],ids[3]]});
@@ -256,16 +249,10 @@ async function run() {
   await check("empty",{...tier,groups:[[],[],[],[],[],[],[pending]],cloudIds:[pending]});
   await check("long-title",{...list,title:"🌙春日聚会".repeat(32)});
   const many = n => ({...list,groups:[Array.from({length:n}, (_,i) => 300000+i)]});
-  await check("list-rated-compact",{...many(61),reviews:{300000:{rating:0},300060:{rating:9.5}}},true);
-  await check("list-rated-many",{...many(451),reviews:{300000:{rating:8.5},300450:{rating:0}}},true);
-  await check("list-rich",{...many(440),title:"春日聚会".repeat(40),description:"W".repeat(280),cloudIds:[300000,300439]});
-  for (const n of [60,61,150,180,450,451,700,900,910]) await check("list-" + n,many(n),[61,180,451].includes(n));
-  const mixed = Array.from({length:440}, (_,i) => (i*3793+1000)%415833 + 1);
-  await check("tier-many",{...tier,groups:[mixed.slice(0,1),[],[],[],[],mixed.slice(1),[pending]]});
-  await check("tier-compact",{...tier,labels:["每一次聚会都能再来玩","WWWWWWWWWW","🎲".repeat(10),"","",""],
-    groups:[[1],[2],[3],[],[],many(450).groups[0],[pending]],cloudIds:[1,2,3,300449,pending]});
-  await check("list-cloud-covers",{...many(451),cloudIds:[300000,300001,300449]},true);
-  await check("small-ids",{...list,groups:[Array.from({length:1570},(_,i)=>i+1)]});
+  await check("list-60",{...many(60),reviews:{300000:{rating:0},300059:{rating:9.5}}});
+  const sixty = many(60).groups[0];
+  await check("tier-60",{...tier,labels:["每一次聚会都能再来玩","WWWWWWWWWW","🎲".repeat(10),"","",""],
+    groups:[[sixty[0]],[],[],[],[],sixty.slice(1),[pending]],cloudIds:[300000,300059,pending]});
   const cancelled = await page.evaluate(async board => {
     const ctrl = new AbortController();
     const catalog = new Map(board.groups[0].map(id => [id, {title:"桌游",cover:"data:image/png;base64,"+window.art}]));
@@ -278,7 +265,7 @@ async function run() {
       });
       return false;
     } catch (err) { return err.name === "AbortError" && pending > 0 && pending <= 4; }
-  },many(61));
+  },many(60));
   assert.equal(cancelled,true);
   assert.deepEqual(fetched, ["/share.js","/share-image.js","/share-qr.js"]);
   assert.deepEqual(unexpected, []);

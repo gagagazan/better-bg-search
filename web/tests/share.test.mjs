@@ -291,5 +291,18 @@ test("a stale QR link or oversized board never exports a misleading image", asyn
   const big = {...list,groups:[Array.from({length:1200},(_,i) => 300000+i)]};
   const url = await makeShareURL(big,base);
   assert.deepEqual(await readShareURL(url),big);
-  await assert.rejects(renderShareImage(big,new Map(),url), /二维码/);
+  await assert.rejects(renderShareImage(big,new Map(),url), /60 款/);
+});
+
+test("the 60 game limit applies only to images and only counts public games", async () => {
+  const ids = Array.from({length:61}, (_,i) => i + 1);
+  for (const board of [
+    {...list,groups:[ids]},
+    {...tier,groups:[ids.slice(0,60),[],[],[],[],[61],[62]]},
+  ]) {
+    const url = await makeShareURL(board,base);
+    assert.deepEqual((await readShareURL(url)).groups.flat(),ids);
+    for (const includeQR of [true,false])
+      await assert.rejects(renderShareImage(board,new Map(),url,{includeQR}), /60 款/);
+  }
 });

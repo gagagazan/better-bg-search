@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {uiBrowser} from "./ui-browser.mjs";
 import {serve} from "../web/serve.mjs";
 import {parseBackup} from "../web/collection.js";
-import {readShareURL} from "../web/share.js";
+import {makeShareURL, readShareURL} from "../web/share.js";
 
 const browser = await uiBrowser();
 const server = process.env.BBGS_SITE ? null : await serve("dist");
@@ -80,6 +80,7 @@ async function share(page, expected) {
   assert.deepEqual(await readShareURL(link),expected);
   assert.ok(!link.includes("q="));
   assert.ok(await page.isChecked("#share-qr"));
+  assert.equal(await page.inputValue("#share-credit"),"");
   await page.click("#share-image");
   await page.waitForSelector("#picture img",{timeout:12000});
   const png = await download(page,"#save-image");
@@ -88,13 +89,26 @@ async function share(page, expected) {
     await img.decode();
     const canvas = document.createElement("canvas");
     canvas.width = img.naturalWidth;
-    canvas.height = 300;
+    canvas.height = img.naturalHeight;
     const ctx = canvas.getContext("2d");
     ctx.drawImage(img,0,0);
     const data = ctx.getImageData(0,0,canvas.width,canvas.height).data;
     return data.some((v,i) => i%4 === 0 && v === 21 && data[i+1] === 20 && data[i+2] === 17);
   });
   assert.equal(await hasQR(),true);
+  const credit = "🎲".repeat(24);
+  await page.fill("#share-credit",credit + "字");
+  await page.click("#share-image");
+  assert.ok(await page.isVisible("#share-credit:invalid"));
+  await page.fill("#share-credit",credit);
+  assert.equal(await page.inputValue("#share-credit"),credit);
+  assert.equal(await page.locator("#picture img").count(),0);
+  assert.ok(!await page.isVisible("#save-image"));
+  assert.ok(!await page.isVisible("#send-image"));
+  await page.click("#share-image");
+  await page.waitForSelector("#picture img",{timeout:12000});
+  assert.ok(!(await download(page,"#save-image")).equals(png));
+  assert.equal(await page.inputValue("#share-link"),link);
   await page.uncheck("#share-qr");
   await page.waitForSelector('#picture img[alt^="无二维码"]',{timeout:12000});
   assert.equal(await hasQR(),false);
@@ -435,6 +449,15 @@ try {
   assert.equal(text,await clipboard(page,"#export-copy"));
   await sheetClose(page);
   console.log("多份清单和夯拉榜、拖放、点选、改名、双向转换和撤销、清单多选、配色、检索与持久化通过");
+
+  const large = {type:"list",title:"分享全部",groups:[Array.from({length:61},(_,i)=>i+1)]};
+  const largeLink = await makeShareURL(large,base);
+  const largePage = await open(largeLink,true);
+  await action(largePage,"share");
+  assert.equal(await clipboard(largePage,"#share-copy"),largeLink);
+  assert.match(await largePage.innerText("#manage"),/61 款.*60 款/);
+  assert.equal(await largePage.locator("#share-image,#share-credit,#share-qr").count(),0);
+  await largePage.close();
 
   const recipient = await open(tierLink,true);
   await waitTiles(recipient,2);
