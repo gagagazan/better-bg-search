@@ -422,6 +422,22 @@ async function tapDraw() {
 }
 
 try {
+  // The static header should advertise the tools even before app.js registers them.
+  await visit(base,/\/app\.js$/,async (page,release,requests) => {
+    const guide = page.locator('#site a[href="./llms.txt"]');
+    await guide.waitFor({state:"attached"});
+    const snapshot = await page.locator("#site").ariaSnapshot();
+    assert.match(snapshot,/link "WebMCP .*bbgs_search.*bbgs_preview_list.*bbgs_prepare_list_import/);
+    assert.match(snapshot,/\/url: \.\/llms\.txt/);
+    assert.ok(await guide.evaluate(link => {
+      const style = getComputedStyle(link);
+      return link.tabIndex === -1 && style.position === "absolute" &&
+        style.clipPath === "inset(50%)" && style.pointerEvents === "none";
+    }));
+    release();
+    await full(page);
+    assert.equal(requests.includes("llms.txt"),false);
+  },null,"commit");
   if (urls["rest-extra"]) {
     // A missing shard must never promote a partial catalog to full.
     await visit(base + "#q=rp2+60m+%21x", /rest-extra\./, async (page,release,requests) => {

@@ -389,6 +389,8 @@ body {min-width:300px;background:var(--paper);padding-bottom:env(safe-area-inset
 .mast,.utilities,.criteria,.summary,#filters {display:flex;align-items:center}
 .mast {margin-bottom:var(--options-space,0px);gap:clamp(24px,3.65vw,70px);flex:1;padding-top:16px}
 .mast h1 {font:inherit;flex:none;letter-spacing:normal}
+/* Keep the guide in accessibility snapshots without a visible control or hit target. */
+.tool-guide {position:absolute;top:0;left:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);pointer-events:none;user-select:none}
 #home {
   display:inline-grid;grid-template-areas:"symbol han" "symbol full";justify-items:start;
   gap:2px 16px;color:var(--text);text-decoration:none;vertical-align:middle;

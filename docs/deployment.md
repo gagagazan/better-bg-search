@@ -46,7 +46,7 @@ npm run preview
 
 ## 给 AI 助手的检索说明
 
-构建后，网页目录里的 [llms.txt](../web/llms.txt) 提供检索链接写法和示例。首页 HTML 和 HTTP 响应头都用 `rel="describedby"` 指向它。网页本身无需加载这份文件。自建时保留它和 `index.html` 的相对位置，即可沿用当前域名、端口和路径。
+构建后，网页目录里的 [llms.txt](../web/llms.txt) 提供 WebMCP 工具发现、调用和检索链接示例。首页 HTML 和 HTTP 响应头都用 `rel="describedby"` 指向它。页头还提供一条仅在 DOM 和无障碍树中可读的工具指南链接，包含三项工具的名称和用途。它不占页面空间，不参与 Tab 导航，首页也不会主动加载这份文件。自建时保留它和 `index.html` 的相对位置，即可沿用当前域名、端口和路径。
 
 浏览器和助手都支持 [WebMCP](https://learn.microsoft.com/en-us/microsoft-edge/web-ai/webmcp) 时，页面按需提供三项工具。BBGS 不内置模型，也不需要运行 MCP 服务器。
 
