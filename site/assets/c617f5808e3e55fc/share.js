@@ -377,12 +377,15 @@ export function previewCards(ids, files, show) {
 // 2,953 bytes in byte mode. Check before resolving thousands of game names.
 export const fitsQR = url => String(url).length <= 2953;
 
+export const imageGameLimit = 60;
+
 export async function renderShareImage(board, games, url, options = {}) {
   const target = String(url);
-  if (options.includeQR !== false && !fitsQR(target)) throw new Error("链接太长，无法放进一个二维码。请改用链接分享，或减少桌游数量。");
   // Freeze the contents at the click, even if a user changes the open board
   // while the separate image and QR modules load.
   const copy = snapshot(board);
+  if (copy.count > imageGameLimit) throw new Error("分享图片最多包含 " + imageGameLimit + " 款桌游，请复制链接分享。");
+  if (options.includeQR !== false && !fitsQR(target)) throw new Error("链接太长，无法放进一个二维码。请改用链接分享，或减少桌游数量。");
   if (shareURL(copy,target) !== target) throw new Error("分享内容已变化，请重新生成图片。");
   const {render} = await import("./share-image.js");
   return render(copy.board, games, target, options);

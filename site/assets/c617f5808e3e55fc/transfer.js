@@ -1,4 +1,4 @@
-import {mergeBackup, names, parseBackup, serialize} from "./collection.js";
+import {mergeBackup, names, parseBackup, serialize, textLength} from "./collection.js";
 import {escape, icon, number} from "./render.js";
 
 function download(blob, filename) {
@@ -153,7 +153,7 @@ export function backup(services) {
 }
 
 export async function sharing(board, {sheet, guard, games, shareHost}) {
-  const {makeShareURL, readShareURL, renderShareImage, fitsQR} = await import("./share.js");
+  const {makeShareURL, readShareURL, renderShareImage, fitsQR, imageGameLimit} = await import("./share.js");
   const base = new URL(location.href);
   const loopback = host => ["localhost","127.0.0.1","[::1]"].includes(host);
   if (shareHost && loopback(base.hostname) && ["4173","4174"].includes(base.port)) base.hostname = shareHost;
@@ -161,6 +161,8 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
   // Resolve covers and count games from exactly what the recipient gets.
   // This keeps pending games out of the image request path as well.
   const snapshot = await readShareURL(url);
+  const count = snapshot.groups.reduce((n,group) => n + group.length,0);
+  const canImage = count <= imageGameLimit;
   const canQR = fitsQR(url);
   const local = loopback(base.hostname);
   const lan = local || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(base.hostname);
@@ -171,17 +173,25 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
       "这是局域网地址。接收者需要能访问同一网络。") + '</p>' : '') +
     '<input id="share-link" readonly aria-label="分享链接" spellcheck="false">' +
     '<div class="actions"><button id="share-copy" class="primary">复制链接</button>' +
-    '<button id="share-image">生成图片</button>' +
-    '<a id="save-image" hidden>保存图片</a><button id="send-image" hidden>分享图片</button></div>' +
+    (canImage ? '<button id="share-image">生成图片</button>' +
+    '<a id="save-image" hidden>保存图片</a><button id="send-image" hidden>分享图片</button>' : "") + '</div>' +
+    '<p class="feedback" role="status"></p>' +
+    (canImage ?
+    '<label class="intro-label" for="share-credit">图片落款 <span>选填，仅显示在图片上</span></label>' +
+    '<input id="share-credit" maxlength="32767" autocomplete="off" placeholder="署名、年份等，最多 24 字">' +
     (canQR ? '<label class="share-qr"><input type="checkbox" id="share-qr" checked>图片带二维码</label>' :
       '<p class="note">链接太长，图片将不带二维码。</p>') +
-    '<p class="feedback" role="status"></p><p id="cover-note" class="note" role="status" hidden></p><div id="picture"></div>');
-  const qr = box.querySelector("#share-qr");
-  const picture = box.querySelector("#picture");
+    '<p id="cover-note" class="note" role="status" hidden></p><div id="picture"></div>' :
+    '<p class="note">本次分享共 ' + number(count) + ' 款，图片最多容纳 ' + imageGameLimit +
+      ' 款。复制链接即可分享全部桌游。</p>'));
   const link = box.querySelector("#share-link"), status = box.querySelector(".feedback");
   link.value = url;
   link.onclick = () => link.select();
   box.querySelector("#share-copy").onclick = guard(() => copy(link,status));
+  if (!canImage) return;
+  const credit = box.querySelector("#share-credit");
+  const qr = box.querySelector("#share-qr");
+  const picture = box.querySelector("#picture");
   const generate = box.querySelector("#share-image");
   const save = box.querySelector("#save-image"), share = box.querySelector("#send-image");
   const note = box.querySelector("#cover-note");
@@ -194,9 +204,12 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
     if (object) URL.revokeObjectURL(object);
   }, {once:true});
   generate.onclick = guard(async () => {
+    const byline = credit.value.trim();
+    credit.setCustomValidity(textLength(byline) > 24 ? "图片落款最多 24 字。" : "");
+    if (!credit.reportValidity()) return;
     const includeQR = !!qr?.checked;
     if (qr) qr.disabled = true;
-    generate.disabled = true;
+    credit.disabled = generate.disabled = true;
     save.hidden = share.hidden = note.hidden = true;
     share.onclick = null;
     save.removeAttribute("href");
@@ -207,7 +220,7 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
     let blob, covers;
     try {
       blob = await renderShareImage(snapshot, await games(snapshot), url, {
-        signal, includeQR,
+        signal, includeQR, credit:byline,
         onCovers: result => { covers = result; },
         onProgress(done,total) {
           if (total > 12 && done % 4 === 0) status.textContent = "正在加载封面 " + done + " / " + total;
@@ -218,7 +231,7 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
       throw error;
     } finally {
       status.textContent = "";
-      generate.disabled = false;
+      credit.disabled = generate.disabled = false;
       if (qr) qr.disabled = false;
       if (!blob) generate.hidden = false;
     }
@@ -246,6 +259,18 @@ export async function sharing(board, {sheet, guard, games, shareHost}) {
       }
     }
   });
+  credit.oninput = () => {
+    credit.setCustomValidity("");
+    if (!object) return;
+    URL.revokeObjectURL(object);
+    object = null;
+    picture.replaceChildren();
+    save.removeAttribute("href");
+    save.hidden = share.hidden = note.hidden = true;
+    share.onclick = null;
+    generate.hidden = false;
+    generate.textContent = "重新生成";
+  };
   if (qr) qr.onchange = () => {
     if (object) generate.onclick();
   };
