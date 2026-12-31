@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,rm,writeFile} from "node:fs/promises";
+import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
+import {runInNewContext} from "node:vm";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {Search} from "../engine.js";
@@ -24,6 +25,28 @@ function fixture(previewImport) {
   return {engine,api,search:search.execute,list:games=>list.execute({title:"周末 🪴",games}),
     prepare:(games,options)=>prepare.execute({title:"周末 🪴",games},options)};
 }
+
+test("the guide waits for late registration and runs one read-only search",async () => {
+  const guide = await readFile(new URL("../llms.txt",import.meta.url),"utf8");
+  const example = guide.match(/~~~js\n([\s\S]*?)\n~~~/)[1];
+  const {api} = fixture();
+  let checks = 0, calls = 0;
+  const modelContext = {
+    getTools:async () => ++checks === 1 ? [] : api,
+    async executeTool(tool,args) {
+      calls++;
+      assert.equal(tool.name,"bbgs_search");
+      return JSON.stringify(await tool.execute(args));
+    },
+  };
+  const result = await runInNewContext(example,{document:{modelContext},setTimeout:queueMicrotask});
+  assert.equal(calls,1);
+  assert.equal(result.url,"https://example.org/app/#q=rp2+60m+%21x");
+  assert.equal(result.games[0].id,21);
+  modelContext.getTools = async () => [];
+  assert.equal(await runInNewContext(example,{document:{modelContext},setTimeout:queueMicrotask}),"尚未发现 bbgs_search");
+  assert.equal(calls,1);
+});
 
 test("WebMCP searches have identical semantics to the page, with a clean, portable link",async () => {
   const {engine,api,search} = fixture();

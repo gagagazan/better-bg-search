@@ -427,7 +427,8 @@ try {
     const guide = page.locator('#site a[href="./llms.txt"]');
     await guide.waitFor({state:"attached"});
     const snapshot = await page.locator("#site").ariaSnapshot();
-    assert.match(snapshot,/link "WebMCP .*bbgs_search.*bbgs_preview_list.*bbgs_prepare_list_import/);
+    assert.match(snapshot,/link "WebMCP .*bbgs_search.*BGG ID.*匹配数.*资料不足数.*筛选链接.*llms\.txt.*bbgs_preview_list.*bbgs_prepare_list_import/);
+    assert.ok(snapshot.indexOf("bbgs_search") < snapshot.indexOf("combobox"));
     assert.match(snapshot,/\/url: \.\/llms\.txt/);
     assert.ok(await guide.evaluate(link => {
       const style = getComputedStyle(link);
