@@ -260,7 +260,7 @@ function art(ctx, image, {id, title, x, y, side, mark}) {
   if (mark) cloud(ctx, x - side * 0.4, y + size * 0.28, size);
 }
 
-function layout(board, count, width) {
+function layout(ctx, board, games, count, width) {
   const tier = board.type === "tier";
   // A long description can require the wide QR layout even for short lists.
   const grid = !tier && width === 1200;
@@ -268,14 +268,34 @@ function layout(board, count, width) {
   const side = tier ? 152 : grid ? 241 : 190;
   const fontSize = tier ? 27 : grid ? 40 : 30;
   const leading = Math.round(fontSize * 1.24);
-  const rowHeight = side + (board.reviews ? 3 : 2) * leading + 38;
+  // The grid rule occupies 2px. Leave 40px clear above the next cover.
+  const coverTop = grid ? 42 : 30;
+  const rowHeight = coverTop + side + (board.reviews ? 3 : 2) * leading + 8;
   const start = tier ? EDGE + 163 : EDGE;
   const cell = (width - EDGE - start) / columns;
+  const font = (grid ? "600 " : "500 ") + fontSize + "px " + UI;
   const blocks = board.groups.map(group => {
     const rows = Math.ceil(group.length / columns);
-    return {group, height:rows ? rows * rowHeight + 34 : 86};
+    const offsets = [];
+    let offset = 0;
+    const tiles = group.map(id => {
+      const game = games.get(id);
+      const title = game?.title || game?.name || "BGG #" + id;
+      const label = lines(ctx, title, font, cell - (grid ? 14 : 28), 2, id);
+      return {id, title, label, cover:game?.cover};
+    });
+    for (let row = 0; row < rows; row++) {
+      offsets.push(offset);
+      offset += rowHeight;
+      // The last row already has bottom padding. Reserve it before inner
+      // rules too when a second line or a score uses the spare label space.
+      if (grid && row + 1 < rows && tiles.slice(row * columns, (row + 1) * columns)
+        .some(({id,label}) => board.reviews ? board.reviews[id]?.rating !== undefined : label.length > 1))
+        offset += 34;
+    }
+    return {tiles, offsets, height:rows ? offset + 34 : 86};
   });
-  return {grid, columns, side, fontSize, leading, rowHeight, start, cell, blocks};
+  return {grid, columns, side, font, leading, coverTop, rowHeight, start, cell, blocks};
 }
 
 function tierHeading(ctx, board, index, y, height, count) {
@@ -311,37 +331,34 @@ function tierHeading(ctx, board, index, y, height, count) {
     "22px " + UI, INKS[index], "center");
 }
 
-function body(ctx, top, board, games, plan, withCovers, inlineQR) {
-  const {columns, side, fontSize, leading, rowHeight, start, cell, blocks} = plan;
+function body(ctx, top, board, plan, withCovers, inlineQR) {
+  const {columns, side, font, leading, start, cell, blocks} = plan;
   const tier = board.type === "tier";
-  const font = (plan.grid ? "600 " : "500 ") + fontSize + "px " + UI;
   const scoreFont = "600 30px " + UI;
   const slots = [];
   const marked = new Set(board.cloudIds);
   let y = top;
-  blocks.forEach(({group, height}, index) => {
+  blocks.forEach(({tiles, offsets, height}, index) => {
     if (tier) {
       rule(ctx, EDGE, y + 2, 146, TINTS[index], height - 3);
-      tierHeading(ctx, board, index, y, height, group.length);
+      tierHeading(ctx, board, index, y, height, tiles.length);
     }
-    if (!group.length) text(ctx, tier ? "—" : "暂无桌游", start + 26, y + height / 2, "28px " + UI, SUB);
-    const last = group.length % columns;
-    group.forEach((id, i) => {
-      const game = games.get(id);
-      const title = game?.title || game?.name || "BGG #" + id;
-      const centerRow = plan.grid && !inlineQR && i >= group.length - last;
+    if (!tiles.length) text(ctx, tier ? "—" : "暂无桌游", start + 26, y + height / 2, "28px " + UI, SUB);
+    const last = tiles.length % columns;
+    tiles.forEach(({id, title, label, cover}, i) => {
+      const offset = offsets[Math.floor(i / columns)];
+      const centerRow = plan.grid && !inlineQR && i >= tiles.length - last;
       const x = start + (i % columns + (centerRow ? (columns - last) / 2 : 0)) * cell;
       if (plan.grid && i >= columns && i % columns === 0)
-        rule(ctx, EDGE, y + Math.floor(i / columns) * rowHeight, ctx.canvas.width - 2 * EDGE, LINE, 2);
-      const row = y + 17 + Math.floor(i / columns) * rowHeight;
+        rule(ctx, EDGE, y + offset, ctx.canvas.width - 2 * EDGE, LINE, 2);
+      const coverY = y + offset + plan.coverTop;
       const mark = marked.has(id);
       const rating = board.reviews?.[id]?.rating;
       const score = rating === undefined ? "" : "★ " + rating;
-      const label = lines(ctx, title, font, cell - (plan.grid ? 14 : 28), 2, id);
-      const src = withCovers && game?.cover;
-      slots.push({id, title, src, x:x + cell / 2, y:row + 13, side, mark});
+      const src = withCovers && cover;
+      slots.push({id, title, src, x:x + cell / 2, y:coverY, side, mark});
       // Keep scores on one baseline even when a neighboring title wraps.
-      const firstLine = row + side + 30 + leading * 0.5;
+      const firstLine = coverY + side + 17 + leading * 0.5;
       const labelY = firstLine + (board.reviews && label.length === 1 ? leading / 2 : 0);
       label.forEach((str, line) => text(ctx, str, x + cell / 2, labelY + line * leading,
         font, INK, "center"));
@@ -360,9 +377,9 @@ export async function render(board, games, url, options) {
   const ids = board.groups.flat();
   const canvas = document.createElement("canvas");
   canvas.width = qr?.size > 145 ? 1800 : 1200;
-  const plan = layout(board, ids.length, canvas.width);
   const ctx = canvas.getContext("2d", {alpha:false});
   if (!ctx) throw new Error(IMAGE_ERROR);
+  const plan = layout(ctx, board, games, ids.length, canvas.width);
   // Vision misses dense codes at the bottom of very tall posters.
   const dense = qr && canvas.width > 1200;
   const band = dense ? (qr.size + 8) * 8 + 120 : 0;
@@ -387,7 +404,7 @@ export async function render(board, games, url, options) {
     }
     bottom.draw();
     const withCovers = options.covers !== false && ids.some(id => games.get(id)?.cover);
-    const slots = body(ctx, top, board, games, plan, withCovers, bottom.inline);
+    const slots = body(ctx, top, board, plan, withCovers, bottom.inline);
     const loaded = await thumbnails(ctx, slots, options);
     options.signal?.throwIfAborted();
     for (const slot of slots) if (!slot.drawn) art(ctx, null, slot);

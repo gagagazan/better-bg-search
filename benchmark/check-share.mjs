@@ -13,7 +13,7 @@ if (gate && scan) throw new Error("--scan requires the full QR suite");
 const browser = await uiBrowser();
 const base = "http://preview.bbgs.test";
 const images = [], fetched = [], unexpected = [];
-const titles = ["夜航书局：风暴来临","獭獭茶馆","北窗来信（第二版）","雾港船坞","彗星邮局","山雀驿站",
+const titles = ["夜航书局：风暴来临特别版","獭獭茶馆","北窗来信（第二版）","雾港船坞","彗星邮局","山雀驿站",
   "落雪果园","Lighthouse Ledger","流云工场","绿岛夜巡","四季棋室：终极收藏版","纸飞机密函"];
 const ids = titles.map((_,i) => 340000 + i);
 const pending = 987654;
@@ -111,8 +111,10 @@ async function run() {
       const canvas = CanvasRenderingContext2D.prototype;
       const {fillText, stroke, fillRect} = canvas, drawn = [], marks = [], overflow = [];
       // Even the smallest QR has hundreds of square modules. Decorations may add a few.
-      let squares = 0, firstCover;
+      let squares = 0, firstCover, labelBottom = 0;
       canvas.fillRect = function(x,y,w,h) {
+        if (board.type === "list" && w === this.canvas.width - 108 && h === 2 &&
+            labelBottom && y - labelBottom < 24) overflow.push("文字与分隔线间距不足 " + (y - labelBottom));
         if (w === h && w > 0) squares++;
         return fillRect.call(this,x,y,w,h);
       };
@@ -123,6 +125,8 @@ async function run() {
       };
       canvas.fillText = function(value, x, y, ...rest) {
         drawn.push(value);
+        if (this.textAlign === "center" && this.canvas.width === 1200 && value !== "Better Board Game Search")
+          labelBottom = Math.max(labelBottom, y + this.measureText(value).actualBoundingBoxDescent);
         if (board.type === "tier" && x === 127 && this.textAlign === "center" &&
             this.measureText(value).width > 130) overflow.push(value);
         return fillText.call(this,value,x,y,...rest);
